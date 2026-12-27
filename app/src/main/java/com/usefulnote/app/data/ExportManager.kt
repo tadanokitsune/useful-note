@@ -108,8 +108,14 @@ class ExportManager(
                     val bitmap = if (scope == ExportScope.LASSO_SELECTION && lassoSelection != null && !lassoSelection.isEmpty) {
                         val pdfFn = page.pdfFileName
                         val pdfIdx = page.pdfPageIndex
+                        val isRotated = ((page.rotationDeg % 360) + 360) % 360 != 0
+                        val pdfBgForRotated = if (isRotated && pdfFn != null && pdfIdx != null) {
+                            pdfImporter.renderPdfPage(notebook.id, pdfFn, pdfIdx, 4.0f)
+                        } else {
+                            null
+                        }
                         val pdfCropRenderer: ((com.usefulnote.app.model.RectBounds, Int, Int) -> Bitmap?)? =
-                            if (pdfFn != null && pdfIdx != null) {
+                            if (!isRotated && pdfFn != null && pdfIdx != null) {
                                 { rect, w, h -> pdfImporter.renderPdfCropSync(notebook.id, pdfFn, pdfIdx, rect, w, h) }
                             } else {
                                 null
@@ -117,7 +123,7 @@ class ExportManager(
                         LassoEngine.captureSelectionBitmap(
                             page = page,
                             selection = lassoSelection,
-                            pdfBackground = null,
+                            pdfBackground = pdfBgForRotated,
                             imageProvider = { repository.getImageBitmapSync(notebook.id, it) },
                             includePaperBackground = includePaperBackground || format == ExportFormat.JPEG,
                             scaleFactor = null,

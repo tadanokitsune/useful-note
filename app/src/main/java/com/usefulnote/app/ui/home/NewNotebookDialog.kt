@@ -374,13 +374,19 @@ fun PageStrokeThumbnail(
         }
     }
 
-    val loadedImages = remember(notebookId, page.images, imageProvider) {
+    var loadedImages by remember(notebookId, page.images) {
+        mutableStateOf<Map<String, Bitmap>>(emptyMap())
+    }
+
+    LaunchedEffect(notebookId, page.images, imageProvider) {
         if (imageProvider == null || notebookId.isEmpty() || page.images.isEmpty()) {
-            emptyMap()
+            loadedImages = emptyMap()
         } else {
-            page.images.mapNotNull { img ->
-                imageProvider(notebookId, img.fileName)?.let { bmp -> img.id to bmp }
-            }.toMap()
+            loadedImages = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                page.images.mapNotNull { img ->
+                    imageProvider(notebookId, img.fileName)?.let { bmp -> img.id to bmp }
+                }.toMap()
+            }
         }
     }
 

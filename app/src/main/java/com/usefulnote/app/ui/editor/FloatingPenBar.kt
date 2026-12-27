@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.ScreenRotationAlt
 import androidx.compose.material3.AlertDialog
@@ -75,6 +76,7 @@ import kotlin.math.roundToInt
  * - Horizontal / Vertical orientation toggle
  * - 3 horizontal-bar thickness preset slots (横棒アイコン) per pen type: 1-tap to switch, tap active to edit
  * - Editable color palette per pen type: 1-tap to select, long-press to remove, + to add/manage colors
+ * - 1-shot Eyedropper button to sample any color directly from the page / PDF / pasted images
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -84,6 +86,8 @@ fun FloatingPenBar(
     currentColorArgb: Int,
     currentWidthPt: Float,
     containerSize: IntSize,
+    isEyedropperActive: Boolean = false,
+    onToggleEyedropper: () -> Unit = {},
     onSelectWidthSlot: (Int) -> Unit,
     onUpdateWidthSlot: (Int, Float) -> Unit,
     onSelectColor: (Int) -> Unit,
@@ -251,6 +255,26 @@ fun FloatingPenBar(
                     )
                 }
 
+                // 1-shot Eyedropper button
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isEyedropperActive) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        .clickable(onClick = onToggleEyedropper),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Colorize,
+                        contentDescription = "スポイトで色を取得",
+                        tint = if (isEyedropperActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+
                 // Horizontal / Vertical Orientation toggle
                 Box(
                     modifier = Modifier
@@ -343,6 +367,25 @@ fun FloatingPenBar(
                         contentDescription = "パレット追加・削除",
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isEyedropperActive) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        .clickable(onClick = onToggleEyedropper),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Colorize,
+                        contentDescription = "スポイトで色を取得",
+                        tint = if (isEyedropperActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp)
                     )
                 }
 

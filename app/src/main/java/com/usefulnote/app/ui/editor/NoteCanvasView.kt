@@ -149,7 +149,43 @@ class NoteCanvasView(context: Context) : View(context) {
         }
 
     var isReadOnlyMode: Boolean = false
+    var isEyedropperMode: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                if (!value) {
+                    isEyedropperDragging = false
+                    eyedropperSnapshot?.recycle()
+                    eyedropperSnapshot = null
+                }
+                invalidate()
+            }
+        }
+    var onEyedropperColorPicked: ((Int) -> Unit)? = null
+    var onSwipePageDelta: ((Int) -> Unit)? = null
     var onZoomScaleChanged: ((Int) -> Unit)? = null
+
+    private var isEyedropperDragging = false
+    private var eyedropperViewX = 0f
+    private var eyedropperViewY = 0f
+    private var eyedropperPreviewColor = 0xFF1A1C20.toInt()
+    private var eyedropperSnapshot: Bitmap? = null
+
+    private var readOnlyDownX = 0f
+    private var readOnlyDownY = 0f
+    private var readOnlyDownTimeMs = 0L
+
+    private val eyedropperFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val eyedropperBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 6f
+    }
+    private val eyedropperOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x990F172A.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+    }
 
     private data class LaserPoint(val x: Float, val y: Float, val timeMs: Long)
     private val laserTrail = ArrayList<LaserPoint>()
@@ -615,6 +651,21 @@ class NoteCanvasView(context: Context) : View(context) {
         }
 
         canvas.restore()
+
+        // Floating Eyedropper color preview loupe (screen-space, positioned cleanly above finger)
+        if (isEyedropperMode && isEyedropperDragging) {
+            val d = resources.displayMetrics.density
+            val r = 26f * d
+            val cx = eyedropperViewX.coerceIn(r + 8f, (width - r - 8f).coerceAtLeast(r + 8f))
+            val cy = (eyedropperViewY - 58f * d).coerceAtLeast(r + 12f)
+            eyedropperFillPaint.color = eyedropperPreviewColor
+            canvas.drawCircle(cx, cy, r, eyedropperFillPaint)
+            canvas.drawCircle(cx, cy, r, eyedropperBorderPaint)
+            canvas.drawCircle(cx, cy, r + 3f, eyedropperOutlinePaint)
+            // Small target dot at exact sample point
+            canvas.drawCircle(eyedropperViewX, eyedropperViewY, 4f * d, eyedropperBorderPaint)
+            canvas.drawCircle(eyedropperViewX, eyedropperViewY, 4f * d, eyedropperOutlinePaint)
+        }
     }
 
     private val eraserFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -808,14 +859,75 @@ class NoteCanvasView(context: Context) : View(context) {
             return true
         }
 
-        // Read-Only Mode: allow tapping Study Mask Tapes to reveal/hide, otherwise 1-finger pan smoothly
+        // One-shot Eyedropper Mode: drag to preview exact pixel color, release to apply & return to pen
+        if (isEyedropperMode) {
+            val (epx, epy) = viewToPage(event.x, event.y)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    isEyedropperDragging = true
+                    eyedropperViewX = event.x
+                    eyedropperViewY = event.y
+                    eyedropperSnapshot?.recycle()
+                    val bmpW = page.widthPt.toInt().coerceIn(64, 1600)
+                    val bmpH = page.heightPt.toInt().coerceIn(64, 1600)
+                    val snap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                    val c = Canvas(snap)
+                    c.scale(bmpW / page.widthPt.coerceAtLeast(1f), bmpH / page.heightPt.coerceAtLeast(1f))
+                    StrokeRenderer.renderPage(
+                        canvas = c,
+                        page = page,
+                        pdfBackground = pdfBackground,
+                        imageProvider = imageProvider,
+                        guideStyle = WritingGuideStyle.NONE,
+                        includePaperBackground = true
+                    )
+                    eyedropperSnapshot = snap
+                    sampleEyedropperPixel(epx, epy)
+                    invalidate()
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    eyedropperViewX = event.x
+                    eyedropperViewY = event.y
+                    sampleEyedropperPixel(epx, epy)
+                    invalidate()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    isEyedropperDragging = false
+                    eyedropperSnapshot?.recycle()
+                    eyedropperSnapshot = null
+                    invalidate()
+                    if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        onEyedropperColorPicked?.invoke(eyedropperPreviewColor)
+                    }
+                }
+            }
+            return true
+        }
+
+        // Read-Only Mode: tap Study Mask Tapes, horizontal swipe flips pages at fit zoom, otherwise 1-finger pan
         if (isReadOnlyMode) {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                val (tx, ty) = viewToPage(event.x, event.y)
-                val hitTape = page.maskTapes.lastOrNull { it.bounds().expanded(6f).contains(tx, ty) }
-                if (hitTape != null) {
-                    callbacks?.onMaskTapeToggle(hitTape.id)
-                    return true
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    readOnlyDownX = event.x
+                    readOnlyDownY = event.y
+                    readOnlyDownTimeMs = event.eventTime
+                    val (tx, ty) = viewToPage(event.x, event.y)
+                    val hitTape = page.maskTapes.lastOrNull { it.bounds().expanded(6f).contains(tx, ty) }
+                    if (hitTape != null) {
+                        callbacks?.onMaskTapeToggle(hitTape.id)
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - readOnlyDownX
+                    val dy = event.y - readOnlyDownY
+                    val dur = event.eventTime - readOnlyDownTimeMs
+                    val isAtFitZoom = zoomScale <= fitBaselineScale * 1.12f
+                    if (isAtFitZoom && dur < 420L && kotlin.math.abs(dx) > 95f && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.6f) {
+                        onSwipePageDelta?.invoke(if (dx < 0f) 1 else -1)
+                        return true
+                    }
                 }
             }
             handleSingleFingerPan(event)
@@ -1303,6 +1415,14 @@ class NoteCanvasView(context: Context) : View(context) {
             hypot(px - bounds.right, py - bounds.centerY) <= hitR -> ResizeAxis.RIGHT
             else -> ResizeAxis.NONE
         }
+    }
+
+    private fun sampleEyedropperPixel(pageX: Float, pageY: Float) {
+        val snap = eyedropperSnapshot ?: return
+        val sx = (pageX / page.widthPt.coerceAtLeast(1f) * snap.width).toInt().coerceIn(0, snap.width - 1)
+        val sy = (pageY / page.heightPt.coerceAtLeast(1f) * snap.height).toInt().coerceIn(0, snap.height - 1)
+        val raw = snap.getPixel(sx, sy)
+        eyedropperPreviewColor = (0xFF shl 24) or (raw and 0x00FFFFFF)
     }
 
     private fun startDrawing(event: MotionEvent, isStylus: Boolean) {

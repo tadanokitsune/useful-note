@@ -179,6 +179,7 @@ fun EditorScreen(
     onDuplicateSelectedPages: (Set<Int>) -> Unit = {},
     onRotateSelectedPages: (Set<Int>) -> Unit = {},
     onDeleteSelectedPages: (Set<Int>) -> Unit = {},
+    onClearCurrentPage: () -> Unit = {},
     onAddTextBox: (String, Float, Float, Float, Int) -> Unit,
     onUpdateTextBox: (String, String, Float, Int) -> Unit = { _, _, _, _ -> },
     onDeleteTextBox: (String) -> Unit = {},
@@ -206,6 +207,7 @@ fun EditorScreen(
     var rulerVisible by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
     var isReadOnlyMode by remember { mutableStateOf(false) }
+    var isEyedropperMode by remember { mutableStateOf(false) }
     var showBookmarkDialog by remember { mutableStateOf(false) }
     var showStudyTimer by remember { mutableStateOf(false) }
     var fitToScreenVersion by remember { mutableIntStateOf(0) }
@@ -717,8 +719,20 @@ fun EditorScreen(
                         view.rulerVisible = rulerVisible && !isReadOnlyMode
                         view.isDarkTheme = state.preferences.darkMode
                         view.isReadOnlyMode = isReadOnlyMode
+                        view.isEyedropperMode = isEyedropperMode
                         view.fitToScreenVersion = fitToScreenVersion
                         view.onZoomScaleChanged = { canvasZoomPercent = it }
+                        view.onEyedropperColorPicked = { pickedArgb ->
+                            isEyedropperMode = false
+                            onSelectColor(pickedArgb)
+                            onShapeSnappedFeedback("スポイトで色を取得しました")
+                        }
+                        view.onSwipePageDelta = { delta ->
+                            val nextIdx = (state.currentPageIndex + delta).coerceIn(0, notebook.pages.lastIndex)
+                            if (nextIdx != state.currentPageIndex) {
+                                onSelectPage(nextIdx)
+                            }
+                        }
                         view.callbacks = canvasCallbacks
                     },
                     modifier = Modifier.fillMaxSize()
@@ -751,6 +765,7 @@ fun EditorScreen(
                         onDuplicateSelectedPages = onDuplicateSelectedPages,
                         onRotateSelectedPages = onRotateSelectedPages,
                         onDeleteSelectedPages = onDeleteSelectedPages,
+                        onClearCurrentPage = onClearCurrentPage,
                         onClose = { showPageSidebar = false }
                     )
                 }
@@ -774,7 +789,7 @@ fun EditorScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Text("閲覧モード（タップで編集）", style = MaterialTheme.typography.labelSmall)
+                            Text("閲覧モード（左右スワイプでめくり／タップで編集）", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -878,6 +893,13 @@ fun EditorScreen(
                         currentColorArgb = curColor,
                         currentWidthPt = curWidth,
                         containerSize = canvasContainerSize,
+                        isEyedropperActive = isEyedropperMode,
+                        onToggleEyedropper = {
+                            isEyedropperMode = !isEyedropperMode
+                            if (isEyedropperMode) {
+                                onShapeSnappedFeedback("スポイト：ページ上をなぞって色を選んでください")
+                            }
+                        },
                         onSelectWidthSlot = onSelectQuickWidthSlot,
                         onUpdateWidthSlot = onUpdateQuickWidthSlot,
                         onSelectColor = onSelectColor,

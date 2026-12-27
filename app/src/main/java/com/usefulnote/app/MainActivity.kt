@@ -213,6 +213,7 @@ class MainActivity : ComponentActivity() {
                         onDuplicateSelectedPages = { indices -> viewModel.duplicatePages(indices) },
                         onRotateSelectedPages = { indices -> viewModel.rotatePages90(indices) },
                         onDeleteSelectedPages = { indices -> viewModel.deletePages(indices) },
+                        onClearCurrentPage = { viewModel.clearCurrentPage() },
                         onAddTextBox = { txt, x, y, sz, col -> viewModel.addTextBox(txt, x, y, sz, col) },
                         onUpdateTextBox = { id, txt, sz, col -> viewModel.updateTextBox(id, txt, sz, col) },
                         onDeleteTextBox = { id -> viewModel.deleteTextBox(id) },

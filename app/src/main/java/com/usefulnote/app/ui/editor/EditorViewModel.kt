@@ -1263,6 +1263,24 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         showBanner("${valid.size}ページを削除しました")
     }
 
+    fun clearCurrentPage() {
+        val page = _uiState.value.currentPage ?: return
+        if (page.strokes.isEmpty() && page.images.isEmpty() && page.textBoxes.isEmpty() && page.maskTapes.isEmpty()) {
+            showBanner("クリアする内容がありません")
+            return
+        }
+        mutateCurrentPage("ページクリア") { p ->
+            p.copy(
+                strokes = emptyList(),
+                images = emptyList(),
+                textBoxes = emptyList(),
+                maskTapes = emptyList()
+            )
+        }
+        _uiState.update { it.copy(lassoSelection = LassoSelection()) }
+        showBanner("ページをクリアしました（↩で元に戻せます）")
+    }
+
     // ---- Lifecycle Autosave, TextBox Edit/Delete, Notebook Duplicate ----
 
     fun saveCurrentNotebookNow() {

@@ -75,6 +75,7 @@ fun PageSidebar(
     onDuplicateSelectedPages: (Set<Int>) -> Unit,
     onRotateSelectedPages: (Set<Int>) -> Unit,
     onDeleteSelectedPages: (Set<Int>) -> Unit,
+    onClearCurrentPage: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -166,8 +167,12 @@ fun PageSidebar(
 
             HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
 
-            // Vertical Page Thumbnail List
+            // Vertical Page Thumbnail List (auto-scrolls to current page on open)
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState(
+                initialFirstVisibleItemIndex = currentPageIndex.coerceAtLeast(0)
+            )
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -288,7 +293,7 @@ fun PageSidebar(
                 }
             }
 
-            // Bottom Action Bar for Multi-Select Mode
+            // Bottom Action Bar
             if (isSelectionMode && validSelected.isNotEmpty()) {
                 HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                 Column(
@@ -332,6 +337,18 @@ fun PageSidebar(
                             }
                         )
                     }
+                }
+            } else {
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                TextButton(
+                    onClick = onClearCurrentPage,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("このページをクリア", style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
