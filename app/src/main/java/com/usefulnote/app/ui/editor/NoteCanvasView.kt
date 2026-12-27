@@ -48,6 +48,7 @@ interface NoteCanvasCallbacks {
     fun onShapeSnappedFeedback(labelJa: String)
     fun onZoomTargetMoved(newRect: RectBounds)
     fun onTextBoxTap(pageX: Float, pageY: Float)
+    fun onTextBoxSelected(textBox: com.usefulnote.app.model.TextBoxItem)
     fun onMaskTapeCreated(rect: RectBounds)
     fun onMaskTapeToggle(tapeId: String)
     fun onTwoFingerTapUndo()
@@ -531,23 +532,11 @@ class NoteCanvasView(context: Context) : View(context) {
         // Live zoom-scaled eraser circle indicator
         if (isErasing) {
             val r = effectiveEraserRadiusPt()
-            val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0x262563EB
-                style = Paint.Style.FILL
-            }
-            val outerP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xCCFFFFFF.toInt()
-                style = Paint.Style.STROKE
-                strokeWidth = 3.2f / zoomScale
-            }
-            val ringP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xEE1E293B.toInt()
-                style = Paint.Style.STROKE
-                strokeWidth = 1.6f / zoomScale
-            }
-            canvas.drawCircle(eraserCursorX, eraserCursorY, r, fillP)
-            canvas.drawCircle(eraserCursorX, eraserCursorY, r, outerP)
-            canvas.drawCircle(eraserCursorX, eraserCursorY, r, ringP)
+            eraserOuterPaint.strokeWidth = 3.2f / zoomScale
+            eraserRingPaint.strokeWidth = 1.6f / zoomScale
+            canvas.drawCircle(eraserCursorX, eraserCursorY, r, eraserFillPaint)
+            canvas.drawCircle(eraserCursorX, eraserCursorY, r, eraserOuterPaint)
+            canvas.drawCircle(eraserCursorX, eraserCursorY, r, eraserRingPaint)
         }
 
         // Fading Laser Pointer trail (presentation / review mode)
@@ -556,46 +545,76 @@ class NoteCanvasView(context: Context) : View(context) {
             val lifetimeMs = 1400f
             laserTrail.removeAll { (now - it.timeMs) > lifetimeMs }
             if (laserTrail.isNotEmpty()) {
-                val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE
-                    strokeCap = Paint.Cap.ROUND
-                    strokeJoin = Paint.Join.ROUND
-                }
-                val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE
-                    strokeCap = Paint.Cap.ROUND
-                    strokeJoin = Paint.Join.ROUND
-                }
                 for (i in 1 until laserTrail.size) {
                     val p0 = laserTrail[i - 1]
                     val p1 = laserTrail[i]
                     val age = (now - p1.timeMs).toFloat().coerceAtLeast(0f)
                     val frac = (1f - age / lifetimeMs).coerceIn(0f, 1f)
-                    glowPaint.color = ( (frac * 115f).toInt().coerceIn(0, 255) shl 24 ) or 0xFF1744
-                    glowPaint.strokeWidth = (10f / zoomScale) * (0.35f + 0.65f * frac)
-                    canvas.drawLine(p0.x, p0.y, p1.x, p1.y, glowPaint)
+                    laserGlowPaint.color = ((frac * 115f).toInt().coerceIn(0, 255) shl 24) or 0xFF1744
+                    laserGlowPaint.strokeWidth = (10f / zoomScale) * (0.35f + 0.65f * frac)
+                    canvas.drawLine(p0.x, p0.y, p1.x, p1.y, laserGlowPaint)
 
-                    corePaint.color = ( (frac * 245f).toInt().coerceIn(0, 255) shl 24 ) or 0xFFFFD6E0.toInt()
-                    corePaint.strokeWidth = (3.4f / zoomScale) * (0.35f + 0.65f * frac)
-                    canvas.drawLine(p0.x, p0.y, p1.x, p1.y, corePaint)
+                    laserCorePaint.color = ((frac * 245f).toInt().coerceIn(0, 255) shl 24) or 0xFFFFD6E0.toInt()
+                    laserCorePaint.strokeWidth = (3.4f / zoomScale) * (0.35f + 0.65f * frac)
+                    canvas.drawLine(p0.x, p0.y, p1.x, p1.y, laserCorePaint)
                 }
                 val tip = laserTrail.last()
                 val tipFrac = (1f - (now - tip.timeMs) / lifetimeMs).coerceIn(0f, 1f)
-                val dotOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = ( (tipFrac * 150f).toInt().coerceIn(0, 255) shl 24 ) or 0xFF1744
-                    style = Paint.Style.FILL
-                }
-                val dotInner = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = ( (tipFrac * 255f).toInt().coerceIn(0, 255) shl 24 ) or 0xFFFFFF
-                    style = Paint.Style.FILL
-                }
-                canvas.drawCircle(tip.x, tip.y, (8.5f / zoomScale) * (0.5f + 0.5f * tipFrac), dotOuter)
-                canvas.drawCircle(tip.x, tip.y, (3.2f / zoomScale) * (0.5f + 0.5f * tipFrac), dotInner)
+                laserDotOuterPaint.color = ((tipFrac * 150f).toInt().coerceIn(0, 255) shl 24) or 0xFF1744
+                laserDotInnerPaint.color = ((tipFrac * 255f).toInt().coerceIn(0, 255) shl 24) or 0xFFFFFF
+                canvas.drawCircle(tip.x, tip.y, (8.5f / zoomScale) * (0.5f + 0.5f * tipFrac), laserDotOuterPaint)
+                canvas.drawCircle(tip.x, tip.y, (3.2f / zoomScale) * (0.5f + 0.5f * tipFrac), laserDotInnerPaint)
                 postInvalidateOnAnimation()
             }
         }
 
         canvas.restore()
+    }
+
+    private val eraserFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x262563EB
+        style = Paint.Style.FILL
+    }
+    private val eraserOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xCCFFFFFF.toInt()
+        style = Paint.Style.STROKE
+    }
+    private val eraserRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xEE1E293B.toInt()
+        style = Paint.Style.STROKE
+    }
+    private val laserGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val laserCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val laserDotOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val laserDotInnerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val rulerBodyFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xD8F8FAFC.toInt()
+        style = Paint.Style.FILL
+    }
+    private val rulerBodyBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF2563EB.toInt()
+        style = Paint.Style.STROKE
+    }
+    private val rulerTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF334155.toInt()
+        style = Paint.Style.STROKE
+    }
+    private val rulerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF1E3A8A.toInt()
+        textSize = 11f
+        textAlign = Paint.Align.CENTER
     }
 
     private fun drawRulerOverlay(canvas: Canvas) {
@@ -604,22 +623,10 @@ class NoteCanvasView(context: Context) : View(context) {
         canvas.rotate(rulerAngleDeg)
 
         val bodyRect = RectF(-rulerHalfLen, -rulerHalfThickness, rulerHalfLen, rulerHalfThickness)
-        val bodyFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xD8F8FAFC.toInt()
-            style = Paint.Style.FILL
-        }
-        val bodyBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF2563EB.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f / zoomScale
-        }
-        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF334155.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 1.0f / zoomScale
-        }
-        canvas.drawRoundRect(bodyRect, 4f, 4f, bodyFill)
-        canvas.drawRoundRect(bodyRect, 4f, 4f, bodyBorder)
+        rulerBodyBorderPaint.strokeWidth = 1.6f / zoomScale
+        rulerTickPaint.strokeWidth = 1.0f / zoomScale
+        canvas.drawRoundRect(bodyRect, 4f, 4f, rulerBodyFillPaint)
+        canvas.drawRoundRect(bodyRect, 4f, 4f, rulerBodyBorderPaint)
 
         // Millimeter / 5mm ticks along top edge (1 mm ≈ 2.835 pt)
         val step = 5.67f
@@ -627,19 +634,14 @@ class NoteCanvasView(context: Context) : View(context) {
         var idx = 0
         while (x <= rulerHalfLen - 10f) {
             val tickH = if (idx % 5 == 0) 9f else 5f
-            canvas.drawLine(x, -rulerHalfThickness, x, -rulerHalfThickness + tickH, tickPaint)
+            canvas.drawLine(x, -rulerHalfThickness, x, -rulerHalfThickness + tickH, rulerTickPaint)
             x += step
             idx++
         }
 
         // Angle readout in center
         val degText = "${((rulerAngleDeg % 360f + 360f) % 360f).toInt()}°"
-        val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF1E3A8A.toInt()
-            textSize = 11f
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText(degText, 0f, 6f, txtP)
+        canvas.drawText(degText, 0f, 6f, rulerTextPaint)
 
         // Right-end circular rotation knob
         val knobX = rulerHalfLen - 12f
@@ -840,7 +842,12 @@ class NoteCanvasView(context: Context) : View(context) {
                         invalidate()
                     }
                     ActiveTool.TEXT -> {
-                        callbacks?.onTextBoxTap(px, py)
+                        val hitText = page.textBoxes.lastOrNull { it.bounds().expanded(8f).contains(px, py) }
+                        if (hitText != null) {
+                            callbacks?.onTextBoxSelected(hitText)
+                        } else {
+                            callbacks?.onTextBoxTap(px, py)
+                        }
                     }
                     ActiveTool.TAPE -> {
                         // Tap on existing mask tape toggles reveal/hide; otherwise drag to create a new tape strip

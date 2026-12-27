@@ -128,6 +128,35 @@ class NotebookRepository(private val context: Context) {
         updated
     }
 
+    suspend fun duplicateNotebook(id: String): Notebook? = withContext(Dispatchers.IO) {
+        val orig = loadNotebook(id) ?: return@withContext null
+        val newId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val srcDir = notebookDir(id)
+        val dstDir = notebookDir(newId)
+        // Copy PDFs & assets directory
+        srcDir.listFiles()?.forEach { child ->
+            if (child.isFile && child.name != "notebook.json" && child.name != "notebook.json.tmp") {
+                child.copyTo(File(dstDir, child.name), overwrite = true)
+            } else if (child.isDirectory && child.name == "assets") {
+                val dstAssets = assetsDir(newId)
+                child.listFiles { f -> f.isFile }?.forEach { asset ->
+                    asset.copyTo(File(dstAssets, asset.name), overwrite = true)
+                }
+            }
+        }
+        val copy = orig.copy(
+            id = newId,
+            title = "${orig.title} のコピー",
+            createdAt = now,
+            updatedAt = now,
+            isPinned = false,
+            pages = orig.pages.map { it.copy(id = UUID.randomUUID().toString()) }
+        )
+        saveNotebook(copy)
+        copy
+    }
+
     suspend fun saveImageBitmap(notebookId: String, bitmap: Bitmap): String = withContext(Dispatchers.IO) {
         val fileName = "${UUID.randomUUID()}.png"
         val outFile = assetFile(notebookId, fileName)

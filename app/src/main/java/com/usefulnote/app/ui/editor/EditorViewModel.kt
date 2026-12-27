@@ -1162,6 +1162,45 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // ---- Lifecycle Autosave, TextBox Edit/Delete, Notebook Duplicate ----
+
+    fun saveCurrentNotebookNow() {
+        persistCurrentNotebook()
+    }
+
+    fun updateTextBox(id: String, text: String, fontSizePt: Float, colorArgb: Int) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            deleteTextBox(id)
+            return
+        }
+        mutateCurrentPage("テキスト編集") { page ->
+            page.copy(
+                textBoxes = page.textBoxes.map { tb ->
+                    if (tb.id == id) tb.copy(text = trimmed, fontSizePt = fontSizePt, colorArgb = colorArgb) else tb
+                }
+            )
+        }
+        showBanner("テキストを更新しました")
+    }
+
+    fun deleteTextBox(id: String) {
+        mutateCurrentPage("テキスト削除") { page ->
+            page.copy(textBoxes = page.textBoxes.filterNot { it.id == id })
+        }
+        showBanner("テキストを削除しました")
+    }
+
+    fun duplicateNotebook(id: String) {
+        viewModelScope.launch {
+            val copy = repository.duplicateNotebook(id)
+            if (copy != null) {
+                refreshNotebooks()
+                showBanner("「${copy.title}」を作成しました")
+            }
+        }
+    }
+
     // ---- Page Bookmarks (しおり) ----
 
     fun setPageBookmark(pageIndex: Int, bookmarked: Boolean, title: String = "") {

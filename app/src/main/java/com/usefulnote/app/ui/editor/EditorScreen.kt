@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
@@ -49,13 +50,13 @@ import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Screenshot
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.TextFields
@@ -175,6 +176,8 @@ fun EditorScreen(
     onDuplicateSelection: () -> Unit,
     onDeleteSelection: () -> Unit,
     onAddTextBox: (String, Float, Float, Float, Int) -> Unit,
+    onUpdateTextBox: (String, String, Float, Int) -> Unit = { _, _, _, _ -> },
+    onDeleteTextBox: (String) -> Unit = {},
     onMaskTapeCreated: (RectBounds) -> Unit,
     onMaskTapeToggle: (String) -> Unit,
     onSetAllMaskTapesRevealed: (Boolean) -> Unit,
@@ -193,6 +196,8 @@ fun EditorScreen(
     var showPageManager by remember { mutableStateOf(false) }
     var showRecolorDialog by remember { mutableStateOf(false) }
     var pendingTextTap by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    var editingTextBox by remember { mutableStateOf<com.usefulnote.app.model.TextBoxItem?>(null) }
+    var showNotebookSearch by remember { mutableStateOf(false) }
     var rulerVisible by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
     var isReadOnlyMode by remember { mutableStateOf(false) }
@@ -229,6 +234,9 @@ fun EditorScreen(
             override fun onZoomTargetMoved(newRect: RectBounds) = onZoomTargetMoved(newRect)
             override fun onTextBoxTap(pageX: Float, pageY: Float) {
                 pendingTextTap = pageX to pageY
+            }
+            override fun onTextBoxSelected(textBox: com.usefulnote.app.model.TextBoxItem) {
+                editingTextBox = textBox
             }
             override fun onMaskTapeCreated(rect: RectBounds) = onMaskTapeCreated(rect)
             override fun onMaskTapeToggle(tapeId: String) = onMaskTapeToggle(tapeId)
@@ -454,6 +462,13 @@ fun EditorScreen(
             )
 
             ToolChipButton(
+                icon = Icons.Default.Search,
+                label = "検索・移動",
+                selected = showNotebookSearch,
+                onClick = { showNotebookSearch = true }
+            )
+
+            ToolChipButton(
                 icon = Icons.Default.FitScreen,
                 label = "全体表示",
                 selected = false,
@@ -589,7 +604,7 @@ fun EditorScreen(
                             modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
-                                Icons.Default.MenuBook,
+                                Icons.AutoMirrored.Filled.MenuBook,
                                 contentDescription = "閲覧モード",
                                 tint = if (isReadOnlyMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(19.dp)
@@ -708,7 +723,7 @@ fun EditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(15.dp))
                             Text("閲覧モード（タップで編集）", style = MaterialTheme.typography.labelSmall)
                         }
                     }
@@ -1136,6 +1151,178 @@ fun EditorScreen(
                     }
                     TextButton(onClick = { showBookmarkDialog = false }) { Text("閉じる") }
                 }
+            }
+        )
+    }
+
+    editingTextBox?.let { target ->
+        var textInput by remember(target.id) { mutableStateOf(target.text) }
+        var fontSize by remember(target.id) { mutableFloatStateOf(target.fontSizePt) }
+        var textColor by remember(target.id) { mutableIntStateOf(target.colorArgb) }
+
+        AlertDialog(
+            onDismissRequest = { editingTextBox = null },
+            title = { Text("テキストを編集") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = textInput,
+                        onValueChange = { textInput = it },
+                        label = { Text("本文") },
+                        minLines = 2,
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("文字サイズ: ${fontSize.roundToInt()} pt", style = MaterialTheme.typography.labelMedium)
+                    Slider(value = fontSize, onValueChange = { fontSize = it }, valueRange = 8f..36f)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DefaultPalettes.penColors.take(8).forEach { argb ->
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(argb))
+                                    .border(
+                                        width = if (textColor == argb) 2.5.dp else 1.dp,
+                                        color = if (textColor == argb) MaterialTheme.colorScheme.primary else Color(0x44000000),
+                                        shape = CircleShape
+                                    )
+                                    .clickable { textColor = argb }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateTextBox(target.id, textInput, fontSize, textColor)
+                        editingTextBox = null
+                    },
+                    enabled = textInput.isNotBlank()
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        onDeleteTextBox(target.id)
+                        editingTextBox = null
+                    }) { Text("削除", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { editingTextBox = null }) { Text("キャンセル") }
+                }
+            }
+        )
+    }
+
+    if (showNotebookSearch) {
+        var query by remember { mutableStateOf("") }
+        var jumpPage by remember(state.currentPageIndex) { mutableFloatStateOf((state.currentPageIndex + 1).toFloat()) }
+
+        val searchMatches = remember(notebook.pages, query) {
+            val q = query.trim()
+            if (q.isEmpty()) {
+                emptyList()
+            } else {
+                buildList {
+                    notebook.pages.forEachIndexed { idx, p ->
+                        if (p.isBookmarked && p.bookmarkTitle.contains(q, ignoreCase = true)) {
+                            add(idx to "しおり: ${p.bookmarkTitle}")
+                        }
+                        p.textBoxes.forEach { tb ->
+                            if (tb.text.contains(q, ignoreCase = true)) {
+                                add(idx to tb.text.replace('\n', ' '))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showNotebookSearch = false },
+            title = { Text("ノート内検索・ページ移動") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (notebook.pages.size > 1) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("ページジャンプ: P.${jumpPage.roundToInt()} / ${notebook.pages.size}", style = MaterialTheme.typography.labelLarge)
+                                TextButton(onClick = {
+                                    onSelectPage(jumpPage.roundToInt() - 1)
+                                    showNotebookSearch = false
+                                }) { Text("移動") }
+                            }
+                            Slider(
+                                value = jumpPage,
+                                onValueChange = { jumpPage = it },
+                                valueRange = 1f..notebook.pages.size.toFloat()
+                            )
+                        }
+                        HorizontalDivider()
+                    }
+
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("テキスト・しおりを検索") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (query.isNotBlank()) {
+                        if (searchMatches.isEmpty()) {
+                            Text(
+                                "一致するテキスト・しおりが見つかりませんでした",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                searchMatches.take(8).forEach { (pageIdx, snippet) ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                onSelectPage(pageIdx)
+                                                showNotebookSearch = false
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                "P.${pageIdx + 1}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                snippet,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showNotebookSearch = false }) { Text("閉じる") }
             }
         )
     }

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -65,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -101,6 +104,7 @@ fun HomeScreen(
     onSetNotebookFolder: (String, String) -> Unit,
     onAddFolder: (String) -> Unit,
     onDeleteFolder: (String) -> Unit,
+    onDuplicateNotebook: (String) -> Unit = {},
     onDeleteNotebook: (String) -> Unit,
     onToggleDarkMode: () -> Unit,
     onOpenGlobalSettings: (Int) -> Unit,
@@ -118,6 +122,12 @@ fun HomeScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("ALL") } // "ALL", "PINNED", or folder name
+    var sortMode by remember { mutableIntStateOf(0) } // 0=更新日順, 1=名前順, 2=作成日順
+    val sortLabel = when (sortMode) {
+        1 -> "名前順"
+        2 -> "作成日順"
+        else -> "更新日順"
+    }
 
     val allFolders = remember(notebooks, preferences.customFolders) {
         (preferences.customFolders + notebooks.map { it.folderName })
@@ -127,8 +137,8 @@ fun HomeScreen(
             .sorted()
     }
 
-    val filteredNotebooks = remember(notebooks, searchQuery, selectedFilter) {
-        notebooks.filter { nb ->
+    val filteredNotebooks = remember(notebooks, searchQuery, selectedFilter, sortMode) {
+        val base = notebooks.filter { nb ->
             val matchesFilter = when (selectedFilter) {
                 "ALL" -> true
                 "PINNED" -> nb.isPinned
@@ -139,6 +149,11 @@ fun HomeScreen(
                 nb.title.contains(q, ignoreCase = true) ||
                 nb.folderName.contains(q, ignoreCase = true)
             matchesFilter && matchesQuery
+        }
+        when (sortMode) {
+            1 -> base.sortedWith(compareByDescending<Notebook> { it.isPinned }.thenBy { it.title.lowercase() })
+            2 -> base.sortedWith(compareByDescending<Notebook> { it.isPinned }.thenByDescending { it.createdAt })
+            else -> base.sortedWith(compareByDescending<Notebook> { it.isPinned }.thenByDescending { it.updatedAt })
         }
     }
 
@@ -327,6 +342,11 @@ fun HomeScreen(
                     leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text("フォルダ追加") }
                 )
+                AssistChip(
+                    onClick = { sortMode = (sortMode + 1) % 3 },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(sortLabel) }
+                )
             }
 
             if (filteredNotebooks.isEmpty()) {
@@ -387,6 +407,7 @@ fun HomeScreen(
                             onClick = { onOpenNotebook(nb) },
                             onTogglePin = { onTogglePinNotebook(nb.id) },
                             onSetFolder = { folderTarget = nb },
+                            onDuplicate = { onDuplicateNotebook(nb.id) },
                             onRename = { renameTarget = nb },
                             onDelete = { deleteTarget = nb }
                         )
@@ -558,6 +579,7 @@ private fun NotebookCard(
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onSetFolder: () -> Unit,
+    onDuplicate: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -697,6 +719,14 @@ private fun NotebookCard(
                             onClick = {
                                 menuExpanded = false
                                 onSetFolder()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("複製") },
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onDuplicate()
                             }
                         )
                         DropdownMenuItem(

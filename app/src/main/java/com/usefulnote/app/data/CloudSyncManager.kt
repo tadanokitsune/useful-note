@@ -145,8 +145,8 @@ class CloudSyncManager(
                     }
                     remoteNb != null && (localNb == null || remoteNb.updatedAt > localNb.updatedAt + 1000L) -> {
                         // Download cloud -> local
-                        if (remoteDir != null) {
-                            downloadNotebookDir(treeUri, remoteDir.docId, nbId)
+                        remoteDir?.let { dir ->
+                            downloadNotebookDir(treeUri, dir.docId, nbId)
                             downloaded++
                         }
                     }

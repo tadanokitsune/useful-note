@@ -214,12 +214,13 @@ object ShapeRecognizer {
             normQuad < 0.12
 
         when {
-            preferSin && sinFit != null -> {
+            preferSin -> {
+                val sf = sinFit ?: return null
                 // Distinguish sin vs cos by checking phase at the left endpoint (u = -1):
                 // y(u) = A * sin(omega * (u + 1) + phase0) + c
                 val u0 = -1.0
-                val sinAtStart = sinFit.a * sin(sinFit.omega * u0) + sinFit.b * cos(sinFit.omega * u0)
-                val amp = hypot(sinFit.a, sinFit.b).coerceAtLeast(1e-6)
+                val sinAtStart = sf.a * sin(sf.omega * u0) + sf.b * cos(sf.omega * u0)
+                val amp = hypot(sf.a, sf.b).coerceAtLeast(1e-6)
                 val normalizedStart = abs(sinAtStart / amp) // ~0 for sin, ~1 for cos
                 chosenKind = if (normalizedStart > 0.58) RecognizedShapeKind.COS_WAVE else RecognizedShapeKind.SIN_WAVE
 
@@ -227,29 +228,31 @@ object ShapeRecognizer {
                     val frac = i.toDouble() / sampleCount
                     val x = xStart + (xEnd - xStart) * frac
                     val u = 2.0 * (x - minX) / rangeX - 1.0
-                    val y = sinFit.a * sin(sinFit.omega * u) + sinFit.b * cos(sinFit.omega * u) + sinFit.c
+                    val y = sf.a * sin(sf.omega * u) + sf.b * cos(sf.omega * u) + sf.c
                     StrokePoint(x = x.toFloat(), y = y.toFloat(), pressure = 0.5f, width = baseWidth)
                 }
             }
 
-            preferCubic && cubicCoeffs != null -> {
+            preferCubic -> {
+                val cc = cubicCoeffs ?: return null
                 chosenKind = RecognizedShapeKind.CUBIC
                 fittedPoints = List(sampleCount + 1) { i ->
                     val frac = i.toDouble() / sampleCount
                     val x = xStart + (xEnd - xStart) * frac
                     val u = 2.0 * (x - minX) / rangeX - 1.0
-                    val y = evalPoly(cubicCoeffs, u)
+                    val y = evalPoly(cc, u)
                     StrokePoint(x = x.toFloat(), y = y.toFloat(), pressure = 0.5f, width = baseWidth)
                 }
             }
 
-            preferQuad && quadCoeffs != null -> {
+            preferQuad -> {
+                val qc = quadCoeffs ?: return null
                 chosenKind = RecognizedShapeKind.QUADRATIC
                 fittedPoints = List(sampleCount + 1) { i ->
                     val frac = i.toDouble() / sampleCount
                     val x = xStart + (xEnd - xStart) * frac
                     val u = 2.0 * (x - minX) / rangeX - 1.0
-                    val y = evalPoly(quadCoeffs, u)
+                    val y = evalPoly(qc, u)
                     StrokePoint(x = x.toFloat(), y = y.toFloat(), pressure = 0.5f, width = baseWidth)
                 }
             }

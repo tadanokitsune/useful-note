@@ -27,6 +27,11 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: NoteAppViewModel by viewModels()
 
+    override fun onStop() {
+        super.onStop()
+        viewModel.saveCurrentNotebookNow()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -111,6 +116,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onAddFolder = { name -> viewModel.addFolder(name) },
                         onDeleteFolder = { name -> viewModel.deleteFolder(name) },
+                        onDuplicateNotebook = { id -> viewModel.duplicateNotebook(id) },
                         onDeleteNotebook = { id ->
                             viewModel.deleteNotebook(id)
                         },
@@ -202,6 +208,8 @@ class MainActivity : ComponentActivity() {
                         onDuplicateSelection = { viewModel.duplicateLassoSelection() },
                         onDeleteSelection = { viewModel.deleteLassoSelection() },
                         onAddTextBox = { txt, x, y, sz, col -> viewModel.addTextBox(txt, x, y, sz, col) },
+                        onUpdateTextBox = { id, txt, sz, col -> viewModel.updateTextBox(id, txt, sz, col) },
+                        onDeleteTextBox = { id -> viewModel.deleteTextBox(id) },
                         onMaskTapeCreated = { rect -> viewModel.addMaskTape(rect) },
                         onMaskTapeToggle = { id -> viewModel.toggleMaskTapeReveal(id) },
                         onSetAllMaskTapesRevealed = { rev -> viewModel.setAllMaskTapesRevealed(rev) },
