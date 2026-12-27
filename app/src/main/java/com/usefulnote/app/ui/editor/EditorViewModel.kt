@@ -1162,6 +1162,32 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // ---- Page Bookmarks (しおり) ----
+
+    fun setPageBookmark(pageIndex: Int, bookmarked: Boolean, title: String = "") {
+        val nb = _uiState.value.currentNotebook ?: return
+        if (pageIndex !in nb.pages.indices) return
+        val pages = nb.pages.toMutableList()
+        pages[pageIndex] = pages[pageIndex].copy(
+            isBookmarked = bookmarked,
+            bookmarkTitle = if (bookmarked) title.trim() else ""
+        )
+        val updated = nb.copy(pages = pages, updatedAt = System.currentTimeMillis())
+        _uiState.update { it.copy(currentNotebook = updated) }
+        viewModelScope.launch {
+            repository.saveNotebook(updated)
+            refreshNotebooks()
+        }
+        showBanner(
+            if (bookmarked) {
+                val label = title.trim().ifEmpty { "P.${pageIndex + 1}" }
+                "しおり「$label」を追加しました"
+            } else {
+                "P.${pageIndex + 1} のしおりを解除しました"
+            }
+        )
+    }
+
     // ---- Folders ----
 
     fun addFolder(name: String) {

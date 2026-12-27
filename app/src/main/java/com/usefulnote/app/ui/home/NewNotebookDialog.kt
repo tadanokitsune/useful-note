@@ -301,6 +301,44 @@ fun PaperMiniPreview(
                     y += h / 10f
                 }
             }
+            PaperTemplate.TODO_LIST -> {
+                val step = h / 8f
+                var y = step * 1.4f
+                while (y < h - 4f) {
+                    drawRect(
+                        color = accentColor,
+                        topLeft = Offset(6f, y - 5f),
+                        size = Size(5f, 5f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1f)
+                    )
+                    drawLine(lineColor, Offset(14f, y), Offset(w - 6f, y), strokeWidth = 1f)
+                    y += step
+                }
+            }
+            PaperTemplate.MUSIC_STAFF -> {
+                val staffCount = 4
+                val groupH = h / (staffCount + 1)
+                for (g in 0 until staffCount) {
+                    val baseY = groupH * (g + 0.7f)
+                    for (i in 0 until 5) {
+                        val ly = baseY + i * 2.6f
+                        drawLine(lineColor, Offset(6f, ly), Offset(w - 6f, ly), strokeWidth = 0.8f)
+                    }
+                }
+            }
+            PaperTemplate.GENKOU -> {
+                val cols = 6
+                val colW = (w - 12f) / cols
+                for (c in 0 until cols) {
+                    val x = 6f + c * colW
+                    drawRect(
+                        color = lineColor,
+                        topLeft = Offset(x, 6f),
+                        size = Size(colW * 0.72f, h - 12f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.8f)
+                    )
+                }
+            }
         }
     }
 }

@@ -43,7 +43,10 @@ enum class PaperTemplate(val labelJa: String, val spacingPt: Float = 0f) {
     RULED_7MM("7mm罫線", 19.843f),
     RULED_8MM("8mm罫線", 22.677f),
     DOTTED_5MM("5mmドット", 14.173f),
-    CORNELL("コーネル式", 19.843f)
+    CORNELL("コーネル式", 19.843f),
+    TODO_LIST("ToDoリスト", 24.0f),
+    MUSIC_STAFF("五線譜", 6.5f),
+    GENKOU("原稿用紙", 22.0f)
 }
 
 @Serializable

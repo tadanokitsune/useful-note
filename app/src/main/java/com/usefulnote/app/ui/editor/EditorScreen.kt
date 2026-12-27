@@ -29,6 +29,8 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -40,18 +42,24 @@ import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.Flare
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
@@ -113,6 +121,7 @@ fun EditorScreen(
     imageProvider: (String) -> android.graphics.Bitmap?,
     pdfThumbnailLoader: (suspend (String, Int) -> android.graphics.Bitmap?)? = null,
     onOpenGlobalSettings: () -> Unit = {},
+    onSetPageBookmark: (Int, Boolean, String) -> Unit = { _, _, _ -> },
     onBack: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -186,6 +195,9 @@ fun EditorScreen(
     var pendingTextTap by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var rulerVisible by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
+    var isReadOnlyMode by remember { mutableStateOf(false) }
+    var showBookmarkDialog by remember { mutableStateOf(false) }
+    var showStudyTimer by remember { mutableStateOf(false) }
     var fitToScreenVersion by remember { mutableIntStateOf(0) }
     var canvasZoomPercent by remember { mutableIntStateOf(100) }
     var exportInitialScope by remember { mutableStateOf(ExportScope.CURRENT_PAGE) }
@@ -361,6 +373,14 @@ fun EditorScreen(
                             }
                         }
                     }
+                    ActiveTool.LASER -> {
+                        ToolChipButton(
+                            icon = Icons.Default.Flare,
+                            label = "レーザー",
+                            selected = state.activeTool == ActiveTool.LASER,
+                            onClick = { onSetActiveTool(ActiveTool.LASER) }
+                        )
+                    }
                     ActiveTool.HAND -> {
                         ToolChipButton(
                             icon = Icons.Default.PanTool,
@@ -424,6 +444,13 @@ fun EditorScreen(
                 label = "定規",
                 selected = rulerVisible,
                 onClick = { rulerVisible = !rulerVisible }
+            )
+
+            ToolChipButton(
+                icon = Icons.Default.Timer,
+                label = "タイマー",
+                selected = showStudyTimer,
+                onClick = { showStudyTimer = !showStudyTimer }
             )
 
             ToolChipButton(
@@ -546,10 +573,34 @@ fun EditorScreen(
                         }
 
                         IconButton(
-                            onClick = { isFullscreen = true },
-                            modifier = Modifier.size(34.dp)
+                            onClick = { showBookmarkDialog = true },
+                            modifier = Modifier.size(32.dp)
                         ) {
-                            Icon(Icons.Default.Fullscreen, contentDescription = "集中モード", modifier = Modifier.size(20.dp))
+                            Icon(
+                                if (page.isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                contentDescription = "しおり",
+                                tint = if (page.isBookmarked) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { isReadOnlyMode = !isReadOnlyMode },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.MenuBook,
+                                contentDescription = "閲覧モード",
+                                tint = if (isReadOnlyMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { isFullscreen = true },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Default.Fullscreen, contentDescription = "集中モード", modifier = Modifier.size(19.dp))
                         }
 
                         IconButton(
@@ -558,20 +609,20 @@ fun EditorScreen(
                                 exportInitialFormat = ExportFormat.PDF
                                 showExportDialog = true
                             },
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(32.dp)
                         ) {
-                            Icon(Icons.Default.IosShare, contentDescription = "書き出し", modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.IosShare, contentDescription = "書き出し", modifier = Modifier.size(19.dp))
                         }
 
                         IconButton(
                             onClick = onOpenGlobalSettings,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(32.dp)
                         ) {
-                            Icon(Icons.Default.Settings, contentDescription = "全体設定", modifier = Modifier.size(19.dp))
+                            Icon(Icons.Default.Settings, contentDescription = "全体設定", modifier = Modifier.size(18.dp))
                         }
                     }
 
-                    if (!state.preferences.bottomToolbarMode) {
+                    if (!state.preferences.bottomToolbarMode && !isReadOnlyMode) {
                         toolStrip(Modifier)
                     }
                     HorizontalDivider(
@@ -582,7 +633,7 @@ fun EditorScreen(
             }
         },
         bottomBar = {
-            if (!isFullscreen && state.preferences.bottomToolbarMode && !state.isZoomBoxVisible) {
+            if (!isFullscreen && !isReadOnlyMode && state.preferences.bottomToolbarMode && !state.isZoomBoxVisible) {
                 Surface(
                     tonalElevation = 4.dp,
                     shadowElevation = 6.dp
@@ -628,15 +679,53 @@ fun EditorScreen(
                         view.holdToSnapDelayMs = state.preferences.holdToSnapDelayMs
                         view.writingGuideStyle = state.writingGuideStyle
                         view.lassoSelection = state.lassoSelection
-                        view.zoomBoxTargetRect = if (state.isZoomBoxVisible) state.zoomBoxTargetRect else null
-                        view.rulerVisible = rulerVisible
+                        view.zoomBoxTargetRect = if (state.isZoomBoxVisible && !isReadOnlyMode) state.zoomBoxTargetRect else null
+                        view.rulerVisible = rulerVisible && !isReadOnlyMode
                         view.isDarkTheme = state.preferences.darkMode
+                        view.isReadOnlyMode = isReadOnlyMode
                         view.fitToScreenVersion = fitToScreenVersion
                         view.onZoomScaleChanged = { canvasZoomPercent = it }
                         view.callbacks = canvasCallbacks
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                // Floating Read-Only Mode pill (tap to resume editing)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isReadOnlyMode,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.clickable { isReadOnlyMode = false }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Text("閲覧モード（タップで編集）", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+
+                // Floating compact Study Timer (Pomodoro / Stopwatch)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showStudyTimer,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = if (isFullscreen) 56.dp else 10.dp, end = 10.dp)
+                ) {
+                    StudyTimerPill(
+                        onClose = { showStudyTimer = false },
+                        onPomodoroFinished = { onShapeSnappedFeedback("ポモドーロ25分お疲れさまでした！") }
+                    )
+                }
 
                 // Floating tappable Zoom % pill (tap to reset to 100% Fit-to-Screen)
                 androidx.compose.animation.AnimatedVisibility(
@@ -700,7 +789,7 @@ fun EditorScreen(
                 }
 
                 // GoodNotes-style movable floating bar for current pen presets & editable color palette
-                if (state.activeTool == ActiveTool.PEN || state.activeTool == ActiveTool.HIGHLIGHTER) {
+                if (!isReadOnlyMode && (state.activeTool == ActiveTool.PEN || state.activeTool == ActiveTool.HIGHLIGHTER)) {
                     val barPenType = if (state.activeTool == ActiveTool.HIGHLIGHTER) {
                         PenType.HIGHLIGHTER
                     } else {
@@ -1007,6 +1096,143 @@ fun EditorScreen(
                 TextButton(onClick = { pendingTextTap = null }) { Text("キャンセル") }
             }
         )
+    }
+
+    if (showBookmarkDialog) {
+        var bookmarkLabel by remember(page.id, page.bookmarkTitle) { mutableStateOf(page.bookmarkTitle) }
+        AlertDialog(
+            onDismissRequest = { showBookmarkDialog = false },
+            title = { Text("P.${state.currentPageIndex + 1} のしおり") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = bookmarkLabel,
+                        onValueChange = { bookmarkLabel = it },
+                        label = { Text("しおりメモ（任意）") },
+                        placeholder = { Text("例: 第3章、重要公式、試験範囲") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        "ページ管理の「しおり」タブからいつでもこのページへ即ジャンプできます。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onSetPageBookmark(state.currentPageIndex, true, bookmarkLabel)
+                    showBookmarkDialog = false
+                }) { Text(if (page.isBookmarked) "更新" else "しおりを付ける") }
+            },
+            dismissButton = {
+                Row {
+                    if (page.isBookmarked) {
+                        TextButton(onClick = {
+                            onSetPageBookmark(state.currentPageIndex, false, "")
+                            showBookmarkDialog = false
+                        }) { Text("解除", color = MaterialTheme.colorScheme.error) }
+                    }
+                    TextButton(onClick = { showBookmarkDialog = false }) { Text("閉じる") }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun StudyTimerPill(
+    onClose: () -> Unit,
+    onPomodoroFinished: () -> Unit
+) {
+    var isPomodoro by remember { mutableStateOf(true) }
+    var isRunning by remember { mutableStateOf(false) }
+    var seconds by remember { mutableIntStateOf(25 * 60) }
+
+    LaunchedEffect(isRunning, isPomodoro) {
+        while (isRunning) {
+            delay(1000L)
+            if (isPomodoro) {
+                if (seconds > 0) {
+                    seconds--
+                    if (seconds == 0) {
+                        isRunning = false
+                        onPomodoroFinished()
+                    }
+                }
+            } else {
+                seconds++
+            }
+        }
+    }
+
+    val mm = seconds / 60
+    val ss = seconds % 60
+    val timeText = "%02d:%02d".format(mm, ss)
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        shadowElevation = 6.dp,
+        modifier = Modifier.border(
+            0.8.dp,
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            RoundedCornerShape(20.dp)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.clickable {
+                    isRunning = false
+                    isPomodoro = !isPomodoro
+                    seconds = if (isPomodoro) 25 * 60 else 0
+                }
+            ) {
+                Text(
+                    text = if (isPomodoro) "25m" else "計時",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                )
+            }
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            IconButton(
+                onClick = {
+                    if (isPomodoro && seconds == 0) seconds = 25 * 60
+                    isRunning = !isRunning
+                },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (isRunning) "一時停止" else "開始",
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            IconButton(
+                onClick = {
+                    isRunning = false
+                    seconds = if (isPomodoro) 25 * 60 else 0
+                },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = "リセット", modifier = Modifier.size(16.dp))
+            }
+            IconButton(onClick = onClose, modifier = Modifier.size(26.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "閉じる", modifier = Modifier.size(15.dp))
+            }
+        }
     }
 }
 

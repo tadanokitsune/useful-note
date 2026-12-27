@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.GridOn
@@ -53,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.usefulnote.app.model.Notebook
 import com.usefulnote.app.model.PaperBackgroundColor
@@ -75,12 +77,19 @@ fun PageManagerSheet(
     onChangePageTemplate: (Int, PaperTemplate, PaperBackgroundColor) -> Unit
 ) {
     var templateEditPageIdx by remember { mutableIntStateOf(-1) }
+    var showBookmarksOnly by remember { mutableStateOf(false) }
+
+    val bookmarkedCount = remember(notebook.pages) { notebook.pages.count { it.isBookmarked } }
+    val indexedPages = remember(notebook.pages, showBookmarksOnly) {
+        notebook.pages.mapIndexed { idx, p -> idx to p }
+            .filter { !showBookmarksOnly || it.second.isBookmarked }
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(520.dp)
+                .height(540.dp)
                 .padding(horizontal = 16.dp)
         ) {
             Row(
@@ -95,79 +104,146 @@ fun PageManagerSheet(
                     Text("末尾に追加")
                 }
             }
-            Spacer(Modifier.height(10.dp))
 
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 148.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Row(
+                modifier = Modifier.padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                itemsIndexed(notebook.pages, key = { _, p -> p.id }) { idx, page ->
-                    val isCurrent = idx == currentPageIndex
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(
-                                width = if (isCurrent) 2.dp else 1.dp,
-                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .clickable {
-                                onSelectPage(idx)
-                                onDismiss()
-                            },
-                        shape = RoundedCornerShape(10.dp),
-                        elevation = CardDefaults.cardElevation(defaultElevation = if (isCurrent) 4.dp else 1.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(8.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(0.76f)
-                                    .clip(RoundedCornerShape(6.dp))
-                            ) {
-                                com.usefulnote.app.ui.home.PageStrokeThumbnail(
-                                    notebookId = notebook.id,
-                                    page = page,
-                                    imageProvider = { _, fileName -> imageProvider(fileName) },
-                                    pdfThumbnailLoader = if (pdfThumbnailLoader != null) {
-                                        { _, pdfName, pageIdx -> pdfThumbnailLoader(pdfName, pageIdx) }
-                                    } else {
-                                        null
-                                    },
-                                    modifier = Modifier.fillMaxSize()
+                FilterChip(
+                    selected = !showBookmarksOnly,
+                    onClick = { showBookmarksOnly = false },
+                    label = { Text("すべて (${notebook.pages.size})") }
+                )
+                FilterChip(
+                    selected = showBookmarksOnly,
+                    onClick = { showBookmarksOnly = true },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Bookmark,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = Color(0xFFD97706)
+                        )
+                    },
+                    label = { Text("しおり ($bookmarkedCount)") }
+                )
+            }
+
+            if (indexedPages.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "しおりが付いたページはまだありません",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 148.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    itemsIndexed(indexedPages, key = { _, pair -> pair.second.id }) { _, (idx, page) ->
+                        val isCurrent = idx == currentPageIndex
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = if (isCurrent) 2.dp else 1.dp,
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                    shape = RoundedCornerShape(10.dp)
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                .clickable {
+                                    onSelectPage(idx)
+                                    onDismiss()
+                                },
+                            shape = RoundedCornerShape(10.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = if (isCurrent) 4.dp else 1.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Box(
                                     modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(4.dp)
+                                        .fillMaxWidth()
+                                        .aspectRatio(0.76f)
+                                        .clip(RoundedCornerShape(6.dp))
                                 ) {
-                                    Text(
-                                        text = "P.${idx + 1}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isCurrent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    com.usefulnote.app.ui.home.PageStrokeThumbnail(
+                                        notebookId = notebook.id,
+                                        page = page,
+                                        imageProvider = { _, fileName -> imageProvider(fileName) },
+                                        pdfThumbnailLoader = if (pdfThumbnailLoader != null) {
+                                            { _, pdfName, pageIdx -> pdfThumbnailLoader(pdfName, pageIdx) }
+                                        } else {
+                                            null
+                                        },
+                                        modifier = Modifier.fillMaxSize()
                                     )
-                                }
-                                if (page.pdfFileName != null) {
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
                                         modifier = Modifier
-                                            .align(Alignment.TopEnd)
+                                            .align(Alignment.TopStart)
                                             .padding(4.dp)
                                     ) {
                                         Text(
-                                            text = "PDF",
+                                            text = "P.${idx + 1}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                            color = if (isCurrent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
+                                    if (page.isBookmarked) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(0xFFF59E0B),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Bookmark,
+                                                    contentDescription = "しおり",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                                if (page.bookmarkTitle.isNotBlank()) {
+                                                    Text(
+                                                        text = page.bookmarkTitle,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color.White,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else if (page.pdfFileName != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "PDF",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                 }
-                            }
 
                             Spacer(Modifier.height(4.dp))
                             Row(
@@ -222,6 +298,7 @@ fun PageManagerSheet(
                 }
             }
         }
+    }
     }
 
     if (templateEditPageIdx in notebook.pages.indices) {

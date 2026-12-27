@@ -143,7 +143,12 @@ class NoteCanvasView(context: Context) : View(context) {
             }
         }
 
+    var isReadOnlyMode: Boolean = false
     var onZoomScaleChanged: ((Int) -> Unit)? = null
+
+    private data class LaserPoint(val x: Float, val y: Float, val timeMs: Long)
+    private val laserTrail = ArrayList<LaserPoint>()
+    private var isLaserActive = false
 
     // Viewport transform: page coordinates -> view coordinates
     private var zoomScale: Float = 1f
@@ -545,6 +550,51 @@ class NoteCanvasView(context: Context) : View(context) {
             canvas.drawCircle(eraserCursorX, eraserCursorY, r, ringP)
         }
 
+        // Fading Laser Pointer trail (presentation / review mode)
+        if (laserTrail.isNotEmpty()) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val lifetimeMs = 1400f
+            laserTrail.removeAll { (now - it.timeMs) > lifetimeMs }
+            if (laserTrail.isNotEmpty()) {
+                val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                }
+                val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                }
+                for (i in 1 until laserTrail.size) {
+                    val p0 = laserTrail[i - 1]
+                    val p1 = laserTrail[i]
+                    val age = (now - p1.timeMs).toFloat().coerceAtLeast(0f)
+                    val frac = (1f - age / lifetimeMs).coerceIn(0f, 1f)
+                    glowPaint.color = ( (frac * 115f).toInt().coerceIn(0, 255) shl 24 ) or 0xFF1744
+                    glowPaint.strokeWidth = (10f / zoomScale) * (0.35f + 0.65f * frac)
+                    canvas.drawLine(p0.x, p0.y, p1.x, p1.y, glowPaint)
+
+                    corePaint.color = ( (frac * 245f).toInt().coerceIn(0, 255) shl 24 ) or 0xFFFFD6E0.toInt()
+                    corePaint.strokeWidth = (3.4f / zoomScale) * (0.35f + 0.65f * frac)
+                    canvas.drawLine(p0.x, p0.y, p1.x, p1.y, corePaint)
+                }
+                val tip = laserTrail.last()
+                val tipFrac = (1f - (now - tip.timeMs) / lifetimeMs).coerceIn(0f, 1f)
+                val dotOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = ( (tipFrac * 150f).toInt().coerceIn(0, 255) shl 24 ) or 0xFF1744
+                    style = Paint.Style.FILL
+                }
+                val dotInner = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = ( (tipFrac * 255f).toInt().coerceIn(0, 255) shl 24 ) or 0xFFFFFF
+                    style = Paint.Style.FILL
+                }
+                canvas.drawCircle(tip.x, tip.y, (8.5f / zoomScale) * (0.5f + 0.5f * tipFrac), dotOuter)
+                canvas.drawCircle(tip.x, tip.y, (3.2f / zoomScale) * (0.5f + 0.5f * tipFrac), dotInner)
+                postInvalidateOnAnimation()
+            }
+        }
+
         canvas.restore()
     }
 
@@ -710,6 +760,20 @@ class NoteCanvasView(context: Context) : View(context) {
             return true
         }
 
+        // Read-Only Mode: allow tapping Study Mask Tapes to reveal/hide, otherwise 1-finger pan smoothly
+        if (isReadOnlyMode) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                val (tx, ty) = viewToPage(event.x, event.y)
+                val hitTape = page.maskTapes.lastOrNull { it.bounds().expanded(6f).contains(tx, ty) }
+                if (hitTape != null) {
+                    callbacks?.onMaskTapeToggle(hitTape.id)
+                    return true
+                }
+            }
+            handleSingleFingerPan(event)
+            return true
+        }
+
         // Determine if 1-finger should pan instead of draw (HAND tool or Stylus-only palm rejection)
         val fingerShouldPan = activeTool == ActiveTool.HAND ||
             (!isStylus && inputMode == InputMode.STYLUS) ||
@@ -761,6 +825,12 @@ class NoteCanvasView(context: Context) : View(context) {
                 when (activeTool) {
                     ActiveTool.PEN, ActiveTool.HIGHLIGHTER -> {
                         startDrawing(event, isStylus)
+                    }
+                    ActiveTool.LASER -> {
+                        isLaserActive = true
+                        laserTrail.clear()
+                        laserTrail.add(LaserPoint(px, py, android.os.SystemClock.uptimeMillis()))
+                        invalidate()
                     }
                     ActiveTool.ERASER -> {
                         isErasing = true
@@ -873,6 +943,18 @@ class NoteCanvasView(context: Context) : View(context) {
 
                 when {
                     isDrawing -> continueDrawing(event)
+                    isLaserActive -> {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        for (h in 0 until event.historySize) {
+                            val (hx, hy) = viewToPage(event.getHistoricalX(0, h), event.getHistoricalY(0, h))
+                            laserTrail.add(LaserPoint(hx, hy, now))
+                        }
+                        laserTrail.add(LaserPoint(px, py, now))
+                        if (laserTrail.size > 180) {
+                            laserTrail.subList(0, laserTrail.size - 180).clear()
+                        }
+                        invalidate()
+                    }
                     isErasing -> {
                         val r = effectiveEraserRadiusPt()
                         for (h in 0 until event.historySize) {
@@ -936,6 +1018,10 @@ class NoteCanvasView(context: Context) : View(context) {
                 }
                 if (isDrawing) {
                     finishDrawing()
+                }
+                if (isLaserActive) {
+                    isLaserActive = false
+                    postInvalidateOnAnimation()
                 }
                 if (isErasing) {
                     isErasing = false

@@ -301,6 +301,68 @@ object StrokeRenderer {
                 canvas.drawLine(margin, footerY, w - margin, footerY, accentPaint)
                 canvas.drawLine(cueX, headerY, cueX, footerY, accentPaint)
             }
+
+            PaperTemplate.TODO_LIST -> {
+                val step = page.template.spacingPt
+                val topMargin = 52f
+                val checkSize = 11f
+                val checkX = margin + 8f
+                val lineStartX = checkX + checkSize + 10f
+                var y = topMargin
+                // Header divider
+                canvas.drawLine(margin, topMargin - 16f, w - margin, topMargin - 16f, accentPaint)
+                while (y <= h - margin) {
+                    val boxTop = y - checkSize - 2f
+                    canvas.drawRoundRect(
+                        RectF(checkX, boxTop, checkX + checkSize, boxTop + checkSize),
+                        2.2f,
+                        2.2f,
+                        accentPaint
+                    )
+                    canvas.drawLine(lineStartX, y, w - margin, y, linePaint)
+                    y += step
+                }
+            }
+
+            PaperTemplate.MUSIC_STAFF -> {
+                val lineGap = page.template.spacingPt
+                val staffHeight = lineGap * 4f
+                val groupGap = 32f
+                var topY = 56f
+                while (topY + staffHeight <= h - margin) {
+                    for (i in 0 until 5) {
+                        val ly = topY + i * lineGap
+                        canvas.drawLine(margin, ly, w - margin, ly, linePaint)
+                    }
+                    // Left & right barlines
+                    canvas.drawLine(margin, topY, margin, topY + staffHeight, accentPaint)
+                    canvas.drawLine(w - margin, topY, w - margin, topY + staffHeight, accentPaint)
+                    topY += staffHeight + groupGap
+                }
+            }
+
+            PaperTemplate.GENKOU -> {
+                // Classic Japanese vertical manuscript grid (原稿用紙)
+                val cell = page.template.spacingPt
+                val colGap = cell * 0.36f
+                val cols = ((w - margin * 2f) / (cell + colGap)).toInt().coerceAtLeast(6)
+                val rows = ((h - margin * 2f) / cell).toInt().coerceAtLeast(10)
+                val gridW = cols * cell + (cols - 1) * colGap
+                val gridH = rows * cell
+                val startX = (w - gridW) * 0.5f
+                val startY = (h - gridH) * 0.5f
+
+                // Outer border
+                canvas.drawRect(startX - 4f, startY - 4f, startX + gridW + 4f, startY + gridH + 4f, accentPaint)
+                for (c in 0 until cols) {
+                    val cx = startX + c * (cell + colGap)
+                    canvas.drawRect(cx, startY, cx + cell, startY + gridH, linePaint)
+                    for (r in 1 until rows) {
+                        val ry = startY + r * cell
+                        canvas.drawLine(cx, ry, cx + cell, ry, linePaint)
+                    }
+                }
+            }
         }
     }
 

@@ -232,7 +232,9 @@ data class PageData(
     val strokes: List<Stroke> = emptyList(),
     val images: List<PastedImage> = emptyList(),
     val textBoxes: List<TextBoxItem> = emptyList(),
-    val maskTapes: List<MaskTapeItem> = emptyList()
+    val maskTapes: List<MaskTapeItem> = emptyList(),
+    val isBookmarked: Boolean = false,
+    val bookmarkTitle: String = ""
 )
 
 @Serializable

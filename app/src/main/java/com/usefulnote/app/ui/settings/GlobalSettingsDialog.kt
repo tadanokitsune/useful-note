@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flare
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.PanTool
@@ -577,5 +578,6 @@ private fun toolIconFor(tool: ActiveTool): ImageVector = when (tool) {
     ActiveTool.LASSO -> Icons.Default.Crop
     ActiveTool.TEXT -> Icons.Default.TextFields
     ActiveTool.TAPE -> Icons.Default.VisibilityOff
+    ActiveTool.LASER -> Icons.Default.Flare
     ActiveTool.HAND -> Icons.Default.PanTool
 }

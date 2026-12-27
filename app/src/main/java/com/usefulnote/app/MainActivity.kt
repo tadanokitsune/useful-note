@@ -146,6 +146,9 @@ class MainActivity : ComponentActivity() {
                             globalSettingsTab = 0
                             showGlobalSettings = true
                         },
+                        onSetPageBookmark = { idx, bookmarked, title ->
+                            viewModel.setPageBookmark(idx, bookmarked, title)
+                        },
                         onBack = { viewModel.closeNotebook() },
                         onUndo = { viewModel.undo() },
                         onRedo = { viewModel.redo() },

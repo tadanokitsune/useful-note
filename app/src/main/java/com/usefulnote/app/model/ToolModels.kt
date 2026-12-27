@@ -10,6 +10,7 @@ enum class ActiveTool(val labelJa: String) {
     LASSO("投げ縄"),
     TEXT("テキスト"),
     TAPE("暗記テープ"),
+    LASER("レーザー"),
     HAND("移動")
 }
 
