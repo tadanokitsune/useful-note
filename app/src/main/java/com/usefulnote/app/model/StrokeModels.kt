@@ -30,6 +30,13 @@ data class StrokePoint(
 )
 
 @Serializable
+enum class StrokeLineStyle(val labelJa: String) {
+    SOLID("実線"),
+    DASHED("破線"),
+    DOTTED("点線")
+}
+
+@Serializable
 data class Stroke(
     val id: String = UUID.randomUUID().toString(),
     val penType: PenType,
@@ -39,7 +46,8 @@ data class Stroke(
     val points: List<StrokePoint>,
     val isShapeSnapped: Boolean = false,
     val shapeLabel: String? = null,
-    val groupId: String? = null
+    val groupId: String? = null,
+    val lineStyle: StrokeLineStyle = StrokeLineStyle.SOLID
 ) {
     fun bounds(): RectBounds? {
         if (points.isEmpty()) return null
@@ -324,6 +332,10 @@ data class PageData(
     val backgroundColor: PaperBackgroundColor = PaperBackgroundColor.WHITE,
     val pdfFileName: String? = null,
     val pdfPageIndex: Int? = null,
+    val pdfOffsetX: Float = 0f,
+    val pdfOffsetY: Float = 0f,
+    val pdfWidthPt: Float = 0f,
+    val pdfHeightPt: Float = 0f,
     val rotationDeg: Int = 0,
     val strokes: List<Stroke> = emptyList(),
     val images: List<PastedImage> = emptyList(),
@@ -333,6 +345,41 @@ data class PageData(
     val bookmarkTitle: String = "",
     val recognizedText: String = ""
 ) {
+    /**
+     * Expands page margins by adding blank/template space around the top, bottom, left, and/or right.
+     * Shifts all existing strokes, images, text boxes, mask tapes, and PDF placement so annotations
+     * stay 100% aligned.
+     */
+    fun expandMargins(
+        topPt: Float = 0f,
+        bottomPt: Float = 0f,
+        leftPt: Float = 0f,
+        rightPt: Float = 0f
+    ): PageData {
+        val t = topPt.coerceAtLeast(0f)
+        val b = bottomPt.coerceAtLeast(0f)
+        val l = leftPt.coerceAtLeast(0f)
+        val r = rightPt.coerceAtLeast(0f)
+        if (t == 0f && b == 0f && l == 0f && r == 0f) return this
+
+        val newPdfW = if (pdfFileName != null) (if (pdfWidthPt > 0f) pdfWidthPt else widthPt) else pdfWidthPt
+        val newPdfH = if (pdfFileName != null) (if (pdfHeightPt > 0f) pdfHeightPt else heightPt) else pdfHeightPt
+        val newPdfOffX = if (pdfFileName != null) pdfOffsetX + l else pdfOffsetX
+        val newPdfOffY = if (pdfFileName != null) pdfOffsetY + t else pdfOffsetY
+
+        return copy(
+            widthPt = (widthPt + l + r).coerceAtMost(3200f),
+            heightPt = (heightPt + t + b).coerceAtMost(4200f),
+            pdfOffsetX = newPdfOffX,
+            pdfOffsetY = newPdfOffY,
+            pdfWidthPt = newPdfW,
+            pdfHeightPt = newPdfH,
+            strokes = if (l != 0f || t != 0f) strokes.map { it.translated(l, t) } else strokes,
+            images = if (l != 0f || t != 0f) images.map { it.translated(l, t) } else images,
+            textBoxes = if (l != 0f || t != 0f) textBoxes.map { it.translated(l, t) } else textBoxes,
+            maskTapes = if (l != 0f || t != 0f) maskTapes.map { it.copy(x = it.x + l, y = it.y + t) } else maskTapes
+        )
+    }
     /**
      * Rotates the entire page 90° clockwise: swaps widthPt/heightPt and maps (x, y) -> (oldH - y, x).
      */

@@ -295,15 +295,21 @@ object StrokeRenderer {
         if (pdfBackground != null) {
             val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             val rot = ((page.rotationDeg % 360) + 360) % 360
+            val hasCustomBounds = page.pdfWidthPt > 0f && page.pdfHeightPt > 0f
+            val dstLeft = if (hasCustomBounds) page.pdfOffsetX else 0f
+            val dstTop = if (hasCustomBounds) page.pdfOffsetY else 0f
+            val dstW = if (hasCustomBounds) page.pdfWidthPt else page.widthPt
+            val dstH = if (hasCustomBounds) page.pdfHeightPt else page.heightPt
+
             if (rot == 0) {
-                val dst = RectF(0f, 0f, page.widthPt, page.heightPt)
+                val dst = RectF(dstLeft, dstTop, dstLeft + dstW, dstTop + dstH)
                 canvas.drawBitmap(pdfBackground, null, dst, bmpPaint)
             } else {
                 canvas.save()
-                canvas.translate(page.widthPt * 0.5f, page.heightPt * 0.5f)
+                canvas.translate(dstLeft + dstW * 0.5f, dstTop + dstH * 0.5f)
                 canvas.rotate(rot.toFloat())
-                val drawW = if (rot == 90 || rot == 270) page.heightPt else page.widthPt
-                val drawH = if (rot == 90 || rot == 270) page.widthPt else page.heightPt
+                val drawW = if (rot == 90 || rot == 270) dstH else dstW
+                val drawH = if (rot == 90 || rot == 270) dstW else dstH
                 val dst = RectF(-drawW * 0.5f, -drawH * 0.5f, drawW * 0.5f, drawH * 0.5f)
                 canvas.drawBitmap(pdfBackground, null, dst, bmpPaint)
                 canvas.restore()
@@ -555,12 +561,44 @@ object StrokeRenderer {
             return
         }
 
+        if (stroke.penType != PenType.HIGHLIGHTER && stroke.lineStyle != com.usefulnote.app.model.StrokeLineStyle.SOLID) {
+            drawStyledSmoothPath(canvas, stroke, finalColor, offsetX, offsetY)
+            return
+        }
+
         when (stroke.penType) {
             PenType.HIGHLIGHTER -> drawHighlighter(canvas, stroke, finalColor, offsetX, offsetY, isDarkPaper)
             PenType.BALLPOINT -> drawUniformSmoothPath(canvas, stroke, finalColor, offsetX, offsetY)
             PenType.FOUNTAIN, PenType.BRUSH -> drawVariableWidthRibbon(canvas, stroke, finalColor, offsetX, offsetY)
             PenType.PENCIL -> drawPencilStroke(canvas, stroke, finalColor, offsetX, offsetY)
         }
+    }
+
+    private fun drawStyledSmoothPath(
+        canvas: Canvas,
+        stroke: Stroke,
+        color: Int,
+        dx: Float,
+        dy: Float
+    ) {
+        val path = buildSmoothPath(stroke, dx, dy)
+        val w = stroke.baseWidth.coerceAtLeast(0.6f)
+        val intervals = when (stroke.lineStyle) {
+            com.usefulnote.app.model.StrokeLineStyle.DASHED -> floatArrayOf(w * 3.8f, w * 2.4f)
+            com.usefulnote.app.model.StrokeLineStyle.DOTTED -> floatArrayOf(0.1f, w * 2.3f)
+            com.usefulnote.app.model.StrokeLineStyle.SOLID -> null
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeWidth = w
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            if (intervals != null) {
+                pathEffect = DashPathEffect(intervals, 0f)
+            }
+        }
+        canvas.drawPath(path, paint)
     }
 
     private fun drawHighlighter(

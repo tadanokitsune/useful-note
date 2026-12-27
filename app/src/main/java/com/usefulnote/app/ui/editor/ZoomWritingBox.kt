@@ -320,7 +320,8 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
                         colorArgb = color,
                         baseWidth = baseW,
                         alpha = alpha,
-                        points = pts
+                        points = pts,
+                        lineStyle = if (penType == PenType.HIGHLIGHTER) com.usefulnote.app.model.StrokeLineStyle.SOLID else penSettings.lineStyle
                     )
                     holdAnchorX = px
                     holdAnchorY = py

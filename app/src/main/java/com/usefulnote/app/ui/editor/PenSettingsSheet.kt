@@ -84,7 +84,8 @@ fun PenSettingsSheet(
     onToggleHoldToSnap: (Boolean) -> Unit,
     onToggleHighlighterStraightLine: () -> Unit,
     onToggleDarkMode: () -> Unit,
-    onToggleBottomToolbar: () -> Unit
+    onToggleBottomToolbar: () -> Unit,
+    onSelectLineStyle: (com.usefulnote.app.model.StrokeLineStyle) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(initialTab) }
     var showCustomColorPicker by remember { mutableStateOf(false) }
@@ -145,6 +146,23 @@ fun PenSettingsSheet(
                     }
 
                     val isHl = activeTool == ActiveTool.HIGHLIGHTER
+                    if (!isHl) {
+                        Text("線の種類", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            com.usefulnote.app.model.StrokeLineStyle.entries.forEach { style ->
+                                val iconStr = when (style) {
+                                    com.usefulnote.app.model.StrokeLineStyle.SOLID -> "━━"
+                                    com.usefulnote.app.model.StrokeLineStyle.DASHED -> "━ ━"
+                                    com.usefulnote.app.model.StrokeLineStyle.DOTTED -> "・・・"
+                                }
+                                FilterChip(
+                                    selected = penSettings.lineStyle == style,
+                                    onClick = { onSelectLineStyle(style) },
+                                    label = { Text("$iconStr ${style.labelJa}") }
+                                )
+                            }
+                        }
+                    }
                     val currentColor = if (isHl) highlighterSettings.colorArgb else penSettings.colorArgb
                     val currentWidth = if (isHl) highlighterSettings.widthPt else penSettings.widthPt
                     val currentAlpha = if (isHl) highlighterSettings.alpha else penSettings.alpha

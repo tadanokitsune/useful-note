@@ -46,8 +46,15 @@ import java.util.UUID
 import kotlin.math.max
 import kotlin.math.min
 
+data class OpenNotebookTab(
+    val notebookId: String,
+    val title: String,
+    val pageIndex: Int = 0
+)
+
 data class AppUiState(
     val notebooks: List<Notebook> = emptyList(),
+    val openTabs: List<OpenNotebookTab> = emptyList(),
     val currentNotebook: Notebook? = null,
     val currentPageIndex: Int = 0,
     val currentPdfBitmap: Bitmap? = null,
@@ -138,6 +145,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val list = repository.listNotebooks()
             _uiState.update { it.copy(notebooks = list) }
+            com.usefulnote.app.widget.UsefulNoteWidgetProvider.requestRefreshAll(getApplication())
         }
     }
 
@@ -223,6 +231,9 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openNotebook(notebook: Notebook, initialPageIndex: Int = 0) {
+        if (_uiState.value.currentNotebook != null && _uiState.value.currentNotebook?.id != notebook.id) {
+            persistCurrentNotebook()
+        }
         undoHistory.clear()
         val safePageIndex = initialPageIndex.coerceIn(0, (notebook.pages.size - 1).coerceAtLeast(0))
         val targetPage = notebook.pages.getOrNull(safePageIndex)
@@ -233,8 +244,24 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             left = 24f,
             top = 48f
         )
-        _uiState.update {
-            it.copy(
+        _uiState.update { prev ->
+            val prevCur = prev.currentNotebook
+            val updatedTabs = prev.openTabs.map { t ->
+                if (prevCur != null && t.notebookId == prevCur.id) {
+                    t.copy(title = prevCur.title, pageIndex = prev.currentPageIndex)
+                } else {
+                    t
+                }
+            }.toMutableList()
+            val existingIdx = updatedTabs.indexOfFirst { it.notebookId == notebook.id }
+            val newTab = OpenNotebookTab(notebook.id, notebook.title, safePageIndex)
+            if (existingIdx >= 0) {
+                updatedTabs[existingIdx] = newTab
+            } else {
+                updatedTabs.add(newTab)
+            }
+            prev.copy(
+                openTabs = updatedTabs,
                 currentNotebook = notebook,
                 currentPageIndex = safePageIndex,
                 currentPdfBitmap = null,
@@ -245,6 +272,69 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         loadCurrentPagePdfBitmap()
+    }
+
+    fun openNotebookById(notebookId: String) {
+        viewModelScope.launch {
+            val nb = _uiState.value.notebooks.firstOrNull { it.id == notebookId }
+                ?: repository.loadNotebook(notebookId)
+            if (nb != null) {
+                val rememberedPage = _uiState.value.openTabs.firstOrNull { it.notebookId == notebookId }?.pageIndex ?: 0
+                openNotebook(nb, rememberedPage)
+            }
+        }
+    }
+
+    fun switchToTab(notebookId: String) {
+        if (_uiState.value.currentNotebook?.id == notebookId) return
+        val tab = _uiState.value.openTabs.firstOrNull { it.notebookId == notebookId }
+        viewModelScope.launch {
+            val nb = repository.loadNotebook(notebookId)
+                ?: _uiState.value.notebooks.firstOrNull { it.id == notebookId }
+            if (nb != null) {
+                openNotebook(nb, tab?.pageIndex ?: 0)
+            }
+        }
+    }
+
+    fun openNotebookInNewTab(notebookId: String) {
+        switchToTab(notebookId)
+    }
+
+    fun closeTab(notebookId: String) {
+        val state = _uiState.value
+        val remaining = state.openTabs.filterNot { it.notebookId == notebookId }
+        if (state.currentNotebook?.id == notebookId) {
+            persistCurrentNotebook()
+            if (remaining.isNotEmpty()) {
+                _uiState.update { it.copy(openTabs = remaining) }
+                switchToTab(remaining.last().notebookId)
+            } else {
+                _uiState.update { it.copy(openTabs = emptyList()) }
+                closeNotebook()
+            }
+        } else {
+            _uiState.update { it.copy(openTabs = remaining) }
+        }
+    }
+
+    fun setPenLineStyle(style: com.usefulnote.app.model.StrokeLineStyle) {
+        _uiState.update {
+            it.copy(penSettings = it.penSettings.copy(lineStyle = style))
+        }
+    }
+
+    fun expandCurrentPageMargins(
+        topPt: Float = 0f,
+        bottomPt: Float = 0f,
+        leftPt: Float = 0f,
+        rightPt: Float = 0f
+    ) {
+        if (topPt <= 0f && bottomPt <= 0f && leftPt <= 0f && rightPt <= 0f) return
+        mutateCurrentPage("余白を拡張") { p ->
+            p.expandMargins(topPt = topPt, bottomPt = bottomPt, leftPt = leftPt, rightPt = rightPt)
+        }
+        showBanner("ページの余白を拡張しました")
     }
 
     fun closeNotebook() {
@@ -271,11 +361,14 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         val nb = _uiState.value.currentNotebook ?: return
         val clamped = index.coerceIn(0, nb.pages.lastIndex)
         if (clamped == _uiState.value.currentPageIndex) return
-        _uiState.update {
-            it.copy(
+        _uiState.update { prev ->
+            prev.copy(
                 currentPageIndex = clamped,
                 currentPdfBitmap = null,
-                lassoSelection = LassoSelection()
+                lassoSelection = LassoSelection(),
+                openTabs = prev.openTabs.map { t ->
+                    if (t.notebookId == nb.id) t.copy(pageIndex = clamped) else t
+                }
             )
         }
         loadCurrentPagePdfBitmap()

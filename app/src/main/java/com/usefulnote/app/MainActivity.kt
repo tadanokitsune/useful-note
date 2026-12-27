@@ -26,24 +26,47 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
 
     private val viewModel: NoteAppViewModel by viewModels()
+    private val pendingWidgetFolder = mutableStateOf<String?>(null)
 
     override fun onStop() {
         super.onStop()
         viewModel.saveCurrentNotebookNow()
+        com.usefulnote.app.widget.UsefulNoteWidgetProvider.requestRefreshAll(applicationContext)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val nbId = intent.getStringExtra(com.usefulnote.app.widget.UsefulNoteWidgetProvider.EXTRA_OPEN_NOTEBOOK_ID)
+        val folderName = intent.getStringExtra(com.usefulnote.app.widget.UsefulNoteWidgetProvider.EXTRA_OPEN_FOLDER_NAME)
+        when {
+            !nbId.isNullOrBlank() -> viewModel.openNotebookById(nbId)
+            !folderName.isNullOrBlank() -> {
+                if (viewModel.uiState.value.currentNotebook != null) {
+                    viewModel.closeNotebook()
+                }
+                pendingWidgetFolder.value = folderName
+            }
+            intent.action == Intent.ACTION_VIEW && intent.data != null -> {
+                viewModel.importPdf(intent.data!!)
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Support opening a PDF directly via Android "Open with UsefulNote"
-        if (intent?.action == Intent.ACTION_VIEW && intent.data != null) {
-            viewModel.importPdf(intent.data!!)
-        }
+        handleIncomingIntent(intent)
 
         setContent {
             val state by viewModel.uiState.collectAsState()
             var showGlobalSettings by remember { mutableStateOf(false) }
             var globalSettingsTab by remember { mutableIntStateOf(0) }
+            val widgetFolderFilter by pendingWidgetFolder
 
             UsefulNoteTheme(darkTheme = state.preferences.darkMode) {
                 val pdfPickerLauncher = rememberLauncherForActivityResult(
@@ -136,6 +159,7 @@ class MainActivity : ComponentActivity() {
                         isRecognizingText = state.isRecognizingText,
                         ocrProgressLabel = state.ocrProgressLabel,
                         onRecognizeAllNotebooks = { viewModel.recognizeAllNotebooksForSearch() },
+                        initialFolderFilter = widgetFolderFilter,
                         updateCheckResult = state.updateCheckResult,
                         isDownloadingUpdate = state.isDownloadingUpdate,
                         updateDownloadProgress = state.updateDownloadProgress,
@@ -290,6 +314,11 @@ class MainActivity : ComponentActivity() {
                             cm.setPrimaryClip(android.content.ClipData.newPlainText("UsefulNote OCR", txt))
                             viewModel.showBanner("認識テキストをコピーしました")
                         },
+                        onSelectLineStyle = { style -> viewModel.setPenLineStyle(style) },
+                        onExpandMargins = { t, b, l, r -> viewModel.expandCurrentPageMargins(t, b, l, r) },
+                        onSwitchTab = { id -> viewModel.switchToTab(id) },
+                        onOpenNotebookInTab = { id -> viewModel.openNotebookInNewTab(id) },
+                        onCloseTab = { id -> viewModel.closeTab(id) },
                         onExport = { fmt, scope, action, includeBg, selectedPages ->
                             viewModel.exportNote(fmt, scope, action, includeBg, selectedPages) { result ->
                                 result.shareIntent?.let { startActivity(it) }

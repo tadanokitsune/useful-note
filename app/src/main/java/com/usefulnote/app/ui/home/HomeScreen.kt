@@ -114,6 +114,7 @@ fun HomeScreen(
     isRecognizingText: Boolean = false,
     ocrProgressLabel: String? = null,
     onRecognizeAllNotebooks: () -> Unit = {},
+    initialFolderFilter: String? = null,
     updateCheckResult: com.usefulnote.app.data.UpdateCheckResult? = null,
     isDownloadingUpdate: Boolean = false,
     updateDownloadProgress: Float = 0f,
@@ -128,7 +129,12 @@ fun HomeScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
 
     var searchQuery by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf("ALL") } // "ALL", "PINNED", or folder name
+    var selectedFilter by remember { mutableStateOf(initialFolderFilter?.takeIf { it.isNotBlank() } ?: "ALL") } // "ALL", "PINNED", or folder name
+    androidx.compose.runtime.LaunchedEffect(initialFolderFilter) {
+        if (!initialFolderFilter.isNullOrBlank()) {
+            selectedFilter = initialFolderFilter
+        }
+    }
     var sortMode by remember { mutableIntStateOf(0) } // 0=更新日順, 1=名前順, 2=作成日順
     val sortLabel = when (sortMode) {
         1 -> "名前順"

@@ -61,11 +61,14 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -205,6 +208,11 @@ fun EditorScreen(
     onApplyOcrText: (String, Boolean) -> Unit = { _, _ -> },
     onDismissOcrDialog: () -> Unit = {},
     onCopyOcrText: (String) -> Unit = {},
+    onSelectLineStyle: (com.usefulnote.app.model.StrokeLineStyle) -> Unit = {},
+    onExpandMargins: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+    onSwitchTab: (String) -> Unit = {},
+    onOpenNotebookInTab: (String) -> Unit = {},
+    onCloseTab: (String) -> Unit = {},
     onExport: (ExportFormat, ExportScope, ExportAction, Boolean, Set<Int>) -> Unit
 ) {
     val notebook = state.currentNotebook ?: return
@@ -217,11 +225,15 @@ fun EditorScreen(
     var showPageSidebar by remember { mutableStateOf(false) }
     var showRecolorDialog by remember { mutableStateOf(false) }
     var showImageCropDialog by remember { mutableStateOf(false) }
+    var showTabMenu by remember { mutableStateOf(false) }
+    var showAddTabDialog by remember { mutableStateOf(false) }
+    var showMarginExpandDialog by remember { mutableStateOf(false) }
     var pendingTextTap by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var editingTextBox by remember { mutableStateOf<com.usefulnote.app.model.TextBoxItem?>(null) }
     var showNotebookSearch by remember { mutableStateOf(false) }
     var rulerVisible by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
+    var isPresentationMode by remember { mutableStateOf(false) }
     var isReadOnlyMode by remember { mutableStateOf(false) }
     var isEyedropperMode by remember { mutableStateOf(false) }
     var showBookmarkDialog by remember { mutableStateOf(false) }
@@ -508,6 +520,25 @@ fun EditorScreen(
                 onClick = { fitToScreenVersion++ }
             )
 
+            ToolChipButton(
+                icon = Icons.Default.ZoomOutMap,
+                label = "余白拡張",
+                selected = showMarginExpandDialog,
+                onClick = { showMarginExpandDialog = true }
+            )
+
+            ToolChipButton(
+                icon = Icons.Default.Slideshow,
+                label = "プレゼン",
+                selected = isPresentationMode,
+                onClick = {
+                    showPageSidebar = false
+                    onSelectionCleared()
+                    isPresentationMode = true
+                    fitToScreenVersion++
+                }
+            )
+
             Box {
                 ToolChipButton(
                     icon = Icons.Default.AddPhotoAlternate,
@@ -539,7 +570,7 @@ fun EditorScreen(
 
     Scaffold(
         topBar = {
-            if (!isFullscreen) {
+            if (!isFullscreen && !isPresentationMode) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -555,13 +586,108 @@ fun EditorScreen(
                         IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
                         }
-                        Text(
-                            text = notebook.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        // Zero-extra-height Multi-Tab Switcher integrated into the title slot
+                        Box(modifier = Modifier.weight(1f)) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (state.openTabs.size > 1) {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                modifier = Modifier.clickable { showTabMenu = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = notebook.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (state.openTabs.size > 1) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = "${state.openTabs.size}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        Icons.Default.ArrowDropDown,
+                                        contentDescription = "タブ切替",
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showTabMenu,
+                                onDismissRequest = { showTabMenu = false }
+                            ) {
+                                state.openTabs.forEach { tab ->
+                                    val isCurrent = tab.notebookId == notebook.id
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = tab.title,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                Text(
+                                                    text = "P.${tab.pageIndex + 1}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        },
+                                        trailingIcon = {
+                                            IconButton(
+                                                onClick = {
+                                                    showTabMenu = false
+                                                    onCloseTab(tab.notebookId)
+                                                },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = "タブを閉じる",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            showTabMenu = false
+                                            onSwitchTab(tab.notebookId)
+                                        }
+                                    )
+                                }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("別のノートをタブで開く") },
+                                    leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                                    onClick = {
+                                        showTabMenu = false
+                                        showAddTabDialog = true
+                                    }
+                                )
+                            }
+                        }
 
                         IconButton(
                             onClick = onUndo,
@@ -686,7 +812,7 @@ fun EditorScreen(
             }
         },
         bottomBar = {
-            if (!isFullscreen && !isReadOnlyMode && state.preferences.bottomToolbarMode && !state.isZoomBoxVisible) {
+            if (!isFullscreen && !isPresentationMode && !isReadOnlyMode && state.preferences.bottomToolbarMode && !state.isZoomBoxVisible) {
                 Surface(
                     tonalElevation = 4.dp,
                     shadowElevation = 6.dp
@@ -720,7 +846,7 @@ fun EditorScreen(
                         view.page = page
                         view.pdfBackground = state.currentPdfBitmap
                         view.imageProvider = imageProvider
-                        view.activeTool = state.activeTool
+                        view.activeTool = if (isPresentationMode) ActiveTool.LASER else state.activeTool
                         view.lassoMode = state.lassoMode
                         view.penSettings = state.penSettings
                         view.highlighterSettings = state.highlighterSettings
@@ -893,7 +1019,7 @@ fun EditorScreen(
                 }
 
                 // Floating compact exit-fullscreen pill in Zen mode
-                if (isFullscreen) {
+                if (isFullscreen && !isPresentationMode) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
@@ -914,8 +1040,67 @@ fun EditorScreen(
                     }
                 }
 
+                // Presentation Mode floating HUD capsule (Laser pointer active + slide controls)
+                if (isPresentationMode) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color(0xCC111827),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            IconButton(
+                                onClick = { onSelectPage(state.currentPageIndex - 1) },
+                                enabled = state.currentPageIndex > 0,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.ChevronLeft,
+                                    contentDescription = "前のページ",
+                                    tint = if (state.currentPageIndex > 0) Color.White else Color.Gray
+                                )
+                            }
+                            Text(
+                                text = "${state.currentPageIndex + 1} / ${notebook.pages.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            )
+                            IconButton(
+                                onClick = { onSelectPage(state.currentPageIndex + 1) },
+                                enabled = state.currentPageIndex < notebook.pages.lastIndex,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.ChevronRight,
+                                    contentDescription = "次のページ",
+                                    tint = if (state.currentPageIndex < notebook.pages.lastIndex) Color.White else Color.Gray
+                                )
+                            }
+                            IconButton(
+                                onClick = { fitToScreenVersion++ },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Default.FitScreen, contentDescription = "全体表示", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                            TextButton(
+                                onClick = { isPresentationMode = false }
+                            ) {
+                                Text("終了", color = Color(0xFFFCA5A5), style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                }
+
                 // GoodNotes-style movable floating bar for current pen presets & editable color palette
-                if (!isReadOnlyMode && (state.activeTool == ActiveTool.PEN || state.activeTool == ActiveTool.HIGHLIGHTER)) {
+                if (!isReadOnlyMode && !isPresentationMode && (state.activeTool == ActiveTool.PEN || state.activeTool == ActiveTool.HIGHLIGHTER)) {
                     val barPenType = if (state.activeTool == ActiveTool.HIGHLIGHTER) {
                         PenType.HIGHLIGHTER
                     } else {
@@ -1151,7 +1336,124 @@ fun EditorScreen(
             onToggleHoldToSnap = onToggleHoldToSnap,
             onToggleHighlighterStraightLine = onToggleHighlighterStraightLine,
             onToggleDarkMode = onToggleDarkMode,
-            onToggleBottomToolbar = onToggleBottomToolbar
+            onToggleBottomToolbar = onToggleBottomToolbar,
+            onSelectLineStyle = onSelectLineStyle
+        )
+    }
+
+    if (showAddTabDialog) {
+        val openIds = state.openTabs.map { it.notebookId }.toSet()
+        val candidates = state.notebooks.filter { it.id !in openIds }
+        AlertDialog(
+            onDismissRequest = { showAddTabDialog = false },
+            title = { Text("別のノートをタブで開く") },
+            text = {
+                if (candidates.isEmpty()) {
+                    Text(
+                        "すべてのノートがすでにタブで開かれています。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        candidates.take(12).forEach { cand ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showAddTabDialog = false
+                                        onOpenNotebookInTab(cand.id)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = cand.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "${cand.pages.size}P",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAddTabDialog = false }) { Text("閉じる") }
+            }
+        )
+    }
+
+    if (showMarginExpandDialog) {
+        var expandTop by remember { mutableStateOf(false) }
+        var expandBottom by remember { mutableStateOf(true) }
+        var expandLeft by remember { mutableStateOf(false) }
+        var expandRight by remember { mutableStateOf(false) }
+        var amountPt by remember { mutableFloatStateOf(200f) }
+
+        AlertDialog(
+            onDismissRequest = { showMarginExpandDialog = false },
+            title = { Text("ページの余白を拡張") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "現在のサイズ: ${page.widthPt.roundToInt()} × ${page.heightPt.roundToInt()} pt\n拡張したい方向を選択してください（PDFページも注釈位置を維持したまま余白を追加できます）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(selected = expandTop, onClick = { expandTop = !expandTop }, label = { Text("上") })
+                        FilterChip(selected = expandBottom, onClick = { expandBottom = !expandBottom }, label = { Text("下") })
+                        FilterChip(selected = expandLeft, onClick = { expandLeft = !expandLeft }, label = { Text("左") })
+                        FilterChip(selected = expandRight, onClick = { expandRight = !expandRight }, label = { Text("右") })
+                    }
+                    Text("拡張する広さ: +${amountPt.roundToInt()} pt", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(100f to "小", 200f to "中", 350f to "大").forEach { (pt, lbl) ->
+                            FilterChip(
+                                selected = amountPt == pt,
+                                onClick = { amountPt = pt },
+                                label = { Text("$lbl (+${pt.toInt()})") }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onExpandMargins(
+                            if (expandTop) amountPt else 0f,
+                            if (expandBottom) amountPt else 0f,
+                            if (expandLeft) amountPt else 0f,
+                            if (expandRight) amountPt else 0f
+                        )
+                        showMarginExpandDialog = false
+                    },
+                    enabled = expandTop || expandBottom || expandLeft || expandRight
+                ) { Text("余白を拡張") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMarginExpandDialog = false }) { Text("キャンセル") }
+            }
         )
     }
 

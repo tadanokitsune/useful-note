@@ -39,6 +39,27 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <receiver
+            android:name=".widget.UsefulNoteWidgetProvider"
+            android:exported="true"
+            android:label="UsefulNote ノート・フォルダ">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/useful_note_widget_info" />
+        </receiver>
+
+        <activity
+            android:name=".widget.UsefulNoteWidgetConfigActivity"
+            android:exported="true"
+            android:theme="@style/Theme.UsefulNote">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

@@ -1499,7 +1499,8 @@ class NoteCanvasView(context: Context) : View(context) {
             colorArgb = color,
             baseWidth = width,
             alpha = alpha,
-            points = pts
+            points = pts,
+            lineStyle = if (penType == PenType.HIGHLIGHTER) com.usefulnote.app.model.StrokeLineStyle.SOLID else penSettings.lineStyle
         )
         holdAnchorX = px
         holdAnchorY = py

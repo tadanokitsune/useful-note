@@ -100,7 +100,8 @@ data class PenSettings(
     val penType: PenType = PenType.FOUNTAIN,
     val colorArgb: Int = 0xFF1A1C20.toInt(),
     val widthPt: Float = 2.0f,
-    val alpha: Float = 1.0f
+    val alpha: Float = 1.0f,
+    val lineStyle: StrokeLineStyle = StrokeLineStyle.SOLID
 )
 
 @Serializable
