@@ -147,9 +147,17 @@ class StrokeStabilizer(
             )
         }
 
-        // 3. Centripetal Catmull-Rom spline resampling for silky smooth curves
-        if (effectiveSmoothing > 0.15f && pts.size >= 4) {
-            pts = resampleCatmullRom(pts, maxSegmentLength = if (effectiveSmoothing > 0.7f) 1.6f else 2.4f)
+        // 3. Centripetal Catmull-Rom spline resampling for silky smooth curves & entry bulb contour
+        val needsRibbonSubdivision = penType == PenType.FOUNTAIN || penType == PenType.BRUSH
+        if ((effectiveSmoothing > 0.15f || needsRibbonSubdivision) && pts.size >= 4) {
+            val segLen = if (needsRibbonSubdivision) {
+                min(1.5f, baseWidth * 0.45f).coerceAtLeast(0.6f)
+            } else if (effectiveSmoothing > 0.7f) {
+                1.6f
+            } else {
+                2.4f
+            }
+            pts = resampleCatmullRom(pts, maxSegmentLength = segLen)
         }
 
         // 4. Compute final clean widths with natural entry ("トンっ") and Tome vs Harai endings
@@ -307,21 +315,28 @@ class StrokeStabilizer(
 
             var w = computePointWidth(p.pressure, vel, angle, prevW, progress)
 
-            // 1. Entry ("トンっ" uchi-komi): full, slightly bold touch-down that settles smoothly
-            val entrySpan = when (penType) {
-                PenType.BRUSH -> 0.09f
-                PenType.FOUNTAIN -> 0.05f
-                else -> 0.03f
-            }
-            if (progress < entrySpan) {
-                val t = (progress / entrySpan).coerceIn(0f, 1f)
-                val ease = 0.5f * (1f + cos(t * PI.toFloat())) // 1 at start -> 0 at entrySpan
-                val boost = when (penType) {
-                    PenType.BRUSH -> 0.14f
-                    PenType.FOUNTAIN -> 0.06f
-                    else -> 0.0f
+            // 1. Entry ("トンっ" rounded bulb -> gradual smooth taper into body):
+            //    Measured in physical arc length (pt) so proportions stay consistent on short & long strokes.
+            if (penType == PenType.BRUSH || penType == PenType.FOUNTAIN) {
+                val peakBoost = if (penType == PenType.BRUSH) 0.34f else 0.22f
+                val startBoost = if (penType == PenType.BRUSH) 0.14f else 0.08f
+                val peakDist = min(totalLen * 0.14f, baseWidth * 0.65f).coerceAtLeast(0.5f)
+                val endDist = min(totalLen * 0.55f, baseWidth * 3.4f).coerceAtLeast(peakDist + 1.0f)
+
+                if (accLen < endDist) {
+                    val mult = if (accLen <= peakDist) {
+                        // Smooth rounded swell from start cap outward to bulb peak
+                        val u = (accLen / peakDist).coerceIn(0f, 1f)
+                        val swellEase = sin(u * PI.toFloat() * 0.5f)
+                        1f + startBoost + (peakBoost - startBoost) * swellEase
+                    } else {
+                        // Gradual C1-continuous cosine ease from bulb peak down to 1.0x body width
+                        val u = ((accLen - peakDist) / (endDist - peakDist)).coerceIn(0f, 1f)
+                        val easeOut = 0.5f * (1f + cos(u * PI.toFloat()))
+                        1f + peakBoost * easeOut
+                    }
+                    w *= mult
                 }
-                w *= (1f + boost * ease)
             }
 
             // 2. Exit: "はらい" (sweep -> graceful taper) vs "止め" (stop -> grounded rounded "トンっ")
@@ -362,9 +377,10 @@ class StrokeStabilizer(
 
     companion object {
         /**
-         * Detects and repairs two common bare-finger smartphone writing artifacts:
-         * 1. Accidental lift-off whip/jitter (touch centroid rolling off the glass on ACTION_UP).
-         * 2. Overly long / erratic hooks ("はね" overshoot) at the end of a stroke.
+         * Detects and repairs two common bare-finger smartphone writing artifacts while preserving
+         * deliberate directional sweeps ("はらい") at their full drawn length:
+         * 1. Accidental off-direction lift-off whip/jitter on ACTION_UP.
+         * 2. Overly long / erratic sharp hooks ("はね" overshoot, turn > 88°) at the end of a stroke.
          */
         fun correctTailFlickAndHook(
             points: List<StrokePoint>,
@@ -377,7 +393,7 @@ class StrokeStabilizer(
 
             val mutable = points.toMutableList()
 
-            // Step A: Trim accidental final lift-off jitter (last 1..3 points with abrupt spike)
+            // Step A: Trim ONLY off-direction lift-off jitter or micro-backtrack (never trim smooth directional はらい!)
             val segLengths = FloatArray(mutable.size - 1) { i ->
                 hypot(mutable[i + 1].x - mutable[i].x, mutable[i + 1].y - mutable[i].y)
             }
@@ -399,10 +415,14 @@ class StrokeStabilizer(
                 val turnAngle = angleBetween(v1x, v1y, v2x, v2y)
 
                 val dtEnd = max(1L, pEnd.timestamp - pMid.timestamp)
-                val isSuddenLiftSpike = len2 > medianSeg * (3.2f - strength * 1.1f) && dtEnd <= 35L
+                // Require off-direction deflection (turnAngle > 38°) so smooth fast sweeps ("はらい") keep full length
+                val isOffDirectionSpike = len2 > medianSeg * (3.2f - strength * 1.1f) &&
+                    dtEnd <= 35L &&
+                    turnAngle > 38f
+                val isTeleportJump = len2 > medianSeg * 6.5f && dtEnd <= 20L
                 val isMicroBacktrack = turnAngle > (115f - strength * 25f) && len2 < baseWidth * 3.5f
 
-                if (isSuddenLiftSpike || isMicroBacktrack) {
+                if (isOffDirectionSpike || isTeleportJump || isMicroBacktrack) {
                     mutable.removeAt(n - 1)
                     trimmed++
                 } else {
@@ -410,7 +430,7 @@ class StrokeStabilizer(
                 }
             }
 
-            // Step B: Detect & normalize overly long hook ("はね") in the final 35% of the stroke
+            // Step B: Detect & normalize overly long sharp hook ("はね", turn > 88°) without shortening curved はらい
             if (mutable.size >= 6) {
                 val searchStart = max(2, (mutable.size * 0.62f).toInt())
                 var hookCornerIdx = -1
@@ -422,7 +442,7 @@ class StrokeStabilizer(
                     val v2x = mutable[min(mutable.lastIndex, i + 2)].x - mutable[i].x
                     val v2y = mutable[min(mutable.lastIndex, i + 2)].y - mutable[i].y
                     val turn = angleBetween(v1x, v1y, v2x, v2y)
-                    if (turn > 55f && turn > maxTurn) {
+                    if (turn > 88f && turn > maxTurn) {
                         maxTurn = turn
                         hookCornerIdx = i
                     }
