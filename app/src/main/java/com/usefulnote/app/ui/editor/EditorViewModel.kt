@@ -273,15 +273,82 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             setActiveTool(ActiveTool.HIGHLIGHTER)
             return
         }
+        val cfg = getQuickBarConfig(penType)
+        val presetWidth = cfg.widthPresets.getOrElse(cfg.selectedWidthIndex) { penType.defaultWidthPt }
         _uiState.update {
             it.copy(
                 activeTool = ActiveTool.PEN,
                 penSettings = it.penSettings.copy(
                     penType = penType,
-                    widthPt = penType.defaultWidthPt,
+                    widthPt = presetWidth.coerceIn(penType.minWidthPt, penType.maxWidthPt),
                     alpha = penType.defaultAlpha
                 )
             )
+        }
+    }
+
+    private fun currentBarPenType(): PenType =
+        if (_uiState.value.activeTool == ActiveTool.HIGHLIGHTER) PenType.HIGHLIGHTER else _uiState.value.penSettings.penType
+
+    private fun getQuickBarConfig(penType: PenType): com.usefulnote.app.model.PenQuickBarConfig {
+        return _uiState.value.preferences.penBarConfigs[penType]
+            ?: com.usefulnote.app.model.DefaultPalettes.defaultQuickBarConfig(penType)
+    }
+
+    fun selectQuickWidthPreset(index: Int) {
+        val penType = currentBarPenType()
+        val cfg = getQuickBarConfig(penType)
+        val clampedIdx = index.coerceIn(0, cfg.widthPresets.lastIndex)
+        val targetWidth = cfg.widthPresets[clampedIdx].coerceIn(penType.minWidthPt, penType.maxWidthPt)
+
+        val updatedMap = _uiState.value.preferences.penBarConfigs.toMutableMap()
+        updatedMap[penType] = cfg.copy(selectedWidthIndex = clampedIdx)
+        updatePreferences(_uiState.value.preferences.copy(penBarConfigs = updatedMap))
+        setPenWidth(targetWidth)
+    }
+
+    fun updateQuickWidthPreset(index: Int, newWidthPt: Float) {
+        val penType = currentBarPenType()
+        val cfg = getQuickBarConfig(penType)
+        val clampedIdx = index.coerceIn(0, cfg.widthPresets.lastIndex)
+        val clampedW = newWidthPt.coerceIn(penType.minWidthPt, penType.maxWidthPt)
+        val newList = cfg.widthPresets.toMutableList()
+        newList[clampedIdx] = clampedW
+
+        val updatedMap = _uiState.value.preferences.penBarConfigs.toMutableMap()
+        updatedMap[penType] = cfg.copy(widthPresets = newList, selectedWidthIndex = clampedIdx)
+        updatePreferences(_uiState.value.preferences.copy(penBarConfigs = updatedMap))
+        setPenWidth(clampedW)
+    }
+
+    fun addColorToCurrentPenPalette(argb: Int) {
+        val penType = currentBarPenType()
+        val cfg = getQuickBarConfig(penType)
+        val newColors = if (argb in cfg.paletteColors) cfg.paletteColors else (cfg.paletteColors + argb).takeLast(12)
+        val updatedMap = _uiState.value.preferences.penBarConfigs.toMutableMap()
+        updatedMap[penType] = cfg.copy(paletteColors = newColors)
+        updatePreferences(_uiState.value.preferences.copy(penBarConfigs = updatedMap))
+        setPenColor(argb)
+    }
+
+    fun removeColorFromCurrentPenPalette(argb: Int) {
+        val penType = currentBarPenType()
+        val cfg = getQuickBarConfig(penType)
+        if (cfg.paletteColors.size <= 1) {
+            showBanner("パレットには最低1色必要です")
+            return
+        }
+        val newColors = cfg.paletteColors.filterNot { it == argb }
+        val updatedMap = _uiState.value.preferences.penBarConfigs.toMutableMap()
+        updatedMap[penType] = cfg.copy(paletteColors = newColors)
+        updatePreferences(_uiState.value.preferences.copy(penBarConfigs = updatedMap))
+        val activeColor = if (penType == PenType.HIGHLIGHTER) {
+            _uiState.value.highlighterSettings.colorArgb
+        } else {
+            _uiState.value.penSettings.colorArgb
+        }
+        if (activeColor == argb && newColors.isNotEmpty()) {
+            setPenColor(newColors.first())
         }
     }
 

@@ -85,12 +85,20 @@ data class HighlighterSettings(
 )
 
 @Serializable
+data class PenQuickBarConfig(
+    val widthPresets: List<Float>,
+    val selectedWidthIndex: Int = 1,
+    val paletteColors: List<Int>
+)
+
+@Serializable
 data class AppPreferences(
     val inputMode: InputMode = InputMode.AUTO,
     val stabilization: StabilizationConfig = StabilizationConfig(),
     val holdToSnapEnabled: Boolean = true,
     val holdToSnapDelayMs: Long = 450L,
-    val customColors: List<Int> = DefaultPalettes.initialCustomColors
+    val customColors: List<Int> = DefaultPalettes.initialCustomColors,
+    val penBarConfigs: Map<PenType, PenQuickBarConfig> = DefaultPalettes.defaultPenBarConfigs()
 )
 
 object DefaultPalettes {
@@ -122,4 +130,62 @@ object DefaultPalettes {
         0xFF1E3A5F.toInt(), // Classic Fountain Navy
         0xFF8B2635.toInt()  // Burgundy Ink
     )
+
+    fun defaultQuickBarConfig(penType: PenType): PenQuickBarConfig = when (penType) {
+        PenType.FOUNTAIN -> PenQuickBarConfig(
+            widthPresets = listOf(0.6f, 1.5f, 3.0f),
+            selectedWidthIndex = 1,
+            paletteColors = listOf(
+                0xFF1A1C20.toInt(),
+                0xFF0369A1.toInt(),
+                0xFFDC2626.toInt(),
+                0xFF15803D.toInt(),
+                0xFF7C3AED.toInt()
+            )
+        )
+        PenType.BALLPOINT -> PenQuickBarConfig(
+            widthPresets = listOf(0.7f, 1.6f, 3.2f),
+            selectedWidthIndex = 1,
+            paletteColors = listOf(
+                0xFF1A1C20.toInt(),
+                0xFF1D4ED8.toInt(),
+                0xFFDC2626.toInt(),
+                0xFF15803D.toInt()
+            )
+        )
+        PenType.BRUSH -> PenQuickBarConfig(
+            widthPresets = listOf(2.0f, 4.5f, 8.5f),
+            selectedWidthIndex = 1,
+            paletteColors = listOf(
+                0xFF1A1C20.toInt(),
+                0xFFDC2626.toInt(),
+                0xFF0369A1.toInt(),
+                0xFF9A3412.toInt()
+            )
+        )
+        PenType.HIGHLIGHTER -> PenQuickBarConfig(
+            widthPresets = listOf(10.0f, 15.0f, 24.0f),
+            selectedWidthIndex = 1,
+            paletteColors = listOf(
+                0xFFFFF026.toInt(),
+                0xFF4ADE80.toInt(),
+                0xFF38BDF8.toInt(),
+                0xFFFB7185.toInt(),
+                0xFFC084FC.toInt()
+            )
+        )
+        PenType.PENCIL -> PenQuickBarConfig(
+            widthPresets = listOf(0.8f, 1.8f, 3.5f),
+            selectedWidthIndex = 1,
+            paletteColors = listOf(
+                0xFF374151.toInt(),
+                0xFF1A1C20.toInt(),
+                0xFF1D4ED8.toInt(),
+                0xFFDC2626.toInt()
+            )
+        )
+    }
+
+    fun defaultPenBarConfigs(): Map<PenType, PenQuickBarConfig> =
+        PenType.entries.associateWith { defaultQuickBarConfig(it) }
 }

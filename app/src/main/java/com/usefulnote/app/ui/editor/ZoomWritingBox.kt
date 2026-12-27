@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -176,6 +177,7 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
         val s = uniformScale()
 
         canvas.save()
+        canvas.clipRect(0, 0, width, height)
         canvas.scale(s, s)
         canvas.translate(-targetRect.left, -targetRect.top)
         StrokeRenderer.renderPage(
@@ -446,10 +448,12 @@ fun ZoomWritingBoxPanel(
                 }
             }
 
-            // Magnified writing area (supports 2-finger pinch zoom & pan)
+            // Magnified writing area (supports 2-finger pinch zoom & pan, strictly clipped to bounds)
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clipToBounds()
                     .border(1.dp, Color(0x332563EB))
             ) {
                 AndroidView(

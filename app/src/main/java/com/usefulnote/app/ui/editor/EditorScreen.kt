@@ -67,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -93,6 +94,10 @@ fun EditorScreen(
     onSelectPenType: (com.usefulnote.app.model.PenType) -> Unit,
     onSelectColor: (Int) -> Unit,
     onAddCustomColor: (Int) -> Unit,
+    onSelectQuickWidthSlot: (Int) -> Unit,
+    onUpdateQuickWidthSlot: (Int, Float) -> Unit,
+    onAddPaletteColor: (Int) -> Unit,
+    onRemovePaletteColor: (Int) -> Unit,
     onChangeWidth: (Float) -> Unit,
     onChangeAlpha: (Float) -> Unit,
     onSelectEraserMode: (EraserMode) -> Unit,
@@ -344,33 +349,7 @@ fun EditorScreen(
 
                     Spacer(Modifier.width(2.dp))
 
-                    // Quick Color Dots
-                    val activeColor = if (state.activeTool == ActiveTool.HIGHLIGHTER) {
-                        state.highlighterSettings.colorArgb
-                    } else {
-                        state.penSettings.colorArgb
-                    }
-                    val quickColors = if (state.activeTool == ActiveTool.HIGHLIGHTER) {
-                        DefaultPalettes.highlighterColors.take(4)
-                    } else {
-                        DefaultPalettes.penColors.take(5)
-                    }
-                    quickColors.forEach { argb ->
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(Color(argb))
-                                .border(
-                                    width = if (activeColor == argb) 2.5.dp else 1.dp,
-                                    color = if (activeColor == argb) MaterialTheme.colorScheme.primary else Color(0x44000000),
-                                    shape = CircleShape
-                                )
-                                .clickable { onSelectColor(argb) }
-                        )
-                    }
-
-                    // Pen & Color customization button
+                    // Pen & Color full settings button
                     FilledTonalIconButton(
                         onClick = {
                             penSheetInitialTab = 0
@@ -455,10 +434,12 @@ fun EditorScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            var canvasContainerSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .onSizeChanged { canvasContainerSize = it }
             ) {
                 AndroidView(
                     factory = { ctx -> NoteCanvasView(ctx) },
@@ -483,6 +464,39 @@ fun EditorScreen(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                // GoodNotes-style movable floating bar for current pen presets & editable color palette
+                if (state.activeTool == ActiveTool.PEN || state.activeTool == ActiveTool.HIGHLIGHTER) {
+                    val barPenType = if (state.activeTool == ActiveTool.HIGHLIGHTER) {
+                        com.usefulnote.app.model.PenType.HIGHLIGHTER
+                    } else {
+                        state.penSettings.penType
+                    }
+                    val barConfig = state.preferences.penBarConfigs[barPenType]
+                        ?: DefaultPalettes.defaultQuickBarConfig(barPenType)
+                    val curColor = if (state.activeTool == ActiveTool.HIGHLIGHTER) {
+                        state.highlighterSettings.colorArgb
+                    } else {
+                        state.penSettings.colorArgb
+                    }
+                    val curWidth = if (state.activeTool == ActiveTool.HIGHLIGHTER) {
+                        state.highlighterSettings.widthPt
+                    } else {
+                        state.penSettings.widthPt
+                    }
+                    FloatingPenBar(
+                        penType = barPenType,
+                        config = barConfig,
+                        currentColorArgb = curColor,
+                        currentWidthPt = curWidth,
+                        containerSize = canvasContainerSize,
+                        onSelectWidthSlot = onSelectQuickWidthSlot,
+                        onUpdateWidthSlot = onUpdateQuickWidthSlot,
+                        onSelectColor = onSelectColor,
+                        onAddPaletteColor = onAddPaletteColor,
+                        onRemovePaletteColor = onRemovePaletteColor
+                    )
+                }
 
                 // Floating Status Banner (e.g. "直線に補正しました", "保存しました")
                 androidx.compose.animation.AnimatedVisibility(
