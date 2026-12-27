@@ -38,7 +38,8 @@ data class Stroke(
     val alpha: Float = 1f,
     val points: List<StrokePoint>,
     val isShapeSnapped: Boolean = false,
-    val shapeLabel: String? = null
+    val shapeLabel: String? = null,
+    val groupId: String? = null
 ) {
     fun bounds(): RectBounds? {
         if (points.isEmpty()) return null
@@ -155,7 +156,8 @@ data class PastedImage(
     val y: Float,
     val width: Float,
     val height: Float,
-    val rotationDeg: Float = 0f
+    val rotationDeg: Float = 0f,
+    val groupId: String? = null
 ) {
     fun bounds(): RectBounds = RectBounds(x, y, x + width, y + height)
 
@@ -199,9 +201,34 @@ data class TextBoxItem(
     val width: Float = 200f,
     val fontSizePt: Float = 14f,
     val colorArgb: Int = 0xFF1A1C20.toInt(),
-    val rotationDeg: Float = 0f
+    val rotationDeg: Float = 0f,
+    val isVertical: Boolean = false,
+    val linkUrl: String? = null,
+    val groupId: String? = null
 ) {
+    /**
+     * Returns the explicit [linkUrl] if set, or the first http(s) URL embedded in [text].
+     * Also supports internal page links in the form `page:<1-based page number>`.
+     */
+    fun resolvedLinkTarget(): String? {
+        val explicit = linkUrl?.trim()
+        if (!explicit.isNullOrEmpty()) return explicit
+        val match = URL_REGEX.find(text)
+        return match?.value
+    }
+
+    private fun verticalSize(): Pair<Float, Float> {
+        val lines = text.split("\n").ifEmpty { listOf("") }
+        val colStep = fontSizePt * 1.38f
+        val charStep = fontSizePt * 1.12f
+        val maxChars = (lines.maxOfOrNull { it.length } ?: 1).coerceAtLeast(1)
+        val totalW = (lines.size * colStep + fontSizePt * 0.35f).coerceAtLeast(fontSizePt * 1.5f)
+        val totalH = (maxChars * charStep + fontSizePt * 0.4f).coerceAtLeast(fontSizePt * 1.6f)
+        return totalW to totalH
+    }
+
     fun estimatedHeight(): Float {
+        if (isVertical) return verticalSize().second
         val lines = text.split("\n").sumOf { line ->
             val charsPerLine = ((width / (fontSizePt * 0.85f)).toInt()).coerceAtLeast(4)
             ((line.length + charsPerLine - 1) / charsPerLine).coerceAtLeast(1)
@@ -209,13 +236,22 @@ data class TextBoxItem(
         return (lines * fontSizePt * 1.38f + 10f).coerceAtLeast(fontSizePt * 1.6f)
     }
 
-    fun bounds(): RectBounds = RectBounds(x, y, x + width, y + estimatedHeight())
+    fun bounds(): RectBounds {
+        if (isVertical) {
+            val (vw, vh) = verticalSize()
+            return RectBounds(x, y, x + vw, y + vh)
+        }
+        return RectBounds(x, y, x + width, y + estimatedHeight())
+    }
 
     /**
      * Tight bounding box covering only the rendered characters (excluding trailing empty box space),
      * used for convenient tap-to-edit without accidentally intercepting nearby handwriting.
      */
     fun tightTextBounds(): RectBounds {
+        if (isVertical) {
+            return bounds()
+        }
         val lines = text.split("\n").ifEmpty { listOf("") }
         var maxLineW = 0f
         var visualLines = 0
@@ -255,10 +291,14 @@ data class TextBoxItem(
         val newCx = cx + dx * cosA - dy * sinA
         val newCy = cy + dx * sinA + dy * cosA
         return copy(
-            x = newCx - width * 0.5f,
+            x = newCx - b.width * 0.5f,
             y = newCy - b.height * 0.5f,
             rotationDeg = (rotationDeg + angleDeg) % 360f
         )
+    }
+
+    companion object {
+        private val URL_REGEX = Regex("""https?://[^\s\u3000]+""")
     }
 }
 

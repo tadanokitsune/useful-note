@@ -49,7 +49,10 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.IosShare
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Pause
@@ -69,6 +72,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -182,9 +186,13 @@ fun EditorScreen(
     onRotateSelectedPages: (Set<Int>) -> Unit = {},
     onDeleteSelectedPages: (Set<Int>) -> Unit = {},
     onClearCurrentPage: () -> Unit = {},
-    onAddTextBox: (String, Float, Float, Float, Int) -> Unit,
-    onUpdateTextBox: (String, String, Float, Int) -> Unit = { _, _, _, _ -> },
+    onAddTextBox: (String, Float, Float, Float, Int, Boolean, String?) -> Unit,
+    onUpdateTextBox: (String, String, Float, Int, Boolean, String?) -> Unit = { _, _, _, _, _, _ -> },
     onDeleteTextBox: (String) -> Unit = {},
+    onOpenHyperlink: (String) -> Unit = {},
+    onGroupSelection: () -> Unit = {},
+    onUngroupSelection: () -> Unit = {},
+    onCropSelectedImage: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onMaskTapeCreated: (RectBounds) -> Unit,
     onMaskTapeToggle: (String) -> Unit,
     onSetAllMaskTapesRevealed: (Boolean) -> Unit,
@@ -208,6 +216,7 @@ fun EditorScreen(
     var showPageManager by remember { mutableStateOf(false) }
     var showPageSidebar by remember { mutableStateOf(false) }
     var showRecolorDialog by remember { mutableStateOf(false) }
+    var showImageCropDialog by remember { mutableStateOf(false) }
     var pendingTextTap by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var editingTextBox by remember { mutableStateOf<com.usefulnote.app.model.TextBoxItem?>(null) }
     var showNotebookSearch by remember { mutableStateOf(false) }
@@ -261,6 +270,7 @@ fun EditorScreen(
                 onSetActiveTool(ActiveTool.TEXT)
                 editingTextBox = textBox
             }
+            override fun onHyperlinkTapped(linkTarget: String) = onOpenHyperlink(linkTarget)
             override fun onMaskTapeCreated(rect: RectBounds) = onMaskTapeCreated(rect)
             override fun onMaskTapeToggle(tapeId: String) = onMaskTapeToggle(tapeId)
             override fun onTwoFingerTapUndo() = onUndo()
@@ -1023,6 +1033,36 @@ fun EditorScreen(
                                     style = MaterialTheme.typography.labelMedium
                                 )
                             }
+                            if (state.lassoSelection.imageIds.size == 1 &&
+                                state.lassoSelection.strokeIds.isEmpty() &&
+                                state.lassoSelection.textBoxIds.isEmpty()
+                            ) {
+                                TextButton(onClick = { showImageCropDialog = true }) {
+                                    Icon(Icons.Default.Crop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("トリミング", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            val selectedTotalCount = state.lassoSelection.strokeIds.size +
+                                state.lassoSelection.imageIds.size +
+                                state.lassoSelection.textBoxIds.size
+                            val hasGroupedInSelection = page.strokes.any { it.id in state.lassoSelection.strokeIds && it.groupId != null } ||
+                                page.images.any { it.id in state.lassoSelection.imageIds && it.groupId != null } ||
+                                page.textBoxes.any { it.id in state.lassoSelection.textBoxIds && it.groupId != null }
+                            if (selectedTotalCount >= 2) {
+                                TextButton(onClick = onGroupSelection) {
+                                    Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("グループ化", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            if (hasGroupedInSelection) {
+                                TextButton(onClick = onUngroupSelection) {
+                                    Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("解除", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                             if (state.lassoSelection.strokeIds.isNotEmpty() || state.lassoSelection.textBoxIds.isNotEmpty()) {
                                 TextButton(onClick = { showRecolorDialog = true }) {
                                     Icon(Icons.Default.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1181,6 +1221,8 @@ fun EditorScreen(
         var textInput by remember { mutableStateOf("") }
         var fontSize by remember { mutableFloatStateOf(14f) }
         var textColor by remember { mutableIntStateOf(state.penSettings.colorArgb) }
+        var isVertical by remember { mutableStateOf(false) }
+        var linkInput by remember { mutableStateOf("") }
 
         AlertDialog(
             onDismissRequest = { pendingTextTap = null },
@@ -1193,6 +1235,27 @@ fun EditorScreen(
                         label = { Text("本文") },
                         minLines = 2,
                         maxLines = 5,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !isVertical,
+                            onClick = { isVertical = false },
+                            label = { Text("横書き") }
+                        )
+                        FilterChip(
+                            selected = isVertical,
+                            onClick = { isVertical = true },
+                            label = { Text("縦書き") }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = linkInput,
+                        onValueChange = { linkInput = it },
+                        label = { Text("リンク（任意）") },
+                        placeholder = { Text("https://... または page:3") },
+                        leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
+                        singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text("文字サイズ: ${fontSize.roundToInt()} pt", style = MaterialTheme.typography.labelMedium)
@@ -1221,7 +1284,7 @@ fun EditorScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onAddTextBox(textInput, tx, ty, fontSize, textColor)
+                        onAddTextBox(textInput, tx, ty, fontSize, textColor, isVertical, linkInput.trim().takeIf { it.isNotEmpty() })
                         pendingTextTap = null
                     },
                     enabled = textInput.isNotBlank()
@@ -1279,18 +1342,60 @@ fun EditorScreen(
         var textInput by remember(target.id) { mutableStateOf(target.text) }
         var fontSize by remember(target.id) { mutableFloatStateOf(target.fontSizePt) }
         var textColor by remember(target.id) { mutableIntStateOf(target.colorArgb) }
+        var isVertical by remember(target.id) { mutableStateOf(target.isVertical) }
+        var linkInput by remember(target.id) { mutableStateOf(target.linkUrl ?: "") }
+        val activeLink = linkInput.trim().takeIf { it.isNotEmpty() } ?: target.resolvedLinkTarget()
 
         AlertDialog(
             onDismissRequest = { editingTextBox = null },
             title = { Text("テキストを編集") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (activeLink != null) {
+                        OutlinedButton(
+                            onClick = {
+                                onOpenHyperlink(activeLink)
+                                editingTextBox = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            val label = if (activeLink.startsWith("page:", ignoreCase = true)) {
+                                "P.${activeLink.substringAfter(':').trim()} へ移動"
+                            } else {
+                                "リンクを開く: $activeLink"
+                            }
+                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     OutlinedTextField(
                         value = textInput,
                         onValueChange = { textInput = it },
                         label = { Text("本文") },
                         minLines = 2,
                         maxLines = 5,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !isVertical,
+                            onClick = { isVertical = false },
+                            label = { Text("横書き") }
+                        )
+                        FilterChip(
+                            selected = isVertical,
+                            onClick = { isVertical = true },
+                            label = { Text("縦書き") }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = linkInput,
+                        onValueChange = { linkInput = it },
+                        label = { Text("リンク（任意）") },
+                        placeholder = { Text("https://... または page:3") },
+                        leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
+                        singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text("文字サイズ: ${fontSize.roundToInt()} pt", style = MaterialTheme.typography.labelMedium)
@@ -1319,7 +1424,7 @@ fun EditorScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onUpdateTextBox(target.id, textInput, fontSize, textColor)
+                        onUpdateTextBox(target.id, textInput, fontSize, textColor, isVertical, linkInput.trim().takeIf { it.isNotEmpty() })
                         editingTextBox = null
                     },
                     enabled = textInput.isNotBlank()
@@ -1335,6 +1440,25 @@ fun EditorScreen(
                 }
             }
         )
+    }
+
+    if (showImageCropDialog) {
+        val selectedImg = state.lassoSelection.imageIds.singleOrNull()?.let { id ->
+            page.images.firstOrNull { it.id == id }
+        }
+        val bmp = selectedImg?.let { imageProvider(it.fileName) }
+        if (bmp != null) {
+            ImageCropDialog(
+                bitmap = bmp,
+                onDismiss = { showImageCropDialog = false },
+                onConfirmCrop = { l, t, r, b ->
+                    showImageCropDialog = false
+                    onCropSelectedImage(l, t, r, b)
+                }
+            )
+        } else {
+            showImageCropDialog = false
+        }
     }
 
     if (showNotebookSearch) {

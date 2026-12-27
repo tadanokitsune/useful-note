@@ -232,9 +232,44 @@ class MainActivity : ComponentActivity() {
                         onRotateSelectedPages = { indices -> viewModel.rotatePages90(indices) },
                         onDeleteSelectedPages = { indices -> viewModel.deletePages(indices) },
                         onClearCurrentPage = { viewModel.clearCurrentPage() },
-                        onAddTextBox = { txt, x, y, sz, col -> viewModel.addTextBox(txt, x, y, sz, col) },
-                        onUpdateTextBox = { id, txt, sz, col -> viewModel.updateTextBox(id, txt, sz, col) },
+                        onAddTextBox = { txt, x, y, sz, col, vert, link ->
+                            viewModel.addTextBox(txt, x, y, sz, col, vert, link)
+                        },
+                        onUpdateTextBox = { id, txt, sz, col, vert, link ->
+                            viewModel.updateTextBox(id, txt, sz, col, vert, link)
+                        },
                         onDeleteTextBox = { id -> viewModel.deleteTextBox(id) },
+                        onOpenHyperlink = { link ->
+                            val trimmed = link.trim()
+                            if (trimmed.startsWith("page:", ignoreCase = true)) {
+                                val pageNum = trimmed.substringAfter(':').trim().toIntOrNull()
+                                val totalPages = state.currentNotebook?.pages?.size ?: 0
+                                if (pageNum != null && pageNum in 1..totalPages) {
+                                    viewModel.selectPage(pageNum - 1)
+                                    viewModel.showBanner("P.${pageNum} へ移動しました")
+                                } else {
+                                    viewModel.showBanner("指定されたページ（$trimmed）が見つかりません")
+                                }
+                            } else {
+                                val normalized = if (
+                                    trimmed.startsWith("http://", ignoreCase = true) ||
+                                    trimmed.startsWith("https://", ignoreCase = true) ||
+                                    trimmed.startsWith("mailto:", ignoreCase = true)
+                                ) {
+                                    trimmed
+                                } else {
+                                    "https://$trimmed"
+                                }
+                                runCatching {
+                                    startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(normalized)))
+                                }.onFailure {
+                                    viewModel.showBanner("リンクを開けませんでした: $normalized")
+                                }
+                            }
+                        },
+                        onGroupSelection = { viewModel.groupLassoSelection() },
+                        onUngroupSelection = { viewModel.ungroupLassoSelection() },
+                        onCropSelectedImage = { l, t, r, b -> viewModel.cropSelectedImage(l, t, r, b) },
                         onMaskTapeCreated = { rect -> viewModel.addMaskTape(rect) },
                         onMaskTapeToggle = { id -> viewModel.toggleMaskTapeReveal(id) },
                         onSetAllMaskTapesRevealed = { rev -> viewModel.setAllMaskTapesRevealed(rev) },

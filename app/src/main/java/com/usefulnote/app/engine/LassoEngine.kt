@@ -127,7 +127,9 @@ object LassoEngine {
             }
         }
 
-        val finalBounds = combinedBounds?.expanded(6f) ?: if (hasValidRegion) polyBounds else null
+        expandSelectionWithGroups(page, selectedStrokes, selectedImages, selectedTexts)
+        val expandedBounds = computeSelectionBounds(page, selectedStrokes, selectedImages, selectedTexts)
+        val finalBounds = expandedBounds ?: if (hasValidRegion) polyBounds else null
         return LassoSelection(
             strokeIds = selectedStrokes,
             imageIds = selectedImages,
@@ -152,7 +154,6 @@ object LassoEngine {
         val selectedStrokes = mutableSetOf<String>()
         val selectedImages = mutableSetOf<String>()
         val selectedTexts = mutableSetOf<String>()
-        var combinedBounds: RectBounds? = null
 
         for (stroke in page.strokes) {
             if (stroke.points.isEmpty()) continue
@@ -165,9 +166,6 @@ object LassoEngine {
             val centerInside = b != null && clamped.contains(b.centerX, b.centerY)
             if (ratio >= 0.30f || centerInside) {
                 selectedStrokes.add(stroke.id)
-                if (b != null) {
-                    combinedBounds = combinedBounds?.union(b) ?: b
-                }
             }
         }
 
@@ -177,7 +175,6 @@ object LassoEngine {
                 b.top <= clamped.bottom && b.bottom >= clamped.top
             if (intersects) {
                 selectedImages.add(img.id)
-                combinedBounds = combinedBounds?.union(b) ?: b
             }
         }
 
@@ -187,17 +184,36 @@ object LassoEngine {
                 b.top <= clamped.bottom && b.bottom >= clamped.top
             if (intersects) {
                 selectedTexts.add(tb.id)
-                combinedBounds = combinedBounds?.union(b) ?: b
             }
         }
+
+        expandSelectionWithGroups(page, selectedStrokes, selectedImages, selectedTexts)
+        val expandedBounds = computeSelectionBounds(page, selectedStrokes, selectedImages, selectedTexts)
 
         return LassoSelection(
             strokeIds = selectedStrokes,
             imageIds = selectedImages,
             textBoxIds = selectedTexts,
-            bounds = combinedBounds?.expanded(6f) ?: clamped,
+            bounds = expandedBounds ?: clamped,
             regionBounds = clamped
         )
+    }
+
+    private fun expandSelectionWithGroups(
+        page: PageData,
+        selectedStrokes: MutableSet<String>,
+        selectedImages: MutableSet<String>,
+        selectedTexts: MutableSet<String>
+    ) {
+        val groupIds = mutableSetOf<String>()
+        page.strokes.forEach { if (it.id in selectedStrokes && it.groupId != null) groupIds.add(it.groupId) }
+        page.images.forEach { if (it.id in selectedImages && it.groupId != null) groupIds.add(it.groupId) }
+        page.textBoxes.forEach { if (it.id in selectedTexts && it.groupId != null) groupIds.add(it.groupId) }
+        if (groupIds.isEmpty()) return
+
+        page.strokes.forEach { if (it.groupId != null && it.groupId in groupIds) selectedStrokes.add(it.id) }
+        page.images.forEach { if (it.groupId != null && it.groupId in groupIds) selectedImages.add(it.id) }
+        page.textBoxes.forEach { if (it.groupId != null && it.groupId in groupIds) selectedTexts.add(it.id) }
     }
 
     fun computeSelectionBounds(

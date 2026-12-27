@@ -601,17 +601,28 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun addTextBox(text: String, x: Float, y: Float, fontSizePt: Float, colorArgb: Int) {
+    fun addTextBox(
+        text: String,
+        x: Float,
+        y: Float,
+        fontSizePt: Float,
+        colorArgb: Int,
+        isVertical: Boolean = false,
+        linkUrl: String? = null
+    ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         val page = _uiState.value.currentPage ?: return
+        val cleanLink = linkUrl?.trim()?.takeIf { it.isNotEmpty() }
         val tb = com.usefulnote.app.model.TextBoxItem(
             text = trimmed,
-            x = x.coerceIn(12f, (page.widthPt - 80f).coerceAtLeast(12f)),
+            x = x.coerceIn(12f, (page.widthPt - 60f).coerceAtLeast(12f)),
             y = y.coerceIn(12f, (page.heightPt - 32f).coerceAtLeast(12f)),
             width = min(220f, (page.widthPt - x - 12f).coerceAtLeast(100f)),
             fontSizePt = fontSizePt,
-            colorArgb = colorArgb
+            colorArgb = colorArgb,
+            isVertical = isVertical,
+            linkUrl = cleanLink
         )
         mutateCurrentPage("テキスト追加") { p -> p.copy(textBoxes = p.textBoxes + tb) }
         _uiState.update {
@@ -983,21 +994,24 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         val newStrokeIds = mutableSetOf<String>()
         val newImageIds = mutableSetOf<String>()
         val newTextIds = mutableSetOf<String>()
+        val remappedGroups = mutableMapOf<String, String>()
+        fun remapGroup(gid: String?): String? = gid?.let { remappedGroups.getOrPut(it) { UUID.randomUUID().toString() } }
+
         mutateCurrentPage("複製") { page ->
             val clonedStrokes = page.strokes.filter { it.id in sel.strokeIds }.map { s ->
                 val nid = UUID.randomUUID().toString()
                 newStrokeIds.add(nid)
-                s.copy(id = nid).translated(18f, 18f)
+                s.copy(id = nid, groupId = remapGroup(s.groupId)).translated(18f, 18f)
             }
             val clonedImages = page.images.filter { it.id in sel.imageIds }.map { img ->
                 val nid = UUID.randomUUID().toString()
                 newImageIds.add(nid)
-                img.copy(id = nid).translated(18f, 18f)
+                img.copy(id = nid, groupId = remapGroup(img.groupId)).translated(18f, 18f)
             }
             val clonedTexts = page.textBoxes.filter { it.id in sel.textBoxIds }.map { tb ->
                 val nid = UUID.randomUUID().toString()
                 newTextIds.add(nid)
-                tb.copy(id = nid).translated(18f, 18f)
+                tb.copy(id = nid, groupId = remapGroup(tb.groupId)).translated(18f, 18f)
             }
             page.copy(
                 strokes = page.strokes + clonedStrokes,
@@ -1008,6 +1022,93 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         val page = _uiState.value.currentPage ?: return
         val newBounds = LassoEngine.computeSelectionBounds(page, newStrokeIds, newImageIds, newTextIds)
         _uiState.update { it.copy(lassoSelection = LassoSelection(newStrokeIds, newImageIds, newTextIds, newBounds)) }
+    }
+
+    fun groupLassoSelection() {
+        val sel = _uiState.value.lassoSelection
+        val total = sel.strokeIds.size + sel.imageIds.size + sel.textBoxIds.size
+        if (total < 2) {
+            showBanner("グループ化するには2つ以上の要素を選択してください")
+            return
+        }
+        val newGroupId = UUID.randomUUID().toString()
+        mutateCurrentPage("グループ化") { page ->
+            page.copy(
+                strokes = page.strokes.map { if (it.id in sel.strokeIds) it.copy(groupId = newGroupId) else it },
+                images = page.images.map { if (it.id in sel.imageIds) it.copy(groupId = newGroupId) else it },
+                textBoxes = page.textBoxes.map { if (it.id in sel.textBoxIds) it.copy(groupId = newGroupId) else it }
+            )
+        }
+        showBanner("${total}個の要素をグループ化しました")
+    }
+
+    fun ungroupLassoSelection() {
+        val sel = _uiState.value.lassoSelection
+        if (!sel.hasElements) return
+        mutateCurrentPage("グループ解除") { page ->
+            page.copy(
+                strokes = page.strokes.map { if (it.id in sel.strokeIds) it.copy(groupId = null) else it },
+                images = page.images.map { if (it.id in sel.imageIds) it.copy(groupId = null) else it },
+                textBoxes = page.textBoxes.map { if (it.id in sel.textBoxIds) it.copy(groupId = null) else it }
+            )
+        }
+        showBanner("グループ化を解除しました")
+    }
+
+    fun cropSelectedImage(
+        leftFrac: Float,
+        topFrac: Float,
+        rightFrac: Float,
+        bottomFrac: Float
+    ) {
+        val state = _uiState.value
+        val nb = state.currentNotebook ?: return
+        val page = state.currentPage ?: return
+        val imgId = state.lassoSelection.imageIds.singleOrNull() ?: return
+        val img = page.images.firstOrNull { it.id == imgId } ?: return
+
+        val lf = leftFrac.coerceIn(0f, 0.95f)
+        val tf = topFrac.coerceIn(0f, 0.95f)
+        val rf = rightFrac.coerceIn((lf + 0.05f).coerceAtMost(1f), 1f)
+        val bf = bottomFrac.coerceIn((tf + 0.05f).coerceAtMost(1f), 1f)
+
+        viewModelScope.launch {
+            val src = repository.getImageBitmapSync(nb.id, img.fileName)
+            if (src == null) {
+                showBanner("画像データの読み込みに失敗しました")
+                return@launch
+            }
+            val pxL = (src.width * lf).toInt().coerceIn(0, (src.width - 2).coerceAtLeast(0))
+            val pxT = (src.height * tf).toInt().coerceIn(0, (src.height - 2).coerceAtLeast(0))
+            val pxW = (src.width * (rf - lf)).toInt().coerceIn(2, src.width - pxL)
+            val pxH = (src.height * (bf - tf)).toInt().coerceIn(2, src.height - pxT)
+
+            val cropped = runCatching { Bitmap.createBitmap(src, pxL, pxT, pxW, pxH) }.getOrNull()
+            if (cropped == null) {
+                showBanner("画像のトリミングに失敗しました")
+                return@launch
+            }
+            val newFileName = repository.saveImageBitmap(nb.id, cropped)
+            val updatedImg = img.copy(
+                fileName = newFileName,
+                x = img.x + img.width * lf,
+                y = img.y + img.height * tf,
+                width = (img.width * (rf - lf)).coerceAtLeast(20f),
+                height = (img.height * (bf - tf)).coerceAtLeast(20f)
+            )
+            mutateCurrentPage("画像をトリミング") { p ->
+                p.copy(images = p.images.map { if (it.id == img.id) updatedImg else it })
+            }
+            _uiState.update {
+                it.copy(
+                    lassoSelection = LassoSelection(
+                        imageIds = setOf(updatedImg.id),
+                        bounds = updatedImg.bounds().expanded(6f)
+                    )
+                )
+            }
+            showBanner("画像をトリミングしました")
+        }
     }
 
     fun deleteLassoSelection() {
@@ -1304,16 +1405,34 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         persistCurrentNotebook()
     }
 
-    fun updateTextBox(id: String, text: String, fontSizePt: Float, colorArgb: Int) {
+    fun updateTextBox(
+        id: String,
+        text: String,
+        fontSizePt: Float,
+        colorArgb: Int,
+        isVertical: Boolean = false,
+        linkUrl: String? = null
+    ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
             deleteTextBox(id)
             return
         }
+        val cleanLink = linkUrl?.trim()?.takeIf { it.isNotEmpty() }
         mutateCurrentPage("テキスト編集") { page ->
             page.copy(
                 textBoxes = page.textBoxes.map { tb ->
-                    if (tb.id == id) tb.copy(text = trimmed, fontSizePt = fontSizePt, colorArgb = colorArgb) else tb
+                    if (tb.id == id) {
+                        tb.copy(
+                            text = trimmed,
+                            fontSizePt = fontSizePt,
+                            colorArgb = colorArgb,
+                            isVertical = isVertical,
+                            linkUrl = cleanLink
+                        )
+                    } else {
+                        tb
+                    }
                 }
             )
         }

@@ -144,23 +144,107 @@ object StrokeRenderer {
     private fun drawTextBox(canvas: Canvas, tb: com.usefulnote.app.model.TextBoxItem) {
         if (tb.text.isBlank()) return
         val b = tb.bounds()
+        val hasLink = tb.resolvedLinkTarget() != null
+        val displayColor = if (hasLink && (tb.colorArgb == 0xFF1A1C20.toInt() || tb.colorArgb == 0xFF1E293B.toInt())) {
+            0xFF2563EB.toInt()
+        } else {
+            tb.colorArgb
+        }
+
         canvas.save()
         if (tb.rotationDeg != 0f) {
             canvas.rotate(tb.rotationDeg, b.centerX, b.centerY)
         }
         canvas.translate(tb.x, tb.y)
-        val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tb.colorArgb
-            textSize = tb.fontSizePt
+
+        if (tb.isVertical) {
+            val lines = tb.text.split("\n").ifEmpty { listOf("") }
+            val colStep = tb.fontSizePt * 1.38f
+            val charStep = tb.fontSizePt * 1.12f
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = displayColor
+                textSize = tb.fontSizePt
+                textAlign = Paint.Align.CENTER
+            }
+            val underlinePaint = if (hasLink) {
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = displayColor
+                    style = Paint.Style.STROKE
+                    strokeWidth = (tb.fontSizePt * 0.065f).coerceAtLeast(0.8f)
+                }
+            } else {
+                null
+            }
+
+            lines.forEachIndexed { colIdx, line ->
+                val cx = b.width - (colIdx + 0.5f) * colStep
+                line.forEachIndexed { charIdx, ch ->
+                    val cy = (charIdx + 1) * charStep - tb.fontSizePt * 0.14f
+                    val s = ch.toString()
+                    when {
+                        ch in VERTICAL_ROTATE_CHARS -> {
+                            val pivotY = cy - tb.fontSizePt * 0.36f
+                            canvas.save()
+                            canvas.rotate(90f, cx, pivotY)
+                            canvas.drawText(s, cx, cy, paint)
+                            canvas.restore()
+                        }
+                        ch in VERTICAL_PUNCTUATION_CHARS -> {
+                            canvas.drawText(
+                                s,
+                                cx + tb.fontSizePt * 0.52f,
+                                cy - tb.fontSizePt * 0.45f,
+                                paint
+                            )
+                        }
+                        ch in VERTICAL_SMALL_KANA -> {
+                            canvas.drawText(
+                                s,
+                                cx + tb.fontSizePt * 0.10f,
+                                cy - tb.fontSizePt * 0.10f,
+                                paint
+                            )
+                        }
+                        else -> {
+                            canvas.drawText(s, cx, cy, paint)
+                        }
+                    }
+                }
+                if (underlinePaint != null && line.isNotEmpty()) {
+                    val lineX = cx + tb.fontSizePt * 0.58f
+                    val topY = tb.fontSizePt * 0.18f
+                    val botY = line.length * charStep
+                    canvas.drawLine(lineX, topY, lineX, botY, underlinePaint)
+                }
+            }
+        } else {
+            val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = displayColor
+                textSize = tb.fontSizePt
+                isUnderlineText = hasLink
+            }
+            val layoutWidth = tb.width.toInt().coerceAtLeast(32)
+            val layout = android.text.StaticLayout.Builder
+                .obtain(tb.text, 0, tb.text.length, textPaint, layoutWidth)
+                .setLineSpacing(0f, 1.25f)
+                .build()
+            layout.draw(canvas)
         }
-        val layoutWidth = tb.width.toInt().coerceAtLeast(32)
-        val layout = android.text.StaticLayout.Builder
-            .obtain(tb.text, 0, tb.text.length, textPaint, layoutWidth)
-            .setLineSpacing(0f, 1.25f)
-            .build()
-        layout.draw(canvas)
         canvas.restore()
     }
+
+    private val VERTICAL_ROTATE_CHARS = setOf(
+        'ー', '－', '―', '…', '〜', '～', '-', '—',
+        '(', ')', '（', '）', '「', '」', '『', '』',
+        '[', ']', '【', '】', '〈', '〉', '《', '》',
+        '{', '}', '｛', '｝', '=', '＝', ':', '：',
+        '→', '←', '↑', '↓'
+    )
+    private val VERTICAL_PUNCTUATION_CHARS = setOf('、', '。', '，', '．')
+    private val VERTICAL_SMALL_KANA = setOf(
+        'ぁ', 'ぃ', 'ぅ', 'ぇ', 'ぉ', 'っ', 'ゃ', 'ゅ', 'ょ', 'ゎ',
+        'ァ', 'ィ', 'ゥ', 'ェ', 'ォ', 'ッ', 'ャ', 'ュ', 'ョ', 'ヮ', 'ヶ'
+    )
 
     private fun drawMaskTape(canvas: Canvas, tape: com.usefulnote.app.model.MaskTapeItem) {
         val rect = RectF(tape.x, tape.y, tape.x + tape.width, tape.y + tape.height)

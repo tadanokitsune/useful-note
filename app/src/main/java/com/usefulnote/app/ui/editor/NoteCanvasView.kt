@@ -50,6 +50,7 @@ interface NoteCanvasCallbacks {
     fun onZoomTargetMoved(newRect: RectBounds)
     fun onTextBoxTap(pageX: Float, pageY: Float)
     fun onTextBoxSelected(textBox: com.usefulnote.app.model.TextBoxItem)
+    fun onHyperlinkTapped(linkTarget: String) {}
     fun onMaskTapeCreated(rect: RectBounds)
     fun onMaskTapeToggle(tapeId: String)
     fun onTwoFingerTapUndo()
@@ -928,6 +929,16 @@ class NoteCanvasView(context: Context) : View(context) {
                         onSwipePageDelta?.invoke(if (dx < 0f) 1 else -1)
                         return true
                     }
+                    if (dur < 320L && hypot(dx, dy) < 22f) {
+                        val (tpx, tpy) = viewToPage(event.x, event.y)
+                        val hitLink = page.textBoxes.lastOrNull {
+                            it.resolvedLinkTarget() != null && it.tightTextBounds().expanded(5f).contains(tpx, tpy)
+                        }?.resolvedLinkTarget()
+                        if (hitLink != null) {
+                            callbacks?.onHyperlinkTapped(hitLink)
+                            return true
+                        }
+                    }
                 }
             }
             handleSingleFingerPan(event)
@@ -940,6 +951,30 @@ class NoteCanvasView(context: Context) : View(context) {
             (!isStylus && inputMode == InputMode.AUTO && stylusSeenRecently)
 
         if (fingerShouldPan) {
+            if (activeTool == ActiveTool.HAND) {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        readOnlyDownX = event.x
+                        readOnlyDownY = event.y
+                        readOnlyDownTimeMs = event.eventTime
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val dx = event.x - readOnlyDownX
+                        val dy = event.y - readOnlyDownY
+                        val dur = event.eventTime - readOnlyDownTimeMs
+                        if (dur < 320L && hypot(dx, dy) < 22f) {
+                            val (tpx, tpy) = viewToPage(event.x, event.y)
+                            val hitLink = page.textBoxes.lastOrNull {
+                                it.resolvedLinkTarget() != null && it.tightTextBounds().expanded(5f).contains(tpx, tpy)
+                            }?.resolvedLinkTarget()
+                            if (hitLink != null) {
+                                callbacks?.onHyperlinkTapped(hitLink)
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
             handleSingleFingerPan(event)
             return true
         }
