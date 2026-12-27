@@ -96,6 +96,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     val repository = NotebookRepository(application)
     val pdfImporter = PdfImporter(application, repository)
     val exportManager = ExportManager(application, repository, pdfImporter)
+    val backupManager = com.usefulnote.app.data.BackupManager(application)
 
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -156,10 +157,46 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun togglePinNotebook(id: String) {
+        viewModelScope.launch {
+            repository.togglePinNotebook(id)
+            refreshNotebooks()
+        }
+    }
+
+    fun setNotebookFolder(id: String, folderName: String) {
+        viewModelScope.launch {
+            repository.setNotebookFolder(id, folderName)
+            refreshNotebooks()
+        }
+    }
+
     fun deleteNotebook(id: String) {
         viewModelScope.launch {
             repository.deleteNotebook(id)
             refreshNotebooks()
+        }
+    }
+
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            val res = backupManager.exportBackupToUri(uri)
+            res.onSuccess { count -> showBanner("バックアップを保存しました（${count}ファイル）") }
+                .onFailure { e -> showBanner("バックアップ失敗: ${e.message}") }
+        }
+    }
+
+    fun restoreBackup(uri: Uri) {
+        viewModelScope.launch {
+            val res = backupManager.restoreBackupFromUri(uri)
+            res.onSuccess { count ->
+                val prefs = repository.loadPreferences()
+                val list = repository.listNotebooks()
+                _uiState.update { it.copy(notebooks = list, preferences = prefs) }
+                showBanner("バックアップを復元しました（${count}ファイル）")
+            }.onFailure { e ->
+                showBanner("復元に失敗しました: ${e.message}")
+            }
         }
     }
 
@@ -219,6 +256,11 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
 
     fun addNewPage() {
         val nb = _uiState.value.currentNotebook ?: return
+        insertPageAfter(nb.pages.lastIndex)
+    }
+
+    fun insertPageAfter(index: Int) {
+        val nb = _uiState.value.currentNotebook ?: return
         val (w, h) = nb.defaultPaperSize.dimensionsFor(nb.defaultOrientation)
         val newPage = PageData(
             widthPt = w,
@@ -226,16 +268,77 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             template = nb.defaultTemplate,
             backgroundColor = nb.defaultBackgroundColor
         )
-        val newPages = nb.pages + newPage
-        val updated = nb.copy(pages = newPages)
+        val insertIdx = (index + 1).coerceIn(0, nb.pages.size)
+        val newPages = nb.pages.toMutableList().apply { add(insertIdx, newPage) }
         _uiState.update {
             it.copy(
-                currentNotebook = updated,
-                currentPageIndex = newPages.lastIndex,
+                currentNotebook = nb.copy(pages = newPages),
+                currentPageIndex = insertIdx,
                 currentPdfBitmap = null,
                 lassoSelection = LassoSelection()
             )
         }
+        persistCurrentNotebook()
+    }
+
+    fun duplicatePage(index: Int) {
+        val nb = _uiState.value.currentNotebook ?: return
+        val src = nb.pages.getOrNull(index) ?: return
+        val copyPage = src.copy(id = UUID.randomUUID().toString())
+        val insertIdx = (index + 1).coerceIn(0, nb.pages.size)
+        val newPages = nb.pages.toMutableList().apply { add(insertIdx, copyPage) }
+        _uiState.update {
+            it.copy(
+                currentNotebook = nb.copy(pages = newPages),
+                currentPageIndex = insertIdx,
+                currentPdfBitmap = null,
+                lassoSelection = LassoSelection()
+            )
+        }
+        loadCurrentPagePdfBitmap()
+        persistCurrentNotebook()
+    }
+
+    fun deletePage(index: Int) {
+        val nb = _uiState.value.currentNotebook ?: return
+        if (nb.pages.size <= 1 || index !in nb.pages.indices) return
+        val newPages = nb.pages.toMutableList().apply { removeAt(index) }
+        val newCur = _uiState.value.currentPageIndex.coerceIn(0, newPages.lastIndex)
+        _uiState.update {
+            it.copy(
+                currentNotebook = nb.copy(pages = newPages),
+                currentPageIndex = newCur,
+                currentPdfBitmap = null,
+                lassoSelection = LassoSelection()
+            )
+        }
+        loadCurrentPagePdfBitmap()
+        persistCurrentNotebook()
+    }
+
+    fun movePage(fromIdx: Int, toIdx: Int) {
+        val nb = _uiState.value.currentNotebook ?: return
+        if (fromIdx !in nb.pages.indices || toIdx !in nb.pages.indices || fromIdx == toIdx) return
+        val newPages = nb.pages.toMutableList()
+        val item = newPages.removeAt(fromIdx)
+        newPages.add(toIdx, item)
+        _uiState.update {
+            it.copy(
+                currentNotebook = nb.copy(pages = newPages),
+                currentPageIndex = toIdx,
+                currentPdfBitmap = null
+            )
+        }
+        loadCurrentPagePdfBitmap()
+        persistCurrentNotebook()
+    }
+
+    fun changePageTemplate(index: Int, template: PaperTemplate, bgColor: PaperBackgroundColor) {
+        val nb = _uiState.value.currentNotebook ?: return
+        if (index !in nb.pages.indices) return
+        val newPages = nb.pages.toMutableList()
+        newPages[index] = newPages[index].copy(template = template, backgroundColor = bgColor)
+        _uiState.update { it.copy(currentNotebook = nb.copy(pages = newPages)) }
         persistCurrentNotebook()
     }
 
@@ -429,6 +532,28 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         updatePreferences(prefs.copy(holdToSnapEnabled = enabled))
     }
 
+    fun toggleDarkMode() {
+        val prefs = _uiState.value.preferences
+        updatePreferences(prefs.copy(darkMode = !prefs.darkMode))
+    }
+
+    fun toggleBottomToolbarMode() {
+        val prefs = _uiState.value.preferences
+        val next = !prefs.bottomToolbarMode
+        updatePreferences(prefs.copy(bottomToolbarMode = next))
+        showBanner(if (next) "親指操作モード（下部バー）ON" else "標準モード（上部バー）")
+    }
+
+    fun toggleHighlighterStraightLine() {
+        _uiState.update {
+            val next = !it.highlighterSettings.straightLineMode
+            it.copy(
+                highlighterSettings = it.highlighterSettings.copy(straightLineMode = next),
+                statusBanner = if (next) "マーカー直線ロック ON" else "マーカー直線ロック OFF"
+            )
+        }
+    }
+
     private fun updatePreferences(newPrefs: AppPreferences) {
         _uiState.update { it.copy(preferences = newPrefs) }
         viewModelScope.launch { repository.savePreferences(newPrefs) }
@@ -441,12 +566,64 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         showBanner("補助ガイド: ${next.labelJa}")
     }
 
-    // ---- Drawing, Erasing, Undo / Redo ----
+    // ---- Drawing, Erasing, TextBox, MaskTape, Undo / Redo ----
 
     fun addStroke(stroke: Stroke) {
         mutateCurrentPage("ストローク追加") { page ->
             page.copy(strokes = page.strokes + stroke)
         }
+    }
+
+    fun addTextBox(text: String, x: Float, y: Float, fontSizePt: Float, colorArgb: Int) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val page = _uiState.value.currentPage ?: return
+        val tb = com.usefulnote.app.model.TextBoxItem(
+            text = trimmed,
+            x = x.coerceIn(12f, (page.widthPt - 80f).coerceAtLeast(12f)),
+            y = y.coerceIn(12f, (page.heightPt - 32f).coerceAtLeast(12f)),
+            width = min(220f, (page.widthPt - x - 12f).coerceAtLeast(100f)),
+            fontSizePt = fontSizePt,
+            colorArgb = colorArgb
+        )
+        mutateCurrentPage("テキスト追加") { p -> p.copy(textBoxes = p.textBoxes + tb) }
+        _uiState.update {
+            it.copy(
+                activeTool = ActiveTool.LASSO,
+                lassoSelection = LassoSelection(
+                    textBoxIds = setOf(tb.id),
+                    bounds = tb.bounds().expanded(6f)
+                )
+            )
+        }
+    }
+
+    fun addMaskTape(rect: RectBounds, colorArgb: Int = 0xFFEF4444.toInt()) {
+        val tape = com.usefulnote.app.model.MaskTapeItem(
+            x = rect.left,
+            y = rect.top,
+            width = rect.width.coerceAtLeast(16f),
+            height = rect.height.coerceAtLeast(16f),
+            colorArgb = colorArgb,
+            isRevealed = false
+        )
+        mutateCurrentPage("暗記テープ追加") { p -> p.copy(maskTapes = p.maskTapes + tape) }
+    }
+
+    fun toggleMaskTapeReveal(tapeId: String) {
+        val page = _uiState.value.currentPage ?: return
+        val updatedTapes = page.maskTapes.map { t ->
+            if (t.id == tapeId) t.copy(isRevealed = !t.isRevealed) else t
+        }
+        replaceCurrentPage(page.copy(maskTapes = updatedTapes), persist = true)
+    }
+
+    fun setAllMaskTapesRevealed(revealed: Boolean) {
+        val page = _uiState.value.currentPage ?: return
+        if (page.maskTapes.isEmpty()) return
+        val updatedTapes = page.maskTapes.map { it.copy(isRevealed = revealed) }
+        replaceCurrentPage(page.copy(maskTapes = updatedTapes), persist = true)
+        showBanner(if (revealed) "暗記テープをすべて表示しました" else "暗記テープをすべて隠しました")
     }
 
     fun eraseAt(pageX: Float, pageY: Float, radiusPt: Float, mode: EraserMode) {
@@ -455,7 +632,8 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         var changed = false
 
         for (stroke in page.strokes) {
-            if (LassoEngine.doesEraserHitStroke(stroke, pageX, pageY, radiusPt)) {
+            val canEraseStroke = mode != EraserMode.HIGHLIGHTER_ONLY || stroke.penType == PenType.HIGHLIGHTER
+            if (canEraseStroke && LassoEngine.doesEraserHitStroke(stroke, pageX, pageY, radiusPt)) {
                 changed = true
                 if (mode == EraserMode.PARTIAL) {
                     newStrokes.addAll(LassoEngine.eraseStrokePartially(stroke, pageX, pageY, radiusPt))
@@ -465,12 +643,21 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
+        // Also allow erasing study mask tapes when not in HIGHLIGHTER_ONLY mode
+        val newTapes = if (mode != EraserMode.HIGHLIGHTER_ONLY) {
+            val filtered = page.maskTapes.filterNot { it.bounds().expanded(radiusPt * 0.5f).contains(pageX, pageY) }
+            if (filtered.size != page.maskTapes.size) changed = true
+            filtered
+        } else {
+            page.maskTapes
+        }
+
         if (changed) {
             if (!eraseGestureRecordedUndo) {
                 recordUndoSnapshot("消しゴム")
                 eraseGestureRecordedUndo = true
             }
-            replaceCurrentPage(page.copy(strokes = newStrokes), persist = false)
+            replaceCurrentPage(page.copy(strokes = newStrokes, maskTapes = newTapes), persist = false)
         }
     }
 
@@ -487,7 +674,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     fun undo() {
         val state = _uiState.value
         val page = state.currentPage ?: return
-        val currentSnap = PageSnapshot(state.currentPageIndex, page.strokes, page.images)
+        val currentSnap = PageSnapshot(state.currentPageIndex, page.strokes, page.images, page.textBoxes, page.maskTapes)
         val prev = undoHistory.undo(currentSnap) ?: return
         applySnapshot(prev)
     }
@@ -495,7 +682,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     fun redo() {
         val state = _uiState.value
         val page = state.currentPage ?: return
-        val currentSnap = PageSnapshot(state.currentPageIndex, page.strokes, page.images)
+        val currentSnap = PageSnapshot(state.currentPageIndex, page.strokes, page.images, page.textBoxes, page.maskTapes)
         val next = undoHistory.redo(currentSnap) ?: return
         applySnapshot(next)
     }
@@ -504,7 +691,12 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         val nb = _uiState.value.currentNotebook ?: return
         val idx = snap.pageIndex.coerceIn(nb.pages.indices)
         val updatedPages = nb.pages.toMutableList()
-        updatedPages[idx] = updatedPages[idx].copy(strokes = snap.strokes, images = snap.images)
+        updatedPages[idx] = updatedPages[idx].copy(
+            strokes = snap.strokes,
+            images = snap.images,
+            textBoxes = snap.textBoxes,
+            maskTapes = snap.maskTapes
+        )
         _uiState.update {
             it.copy(
                 currentNotebook = nb.copy(pages = updatedPages),
@@ -520,7 +712,9 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     private fun recordUndoSnapshot(desc: String) {
         val state = _uiState.value
         val page = state.currentPage ?: return
-        undoHistory.recordBeforeChange(PageSnapshot(state.currentPageIndex, page.strokes, page.images, desc))
+        undoHistory.recordBeforeChange(
+            PageSnapshot(state.currentPageIndex, page.strokes, page.images, page.textBoxes, page.maskTapes, desc)
+        )
     }
 
     private fun mutateCurrentPage(desc: String, transform: (PageData) -> PageData) {
@@ -562,11 +756,11 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         val selection = LassoEngine.selectInPolygon(page, polygon)
         _uiState.update { it.copy(lassoSelection = selection) }
         if (!selection.isEmpty) {
-            val count = selection.strokeIds.size + selection.imageIds.size
+            val count = selection.strokeIds.size + selection.imageIds.size + selection.textBoxIds.size
             if (count > 0) {
-                showBanner("${count}件を選択しました（移動・拡大縮小・スクショ可）")
+                showBanner("${count}件を選択しました（移動・拡大縮小・回転・色変更可）")
             } else {
-                showBanner("範囲を選択しました（PDF/背景を含めて高画質スクショ可）")
+                showBanner("範囲を選択しました（PDF/背景を含めて高画質スクショ・切り抜き貼付可）")
             }
         }
     }
@@ -576,11 +770,11 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         val selection = LassoEngine.selectInRect(page, rect)
         _uiState.update { it.copy(lassoSelection = selection) }
         if (!selection.isEmpty) {
-            val count = selection.strokeIds.size + selection.imageIds.size
+            val count = selection.strokeIds.size + selection.imageIds.size + selection.textBoxIds.size
             if (count > 0) {
-                showBanner("${count}件を選択しました（移動・拡大縮小・スクショ可）")
+                showBanner("${count}件を選択しました（移動・拡大縮小・回転・色変更可）")
             } else {
-                showBanner("範囲を選択しました（PDF/背景を含めて高画質スクショ可）")
+                showBanner("範囲を選択しました（PDF/背景を含めて高画質スクショ・切り抜き貼付可）")
             }
         }
     }
@@ -593,16 +787,14 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         }
         if (sel.hasElements) {
             mutateCurrentPage("投げ縄移動") { page ->
-                val updatedStrokes = page.strokes.map { s ->
-                    if (s.id in sel.strokeIds) s.translated(dx, dy) else s
-                }
-                val updatedImages = page.images.map { img ->
-                    if (img.id in sel.imageIds) img.translated(dx, dy) else img
-                }
-                page.copy(strokes = updatedStrokes, images = updatedImages)
+                page.copy(
+                    strokes = page.strokes.map { s -> if (s.id in sel.strokeIds) s.translated(dx, dy) else s },
+                    images = page.images.map { img -> if (img.id in sel.imageIds) img.translated(dx, dy) else img },
+                    textBoxes = page.textBoxes.map { tb -> if (tb.id in sel.textBoxIds) tb.translated(dx, dy) else tb }
+                )
             }
             val page = _uiState.value.currentPage ?: return
-            val newBounds = LassoEngine.computeSelectionBounds(page, sel.strokeIds, sel.imageIds)
+            val newBounds = LassoEngine.computeSelectionBounds(page, sel.strokeIds, sel.imageIds, sel.textBoxIds)
             _uiState.update { it.copy(lassoSelection = sel.copy(bounds = newBounds, regionBounds = shiftedRegion)) }
         } else if (shiftedRegion != null) {
             _uiState.update { it.copy(lassoSelection = sel.copy(bounds = shiftedRegion, regionBounds = shiftedRegion)) }
@@ -624,19 +816,99 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         }
         if (sel.hasElements) {
             mutateCurrentPage("投げ縄リサイズ") { page ->
-                val updatedStrokes = page.strokes.map { s ->
-                    if (s.id in sel.strokeIds) s.scaled(pivotX, pivotY, clamped) else s
-                }
-                val updatedImages = page.images.map { img ->
-                    if (img.id in sel.imageIds) img.scaled(pivotX, pivotY, clamped) else img
-                }
-                page.copy(strokes = updatedStrokes, images = updatedImages)
+                page.copy(
+                    strokes = page.strokes.map { s -> if (s.id in sel.strokeIds) s.scaled(pivotX, pivotY, clamped) else s },
+                    images = page.images.map { img -> if (img.id in sel.imageIds) img.scaled(pivotX, pivotY, clamped) else img },
+                    textBoxes = page.textBoxes.map { tb -> if (tb.id in sel.textBoxIds) tb.scaled(pivotX, pivotY, clamped) else tb }
+                )
             }
             val page = _uiState.value.currentPage ?: return
-            val newBounds = LassoEngine.computeSelectionBounds(page, sel.strokeIds, sel.imageIds)
+            val newBounds = LassoEngine.computeSelectionBounds(page, sel.strokeIds, sel.imageIds, sel.textBoxIds)
             _uiState.update { it.copy(lassoSelection = sel.copy(bounds = newBounds, regionBounds = scaledRegion)) }
         } else if (scaledRegion != null) {
             _uiState.update { it.copy(lassoSelection = sel.copy(bounds = scaledRegion, regionBounds = scaledRegion)) }
+        }
+    }
+
+    fun rotateLassoSelection(pivotX: Float, pivotY: Float, angleDeg: Float) {
+        val sel = _uiState.value.lassoSelection
+        if (!sel.hasElements || kotlin.math.abs(angleDeg) < 1f) return
+        mutateCurrentPage("投げ縄回転") { page ->
+            page.copy(
+                strokes = page.strokes.map { s -> if (s.id in sel.strokeIds) s.rotated(pivotX, pivotY, angleDeg) else s },
+                images = page.images.map { img -> if (img.id in sel.imageIds) img.rotated(pivotX, pivotY, angleDeg) else img },
+                textBoxes = page.textBoxes.map { tb -> if (tb.id in sel.textBoxIds) tb.rotated(pivotX, pivotY, angleDeg) else tb }
+            )
+        }
+        val page = _uiState.value.currentPage ?: return
+        val newBounds = LassoEngine.computeSelectionBounds(page, sel.strokeIds, sel.imageIds, sel.textBoxIds)
+        _uiState.update { it.copy(lassoSelection = sel.copy(bounds = newBounds)) }
+    }
+
+    fun recolorLassoSelection(colorArgb: Int) {
+        val sel = _uiState.value.lassoSelection
+        if (sel.strokeIds.isEmpty() && sel.textBoxIds.isEmpty()) return
+        mutateCurrentPage("色変更") { page ->
+            page.copy(
+                strokes = page.strokes.map { s -> if (s.id in sel.strokeIds) s.copy(colorArgb = colorArgb) else s },
+                textBoxes = page.textBoxes.map { tb -> if (tb.id in sel.textBoxIds) tb.copy(colorArgb = colorArgb) else tb }
+            )
+        }
+        showBanner("選択中の色を変更しました")
+    }
+
+    /**
+     * Captures the lassoed region (including PDF diagrams/text + ink) at ultra-HD and pastes it
+     * right onto the current page as a movable/resizable image!
+     */
+    fun cropSelectionAndPasteAsImage() {
+        val state = _uiState.value
+        val nb = state.currentNotebook ?: return
+        val page = state.currentPage ?: return
+        val sel = state.lassoSelection
+        val cropBounds = sel.screenshotBounds ?: return
+
+        viewModelScope.launch {
+            val pdfFn = page.pdfFileName
+            val pdfIdx = page.pdfPageIndex
+            val pdfCropRenderer: ((RectBounds, Int, Int) -> Bitmap?)? =
+                if (pdfFn != null && pdfIdx != null) {
+                    { rect, w, h -> pdfImporter.renderPdfCropSync(nb.id, pdfFn, pdfIdx, rect, w, h) }
+                } else {
+                    null
+                }
+            val bmp = LassoEngine.captureSelectionBitmap(
+                page = page,
+                selection = sel,
+                pdfBackground = null,
+                imageProvider = { repository.getImageBitmapSync(nb.id, it) },
+                includePaperBackground = true,
+                scaleFactor = null,
+                pdfCropRenderer = pdfCropRenderer
+            )
+            if (bmp == null) {
+                showBanner("切り抜きに失敗しました")
+                return@launch
+            }
+            val fileName = repository.saveImageBitmap(nb.id, bmp)
+            val pasted = PastedImage(
+                fileName = fileName,
+                x = (cropBounds.left + 16f).coerceIn(0f, max(0f, page.widthPt - cropBounds.width)),
+                y = (cropBounds.top + 16f).coerceIn(0f, max(0f, page.heightPt - cropBounds.height)),
+                width = cropBounds.width.coerceAtLeast(24f),
+                height = cropBounds.height.coerceAtLeast(24f)
+            )
+            mutateCurrentPage("切り抜き貼付") { p -> p.copy(images = p.images + pasted) }
+            _uiState.update {
+                it.copy(
+                    activeTool = ActiveTool.LASSO,
+                    lassoSelection = LassoSelection(
+                        imageIds = setOf(pasted.id),
+                        bounds = pasted.bounds().expanded(6f)
+                    )
+                )
+            }
+            showBanner("切り抜いた画像をノートに貼り付けました")
         }
     }
 
@@ -647,9 +919,10 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
 
     fun duplicateLassoSelection() {
         val sel = _uiState.value.lassoSelection
-        if (sel.isEmpty) return
+        if (!sel.hasElements) return
         val newStrokeIds = mutableSetOf<String>()
         val newImageIds = mutableSetOf<String>()
+        val newTextIds = mutableSetOf<String>()
         mutateCurrentPage("複製") { page ->
             val clonedStrokes = page.strokes.filter { it.id in sel.strokeIds }.map { s ->
                 val nid = UUID.randomUUID().toString()
@@ -661,20 +934,30 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
                 newImageIds.add(nid)
                 img.copy(id = nid).translated(18f, 18f)
             }
-            page.copy(strokes = page.strokes + clonedStrokes, images = page.images + clonedImages)
+            val clonedTexts = page.textBoxes.filter { it.id in sel.textBoxIds }.map { tb ->
+                val nid = UUID.randomUUID().toString()
+                newTextIds.add(nid)
+                tb.copy(id = nid).translated(18f, 18f)
+            }
+            page.copy(
+                strokes = page.strokes + clonedStrokes,
+                images = page.images + clonedImages,
+                textBoxes = page.textBoxes + clonedTexts
+            )
         }
         val page = _uiState.value.currentPage ?: return
-        val newBounds = LassoEngine.computeSelectionBounds(page, newStrokeIds, newImageIds)
-        _uiState.update { it.copy(lassoSelection = LassoSelection(newStrokeIds, newImageIds, newBounds)) }
+        val newBounds = LassoEngine.computeSelectionBounds(page, newStrokeIds, newImageIds, newTextIds)
+        _uiState.update { it.copy(lassoSelection = LassoSelection(newStrokeIds, newImageIds, newTextIds, newBounds)) }
     }
 
     fun deleteLassoSelection() {
         val sel = _uiState.value.lassoSelection
-        if (sel.isEmpty) return
+        if (!sel.hasElements) return
         mutateCurrentPage("選択削除") { page ->
             page.copy(
                 strokes = page.strokes.filterNot { it.id in sel.strokeIds },
-                images = page.images.filterNot { it.id in sel.imageIds }
+                images = page.images.filterNot { it.id in sel.imageIds },
+                textBoxes = page.textBoxes.filterNot { it.id in sel.textBoxIds }
             )
         }
         _uiState.update { it.copy(lassoSelection = LassoSelection()) }

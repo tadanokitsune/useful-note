@@ -81,7 +81,10 @@ fun PenSettingsSheet(
     onSelectInputMode: (InputMode) -> Unit,
     onSelectStabilizationLevel: (StabilizationLevel) -> Unit,
     onUpdateStabilization: ((StabilizationConfig) -> StabilizationConfig) -> Unit,
-    onToggleHoldToSnap: (Boolean) -> Unit
+    onToggleHoldToSnap: (Boolean) -> Unit,
+    onToggleHighlighterStraightLine: () -> Unit,
+    onToggleDarkMode: () -> Unit,
+    onToggleBottomToolbar: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(initialTab) }
     var showCustomColorPicker by remember { mutableStateOf(false) }
@@ -172,6 +175,27 @@ fun PenSettingsSheet(
                         onValueChange = onChangeAlpha,
                         valueRange = if (isHl) 0.15f..0.65f else 0.25f..1.0f
                     )
+
+                    if (isHl) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("蛍光マーカー直線ロック", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "長押ししなくても最初からまっすぐ引けます",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = highlighterSettings.straightLineMode,
+                                onCheckedChange = { onToggleHighlighterStraightLine() }
+                            )
+                        }
+                    }
 
                     HorizontalDivider()
 
@@ -301,7 +325,7 @@ fun PenSettingsSheet(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("図形・数式曲線 自動補正（長押し）", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "線を描いて少し止めると直線・放物線・x³・sin・cos・円に変換",
+                            "直線・矢印・三角形・四角形・円・放物線・x³・sin・cosに自動変換",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -309,6 +333,46 @@ fun PenSettingsSheet(
                     Switch(
                         checked = preferences.holdToSnapEnabled,
                         onCheckedChange = onToggleHoldToSnap
+                    )
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("親指操作モード（下部ツールバー）", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "ツールバーを画面下部に配置して片手で操作しやすくします",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.bottomToolbarMode,
+                        onCheckedChange = { onToggleBottomToolbar() }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("ダークモード UI", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "アプリ全体の配色をダークテーマに切り替え",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.darkMode,
+                        onCheckedChange = { onToggleDarkMode() }
                     )
                 }
 

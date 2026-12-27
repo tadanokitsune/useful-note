@@ -72,6 +72,22 @@ data class Stroke(
             }
         )
     }
+
+    fun rotated(cx: Float, cy: Float, angleDeg: Float): Stroke {
+        val rad = Math.toRadians(angleDeg.toDouble())
+        val cosA = kotlin.math.cos(rad).toFloat()
+        val sinA = kotlin.math.sin(rad).toFloat()
+        return copy(
+            points = points.map { p ->
+                val dx = p.x - cx
+                val dy = p.y - cy
+                p.copy(
+                    x = cx + dx * cosA - dy * sinA,
+                    y = cy + dx * sinA + dy * cosA
+                )
+            }
+        )
+    }
 }
 
 @Serializable
@@ -106,7 +122,8 @@ data class PastedImage(
     val x: Float,
     val y: Float,
     val width: Float,
-    val height: Float
+    val height: Float,
+    val rotationDeg: Float = 0f
 ) {
     fun bounds(): RectBounds = RectBounds(x, y, x + width, y + height)
 
@@ -122,6 +139,85 @@ data class PastedImage(
             height = (height * scale).coerceAtLeast(20f)
         )
     }
+
+    fun rotated(cx: Float, cy: Float, angleDeg: Float): PastedImage {
+        val rad = Math.toRadians(angleDeg.toDouble())
+        val cosA = kotlin.math.cos(rad).toFloat()
+        val sinA = kotlin.math.sin(rad).toFloat()
+        val icx = x + width * 0.5f
+        val icy = y + height * 0.5f
+        val dx = icx - cx
+        val dy = icy - cy
+        val newCx = cx + dx * cosA - dy * sinA
+        val newCy = cy + dx * sinA + dy * cosA
+        return copy(
+            x = newCx - width * 0.5f,
+            y = newCy - height * 0.5f,
+            rotationDeg = (rotationDeg + angleDeg) % 360f
+        )
+    }
+}
+
+@Serializable
+data class TextBoxItem(
+    val id: String = UUID.randomUUID().toString(),
+    val text: String,
+    val x: Float,
+    val y: Float,
+    val width: Float = 200f,
+    val fontSizePt: Float = 14f,
+    val colorArgb: Int = 0xFF1A1C20.toInt(),
+    val rotationDeg: Float = 0f
+) {
+    fun estimatedHeight(): Float {
+        val lines = text.split("\n").sumOf { line ->
+            val charsPerLine = ((width / (fontSizePt * 0.85f)).toInt()).coerceAtLeast(4)
+            ((line.length + charsPerLine - 1) / charsPerLine).coerceAtLeast(1)
+        }.coerceAtLeast(1)
+        return (lines * fontSizePt * 1.38f + 10f).coerceAtLeast(fontSizePt * 1.6f)
+    }
+
+    fun bounds(): RectBounds = RectBounds(x, y, x + width, y + estimatedHeight())
+
+    fun translated(dx: Float, dy: Float): TextBoxItem = copy(x = x + dx, y = y + dy)
+
+    fun scaled(cx: Float, cy: Float, scale: Float): TextBoxItem {
+        return copy(
+            x = cx + (x - cx) * scale,
+            y = cy + (y - cy) * scale,
+            width = (width * scale).coerceAtLeast(40f),
+            fontSizePt = (fontSizePt * scale).coerceIn(7f, 64f)
+        )
+    }
+
+    fun rotated(cx: Float, cy: Float, angleDeg: Float): TextBoxItem {
+        val b = bounds()
+        val rad = Math.toRadians(angleDeg.toDouble())
+        val cosA = kotlin.math.cos(rad).toFloat()
+        val sinA = kotlin.math.sin(rad).toFloat()
+        val dx = b.centerX - cx
+        val dy = b.centerY - cy
+        val newCx = cx + dx * cosA - dy * sinA
+        val newCy = cy + dx * sinA + dy * cosA
+        return copy(
+            x = newCx - width * 0.5f,
+            y = newCy - b.height * 0.5f,
+            rotationDeg = (rotationDeg + angleDeg) % 360f
+        )
+    }
+}
+
+@Serializable
+data class MaskTapeItem(
+    val id: String = UUID.randomUUID().toString(),
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val colorArgb: Int = 0xFFEF4444.toInt(),
+    val isRevealed: Boolean = false
+) {
+    fun bounds(): RectBounds = RectBounds(x, y, x + width, y + height)
 }
 
 @Serializable
@@ -134,7 +230,9 @@ data class PageData(
     val pdfFileName: String? = null,
     val pdfPageIndex: Int? = null,
     val strokes: List<Stroke> = emptyList(),
-    val images: List<PastedImage> = emptyList()
+    val images: List<PastedImage> = emptyList(),
+    val textBoxes: List<TextBoxItem> = emptyList(),
+    val maskTapes: List<MaskTapeItem> = emptyList()
 )
 
 @Serializable
@@ -148,5 +246,7 @@ data class Notebook(
     val defaultTemplate: PaperTemplate = PaperTemplate.GRID_5MM,
     val defaultBackgroundColor: PaperBackgroundColor = PaperBackgroundColor.WHITE,
     val isPdfNotebook: Boolean = false,
+    val folderName: String = "",
+    val isPinned: Boolean = false,
     val pages: List<PageData> = listOf(PageData())
 )

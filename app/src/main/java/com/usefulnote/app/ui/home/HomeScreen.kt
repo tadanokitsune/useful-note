@@ -2,6 +2,7 @@ package com.usefulnote.app.ui.home
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,14 +19,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -35,6 +46,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.usefulnote.app.model.Notebook
@@ -67,15 +80,46 @@ import java.util.Locale
 @Composable
 fun HomeScreen(
     notebooks: List<Notebook>,
+    darkMode: Boolean,
+    statusBanner: String?,
     onOpenNotebook: (Notebook) -> Unit,
     onCreateNotebook: (String, PaperSize, PaperOrientation, PaperTemplate, PaperBackgroundColor) -> Unit,
     onImportPdfClick: () -> Unit,
     onRenameNotebook: (String, String) -> Unit,
-    onDeleteNotebook: (String) -> Unit
+    onTogglePinNotebook: (String) -> Unit,
+    onSetNotebookFolder: (String, String) -> Unit,
+    onDeleteNotebook: (String) -> Unit,
+    onToggleDarkMode: () -> Unit,
+    onExportBackupClick: () -> Unit,
+    onRestoreBackupClick: () -> Unit
 ) {
     var showNewDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Notebook?>(null) }
+    var folderTarget by remember { mutableStateOf<Notebook?>(null) }
     var deleteTarget by remember { mutableStateOf<Notebook?>(null) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf("ALL") } // "ALL", "PINNED", or folder name
+
+    val allFolders = remember(notebooks) {
+        notebooks.map { it.folderName }.filter { it.isNotBlank() }.distinct().sorted()
+    }
+
+    val filteredNotebooks = remember(notebooks, searchQuery, selectedFilter) {
+        notebooks.filter { nb ->
+            val matchesFilter = when (selectedFilter) {
+                "ALL" -> true
+                "PINNED" -> nb.isPinned
+                else -> nb.folderName == selectedFilter
+            }
+            val q = searchQuery.trim()
+            val matchesQuery = q.isEmpty() ||
+                nb.title.contains(q, ignoreCase = true) ||
+                nb.folderName.contains(q, ignoreCase = true)
+            matchesFilter && matchesQuery
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -84,21 +128,51 @@ fun HomeScreen(
                     Column {
                         Text("UsefulNote", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "スマホでもきれいに書けるノート",
+                            statusBanner ?: "スマホでもきれいに書けるノート",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
                 actions = {
                     FilledTonalButton(
                         onClick = onImportPdfClick,
-                        modifier = Modifier.padding(end = 8.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("PDF注釈")
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("PDF注釈", style = MaterialTheme.typography.labelMedium)
+                    }
+                    IconButton(onClick = onToggleDarkMode) {
+                        Icon(
+                            if (darkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
+                            contentDescription = "ダークモード切替"
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { showMoreMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "バックアップ・設定")
+                        }
+                        DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("全ノートをバックアップ保存 (ZIP)") },
+                                leadingIcon = { Icon(Icons.Default.Backup, contentDescription = null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onExportBackupClick()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("バックアップから復元 (ZIP)") },
+                                leadingIcon = { Icon(Icons.Default.Restore, contentDescription = null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onRestoreBackupClick()
+                                }
+                            )
+                        }
                     }
                 }
             )
@@ -111,61 +185,121 @@ fun HomeScreen(
             )
         }
     ) { padding ->
-        if (notebooks.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            // Search bar & Folder filter chips
+            if (notebooks.isNotEmpty()) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("ノート名・フォルダで検索") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "クリア")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Description,
-                        contentDescription = null,
-                        modifier = Modifier.size(64.dp),
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                    FilterChip(
+                        selected = selectedFilter == "ALL",
+                        onClick = { selectedFilter = "ALL" },
+                        label = { Text("すべて (${notebooks.size})") }
                     )
-                    Text("ノートがまだありません", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "A4やB5の方眼・白紙ノートを作成するか、PDFを読み込んで手書き注釈を始めましょう。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    FilterChip(
+                        selected = selectedFilter == "PINNED",
+                        onClick = { selectedFilter = "PINNED" },
+                        leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("お気に入り") }
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { showNewDialog = true }) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("新規ノート")
-                        }
-                        FilledTonalButton(onClick = onImportPdfClick) {
-                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("PDFを読み込む")
-                        }
+                    allFolders.forEach { folder ->
+                        FilterChip(
+                            selected = selectedFilter == folder,
+                            onClick = { selectedFilter = folder },
+                            leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text(folder) }
+                        )
                     }
                 }
             }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 160.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 88.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(notebooks, key = { it.id }) { nb ->
-                    NotebookCard(
-                        notebook = nb,
-                        onClick = { onOpenNotebook(nb) },
-                        onRename = { renameTarget = nb },
-                        onDelete = { deleteTarget = nb }
-                    )
+
+            if (filteredNotebooks.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Description,
+                            contentDescription = null,
+                            modifier = Modifier.size(64.dp),
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                        )
+                        Text(
+                            if (notebooks.isEmpty()) "ノートがまだありません" else "条件に一致するノートがありません",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        if (notebooks.isEmpty()) {
+                            Text(
+                                "A4やB5の方眼・白紙ノートを作成するか、PDFを読み込んで手書き注釈を始めましょう。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Button(onClick = { showNewDialog = true }) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("新規ノート")
+                                }
+                                FilledTonalButton(onClick = onImportPdfClick) {
+                                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("PDFを読み込む")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 160.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 88.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(filteredNotebooks, key = { it.id }) { nb ->
+                        NotebookCard(
+                            notebook = nb,
+                            onClick = { onOpenNotebook(nb) },
+                            onTogglePin = { onTogglePinNotebook(nb.id) },
+                            onSetFolder = { folderTarget = nb },
+                            onRename = { renameTarget = nb },
+                            onDelete = { deleteTarget = nb }
+                        )
+                    }
                 }
             }
         }
@@ -206,6 +340,49 @@ fun HomeScreen(
         )
     }
 
+    folderTarget?.let { target ->
+        var folderText by remember(target.id) { mutableStateOf(target.folderName) }
+        AlertDialog(
+            onDismissRequest = { folderTarget = null },
+            title = { Text("フォルダを設定") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = folderText,
+                        onValueChange = { folderText = it },
+                        label = { Text("フォルダ名（空欄で解除）") },
+                        placeholder = { Text("例: 数学、仕事、PDF資料") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (allFolders.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            allFolders.forEach { existing ->
+                                FilterChip(
+                                    selected = folderText == existing,
+                                    onClick = { folderText = existing },
+                                    label = { Text(existing) }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onSetNotebookFolder(target.id, folderText)
+                    folderTarget = null
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { folderTarget = null }) { Text("キャンセル") }
+            }
+        )
+    }
+
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
@@ -228,6 +405,8 @@ fun HomeScreen(
 private fun NotebookCard(
     notebook: Notebook,
     onClick: () -> Unit,
+    onTogglePin: () -> Unit,
+    onSetFolder: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -269,6 +448,34 @@ private fun NotebookCard(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
+                if (notebook.isPinned) {
+                    Icon(
+                        Icons.Default.Star,
+                        contentDescription = "お気に入り",
+                        tint = Color(0xFFF59E0B),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(20.dp)
+                    )
+                }
+                if (notebook.folderName.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(6.dp)
+                    ) {
+                        Text(
+                            text = "📁 ${notebook.folderName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
@@ -309,6 +516,27 @@ private fun NotebookCard(
                         Icon(Icons.Default.MoreVert, contentDescription = "メニュー", modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (notebook.isPinned) "お気に入り解除" else "お気に入り登録") },
+                            leadingIcon = {
+                                Icon(
+                                    if (notebook.isPinned) Icons.Outlined.StarOutline else Icons.Default.Star,
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onTogglePin()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("フォルダを設定") },
+                            leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onSetFolder()
+                            }
+                        )
                         DropdownMenuItem(
                             text = { Text("名前変更") },
                             leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },

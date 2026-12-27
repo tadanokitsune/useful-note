@@ -40,9 +40,11 @@ object StrokeRenderer {
         activeStroke: Stroke? = null,
         selectedStrokeIds: Set<String> = emptySet(),
         selectedImageIds: Set<String> = emptySet(),
+        selectedTextBoxIds: Set<String> = emptySet(),
         selectionOffsetX: Float = 0f,
         selectionOffsetY: Float = 0f,
         selectionScale: Float = 1f,
+        selectionRotationDeg: Float = 0f,
         selectionPivotX: Float = 0f,
         selectionPivotY: Float = 0f,
         includePaperBackground: Boolean = true
@@ -57,22 +59,27 @@ object StrokeRenderer {
             drawWritingGuide(canvas, page.widthPt, page.heightPt, guideStyle, page.backgroundColor)
         }
 
-        val hasSelectionTransform = selectionScale != 1f || selectionOffsetX != 0f || selectionOffsetY != 0f
+        val hasSelectionTransform = selectionScale != 1f ||
+            selectionRotationDeg != 0f ||
+            selectionOffsetX != 0f ||
+            selectionOffsetY != 0f
 
         // 3. Pasted images
         for (img in page.images) {
             val bmp = imageProvider(img.fileName) ?: continue
             val isSel = img.id in selectedImageIds
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.save()
             if (isSel && hasSelectionTransform) {
-                canvas.save()
                 canvas.translate(selectionOffsetX, selectionOffsetY)
+                canvas.rotate(selectionRotationDeg, selectionPivotX, selectionPivotY)
                 canvas.scale(selectionScale, selectionScale, selectionPivotX, selectionPivotY)
-                canvas.drawBitmap(bmp, null, RectF(img.x, img.y, img.x + img.width, img.y + img.height), paint)
-                canvas.restore()
-            } else {
-                canvas.drawBitmap(bmp, null, RectF(img.x, img.y, img.x + img.width, img.y + img.height), paint)
             }
+            if (img.rotationDeg != 0f) {
+                canvas.rotate(img.rotationDeg, img.x + img.width * 0.5f, img.y + img.height * 0.5f)
+            }
+            canvas.drawBitmap(bmp, null, RectF(img.x, img.y, img.x + img.width, img.y + img.height), paint)
+            canvas.restore()
         }
 
         // 4. Highlighters first (so black ink stays crisp on top)
@@ -82,6 +89,7 @@ object StrokeRenderer {
             if (isSel && hasSelectionTransform) {
                 canvas.save()
                 canvas.translate(selectionOffsetX, selectionOffsetY)
+                canvas.rotate(selectionRotationDeg, selectionPivotX, selectionPivotY)
                 canvas.scale(selectionScale, selectionScale, selectionPivotX, selectionPivotY)
                 drawStroke(canvas, stroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
                 canvas.restore()
@@ -97,6 +105,7 @@ object StrokeRenderer {
             if (isSel && hasSelectionTransform) {
                 canvas.save()
                 canvas.translate(selectionOffsetX, selectionOffsetY)
+                canvas.rotate(selectionRotationDeg, selectionPivotX, selectionPivotY)
                 canvas.scale(selectionScale, selectionScale, selectionPivotX, selectionPivotY)
                 drawStroke(canvas, stroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
                 canvas.restore()
@@ -105,9 +114,87 @@ object StrokeRenderer {
             }
         }
 
-        // 6. Currently active (in-progress) stroke
+        // 6. Text boxes
+        for (tb in page.textBoxes) {
+            val isSel = tb.id in selectedTextBoxIds
+            canvas.save()
+            if (isSel && hasSelectionTransform) {
+                canvas.translate(selectionOffsetX, selectionOffsetY)
+                canvas.rotate(selectionRotationDeg, selectionPivotX, selectionPivotY)
+                canvas.scale(selectionScale, selectionScale, selectionPivotX, selectionPivotY)
+            }
+            drawTextBox(canvas, tb)
+            canvas.restore()
+        }
+
+        // 7. Study Masking Tapes (暗記テープ) rendered on top so they hide ink/text underneath
+        for (tape in page.maskTapes) {
+            drawMaskTape(canvas, tape)
+        }
+
+        // 8. Currently active (in-progress) stroke
         if (activeStroke != null) {
             drawStroke(canvas, activeStroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
+        }
+    }
+
+    private fun drawTextBox(canvas: Canvas, tb: com.usefulnote.app.model.TextBoxItem) {
+        if (tb.text.isBlank()) return
+        val b = tb.bounds()
+        canvas.save()
+        if (tb.rotationDeg != 0f) {
+            canvas.rotate(tb.rotationDeg, b.centerX, b.centerY)
+        }
+        canvas.translate(tb.x, tb.y)
+        val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tb.colorArgb
+            textSize = tb.fontSizePt
+        }
+        val layoutWidth = tb.width.toInt().coerceAtLeast(32)
+        val layout = android.text.StaticLayout.Builder
+            .obtain(tb.text, 0, tb.text.length, textPaint, layoutWidth)
+            .setLineSpacing(0f, 1.25f)
+            .build()
+        layout.draw(canvas)
+        canvas.restore()
+    }
+
+    private fun drawMaskTape(canvas: Canvas, tape: com.usefulnote.app.model.MaskTapeItem) {
+        val rect = RectF(tape.x, tape.y, tape.x + tape.width, tape.y + tape.height)
+        val rgb = tape.colorArgb and 0x00FFFFFF
+        if (tape.isRevealed) {
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = (0x26 shl 24) or rgb
+                style = Paint.Style.FILL
+            }
+            val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = (0x99 shl 24) or rgb
+                style = Paint.Style.STROKE
+                strokeWidth = 1.1f
+                pathEffect = DashPathEffect(floatArrayOf(4f, 3f), 0f)
+            }
+            canvas.drawRoundRect(rect, 3f, 3f, fill)
+            canvas.drawRoundRect(rect, 3f, 3f, border)
+        } else {
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = (0xF5 shl 24) or rgb
+                style = Paint.Style.FILL
+            }
+            val stripe = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0x33FFFFFF
+                style = Paint.Style.STROKE
+                strokeWidth = 1.4f
+            }
+            canvas.drawRoundRect(rect, 3f, 3f, fill)
+            // Subtle masking tape diagonal stripes
+            canvas.save()
+            canvas.clipRect(rect)
+            var sx = rect.left - rect.height()
+            while (sx < rect.right + rect.height()) {
+                canvas.drawLine(sx, rect.bottom, sx + rect.height(), rect.top, stripe)
+                sx += 8f
+            }
+            canvas.restore()
         }
     }
 

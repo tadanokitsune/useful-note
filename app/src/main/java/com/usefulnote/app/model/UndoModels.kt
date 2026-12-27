@@ -7,6 +7,8 @@ data class PageSnapshot(
     val pageIndex: Int,
     val strokes: List<Stroke>,
     val images: List<PastedImage>,
+    val textBoxes: List<TextBoxItem> = emptyList(),
+    val maskTapes: List<MaskTapeItem> = emptyList(),
     val description: String = ""
 )
 

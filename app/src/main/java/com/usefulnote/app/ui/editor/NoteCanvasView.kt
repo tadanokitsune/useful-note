@@ -43,9 +43,15 @@ interface NoteCanvasCallbacks {
     fun onLassoRectCompleted(rect: RectBounds)
     fun onSelectionMoved(dx: Float, dy: Float)
     fun onSelectionScaled(pivotX: Float, pivotY: Float, scale: Float)
+    fun onSelectionRotated(pivotX: Float, pivotY: Float, angleDeg: Float)
     fun onSelectionCleared()
     fun onShapeSnappedFeedback(labelJa: String)
     fun onZoomTargetMoved(newRect: RectBounds)
+    fun onTextBoxTap(pageX: Float, pageY: Float)
+    fun onMaskTapeCreated(rect: RectBounds)
+    fun onMaskTapeToggle(tapeId: String)
+    fun onTwoFingerTapUndo()
+    fun onThreeFingerTapRedo()
 }
 
 /**
@@ -97,7 +103,9 @@ class NoteCanvasView(context: Context) : View(context) {
             selectionDragOffsetX = 0f
             selectionDragOffsetY = 0f
             selectionScale = 1f
+            selectionRotationDeg = 0f
             isResizingSelection = false
+            isRotatingSelection = false
             invalidate()
         }
 
@@ -119,6 +127,15 @@ class NoteCanvasView(context: Context) : View(context) {
     private var isDrawing = false
     private var isErasing = false
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
+    private var straightLineStartX = 0f
+    private var straightLineStartY = 0f
+
+    // Study mask tape drag state
+    private var isDraggingTape = false
+    private var tapeStartX = 0f
+    private var tapeStartY = 0f
+    private var tapeEndX = 0f
+    private var tapeEndY = 0f
 
     // Hold-to-snap state
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -138,11 +155,14 @@ class NoteCanvasView(context: Context) : View(context) {
     private var lassoRectEndY = 0f
     private var isDraggingSelection = false
     private var isResizingSelection = false
+    private var isRotatingSelection = false
     private var selectionDragStartX = 0f
     private var selectionDragStartY = 0f
     private var selectionDragOffsetX = 0f
     private var selectionDragOffsetY = 0f
     private var selectionScale = 1f
+    private var selectionRotationDeg = 0f
+    private var rotateStartAngleDeg = 0f
     private var selectionPivotX = 0f
     private var selectionPivotY = 0f
     private var resizeStartDist = 1f
@@ -152,8 +172,11 @@ class NoteCanvasView(context: Context) : View(context) {
     private var zoomDragLastX = 0f
     private var zoomDragLastY = 0f
 
-    // Two-finger pan/zoom state
+    // Two/three-finger pan/zoom & tap-undo/redo state
     private var isTwoFingerGesture = false
+    private var multiTouchStartMs = 0L
+    private var multiTouchMaxPointers = 0
+    private var multiTouchMovedDist = 0f
     private var lastPanFocusX = 0f
     private var lastPanFocusY = 0f
     private var stylusSeenRecently = false
@@ -163,6 +186,9 @@ class NoteCanvasView(context: Context) : View(context) {
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val factor = detector.scaleFactor
+                if (kotlin.math.abs(factor - 1f) > 0.02f) {
+                    multiTouchMovedDist += 30f
+                }
                 val newScale = (zoomScale * factor).coerceIn(minZoomScale(), 8.0f)
                 val ratio = newScale / zoomScale
                 val fx = detector.focusX
@@ -285,9 +311,11 @@ class NoteCanvasView(context: Context) : View(context) {
             activeStroke = activeStroke,
             selectedStrokeIds = lassoSelection.strokeIds,
             selectedImageIds = lassoSelection.imageIds,
+            selectedTextBoxIds = lassoSelection.textBoxIds,
             selectionOffsetX = selectionDragOffsetX,
             selectionOffsetY = selectionDragOffsetY,
             selectionScale = selectionScale,
+            selectionRotationDeg = selectionRotationDeg,
             selectionPivotX = selectionPivotX,
             selectionPivotY = selectionPivotY,
             includePaperBackground = true
@@ -297,6 +325,20 @@ class NoteCanvasView(context: Context) : View(context) {
         // Page border
         pageBorderPaint.strokeWidth = 1f / zoomScale
         canvas.drawRect(0f, 0f, page.widthPt, page.heightPt, pageBorderPaint)
+
+        // Live mask tape drag preview
+        if (isDraggingTape) {
+            val l = min(tapeStartX, tapeEndX)
+            val r = max(tapeStartX, tapeEndX)
+            val midY = (tapeStartY + tapeEndY) * 0.5f
+            val h = max(18f, kotlin.math.abs(tapeEndY - tapeStartY))
+            val previewRect = RectF(l, midY - h * 0.5f, r, midY + h * 0.5f)
+            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xAAEF4444.toInt()
+                style = Paint.Style.FILL
+            }
+            canvas.drawRoundRect(previewRect, 3f, 3f, tp)
+        }
 
         // Active lasso polygon or rectangle preview
         if (lassoPolygon.size >= 2) {
@@ -320,7 +362,7 @@ class NoteCanvasView(context: Context) : View(context) {
             canvas.drawRect(r, lassoPaint)
         }
 
-        // Current lasso selection bounding box + 4 corner resize handles
+        // Current lasso selection bounding box + 4 corner resize handles + top rotation handle
         lassoSelection.bounds?.let { b ->
             val rect = if (isResizingSelection) {
                 RectF(
@@ -336,6 +378,10 @@ class NoteCanvasView(context: Context) : View(context) {
                     b.right + selectionDragOffsetX,
                     b.bottom + selectionDragOffsetY
                 )
+            }
+            canvas.save()
+            if (isRotatingSelection) {
+                canvas.rotate(selectionRotationDeg, selectionPivotX, selectionPivotY)
             }
             lassoPaint.strokeWidth = 1.8f / zoomScale
             canvas.drawRect(rect, lassoFillPaint)
@@ -359,13 +405,28 @@ class NoteCanvasView(context: Context) : View(context) {
                 }
             }
 
-            if (isResizingSelection) {
-                val label = "${(selectionScale * 100).toInt()}%"
+            // Rotation handle above top-center (only when elements are selected)
+            if (lassoSelection.hasElements) {
+                val stemLen = (24f / zoomScale).coerceIn(10f, 38f)
+                val rotX = rect.centerX()
+                val rotY = rect.top - stemLen
+                canvas.drawLine(rotX, rect.top, rotX, rotY, handleStrokePaint)
+                canvas.drawCircle(rotX, rotY, handleR * 1.05f, handleFillPaint)
+                canvas.drawCircle(rotX, rotY, handleR * 1.05f, handleStrokePaint)
+            }
+            canvas.restore()
+
+            if (isResizingSelection || isRotatingSelection) {
+                val label = if (isRotatingSelection) {
+                    "${selectionRotationDeg.toInt()}°"
+                } else {
+                    "${(selectionScale * 100).toInt()}%"
+                }
                 scaleBadgeTextPaint.textSize = (13f / zoomScale).coerceIn(6f, 22f)
-                val bw = (48f / zoomScale)
+                val bw = (52f / zoomScale)
                 val bh = (22f / zoomScale)
                 val bx = rect.centerX()
-                val by = rect.top - bh * 0.8f
+                val by = rect.top - (38f / zoomScale)
                 canvas.drawRoundRect(
                     RectF(bx - bw * 0.5f, by - bh * 0.5f, bx + bw * 0.5f, by + bh * 0.5f),
                     bh * 0.4f,
@@ -403,6 +464,15 @@ class NoteCanvasView(context: Context) : View(context) {
         return zr.expanded(margin).contains(px, py)
     }
 
+    private fun isNearRotationHandle(px: Float, py: Float, b: RectBounds): Boolean {
+        if (!lassoSelection.hasElements) return false
+        val stemLen = (24f / zoomScale).coerceIn(10f, 38f)
+        val rotX = b.centerX
+        val rotY = b.top - stemLen
+        val hitRadius = (24f / zoomScale).coerceIn(10f, 36f)
+        return hypot(px - rotX, py - rotY) <= hitRadius
+    }
+
     private fun isNearAnyCornerHandle(px: Float, py: Float, b: RectBounds): Boolean {
         val hitRadius = (24f / zoomScale).coerceIn(10f, 36f)
         val corners = listOf(
@@ -420,12 +490,19 @@ class NoteCanvasView(context: Context) : View(context) {
             toolType == MotionEvent.TOOL_TYPE_ERASER
         if (isStylus) stylusSeenRecently = true
 
-        // Handle 2+ finger zoom/pan immediately (cancels any accidental 1-finger stroke start)
+        // Handle 2+ finger zoom/pan & 2-finger tap Undo / 3-finger tap Redo
         if (event.pointerCount >= 2) {
-            if (isDrawing || isErasing || isDraggingLassoPolygon) {
+            if (isDrawing || isErasing || isDraggingLassoPolygon || isDraggingLassoRect || isDraggingTape) {
                 cancelActiveToolStroke()
             }
-            isTwoFingerGesture = true
+            if (!isTwoFingerGesture) {
+                isTwoFingerGesture = true
+                multiTouchStartMs = event.eventTime
+                multiTouchMaxPointers = event.pointerCount
+                multiTouchMovedDist = 0f
+            } else {
+                multiTouchMaxPointers = max(multiTouchMaxPointers, event.pointerCount)
+            }
             scaleDetector.onTouchEvent(event)
             val fx = (event.getX(0) + event.getX(1)) * 0.5f
             val fy = (event.getY(0) + event.getY(1)) * 0.5f
@@ -435,8 +512,11 @@ class NoteCanvasView(context: Context) : View(context) {
                     lastPanFocusY = fy
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    panX += fx - lastPanFocusX
-                    panY += fy - lastPanFocusY
+                    val dx = fx - lastPanFocusX
+                    val dy = fy - lastPanFocusY
+                    multiTouchMovedDist += hypot(dx, dy)
+                    panX += dx
+                    panY += dy
                     lastPanFocusX = fx
                     lastPanFocusY = fy
                     invalidate()
@@ -447,7 +527,19 @@ class NoteCanvasView(context: Context) : View(context) {
 
         if (isTwoFingerGesture) {
             if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                val duration = event.eventTime - multiTouchStartMs
+                if (event.actionMasked == MotionEvent.ACTION_UP && duration <= 280L && multiTouchMovedDist < 28f) {
+                    if (multiTouchMaxPointers == 2) {
+                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        callbacks?.onTwoFingerTapUndo()
+                    } else if (multiTouchMaxPointers >= 3) {
+                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        callbacks?.onThreeFingerTapRedo()
+                    }
+                }
                 isTwoFingerGesture = false
+                multiTouchMaxPointers = 0
+                multiTouchMovedDist = 0f
             }
             return true
         }
@@ -486,9 +578,34 @@ class NoteCanvasView(context: Context) : View(context) {
                         isErasing = true
                         callbacks?.onEraseAt(px, py, eraserRadiusPt, eraserMode)
                     }
+                    ActiveTool.TEXT -> {
+                        callbacks?.onTextBoxTap(px, py)
+                    }
+                    ActiveTool.TAPE -> {
+                        // Tap on existing mask tape toggles reveal/hide; otherwise drag to create a new tape strip
+                        val hitTape = page.maskTapes.lastOrNull { it.bounds().expanded(6f).contains(px, py) }
+                        if (hitTape != null) {
+                            callbacks?.onMaskTapeToggle(hitTape.id)
+                        } else {
+                            isDraggingTape = true
+                            tapeStartX = px
+                            tapeStartY = py
+                            tapeEndX = px
+                            tapeEndY = py
+                            invalidate()
+                        }
+                    }
                     ActiveTool.LASSO -> {
                         val bounds = lassoSelection.bounds
-                        if (!lassoSelection.isEmpty && bounds != null && isNearAnyCornerHandle(px, py, bounds)) {
+                        if (!lassoSelection.isEmpty && bounds != null && isNearRotationHandle(px, py, bounds)) {
+                            isRotatingSelection = true
+                            selectionPivotX = bounds.centerX
+                            selectionPivotY = bounds.centerY
+                            rotateStartAngleDeg = Math.toDegrees(
+                                kotlin.math.atan2((py - selectionPivotY).toDouble(), (px - selectionPivotX).toDouble())
+                            ).toFloat()
+                            selectionRotationDeg = 0f
+                        } else if (!lassoSelection.isEmpty && bounds != null && isNearAnyCornerHandle(px, py, bounds)) {
                             isResizingSelection = true
                             selectionPivotX = bounds.centerX
                             selectionPivotY = bounds.centerY
@@ -545,6 +662,22 @@ class NoteCanvasView(context: Context) : View(context) {
                         }
                         callbacks?.onEraseAt(px, py, eraserRadiusPt, eraserMode)
                     }
+                    isDraggingTape -> {
+                        tapeEndX = px
+                        tapeEndY = py
+                        invalidate()
+                    }
+                    isRotatingSelection -> {
+                        val curAngle = Math.toDegrees(
+                            kotlin.math.atan2((py - selectionPivotY).toDouble(), (px - selectionPivotX).toDouble())
+                        ).toFloat()
+                        var delta = curAngle - rotateStartAngleDeg
+                        // Snap cleanly near 0°, ±90°, ±180°
+                        val nearest90 = kotlin.math.round(delta / 90f) * 90f
+                        if (kotlin.math.abs(delta - nearest90) <= 4f) delta = nearest90
+                        selectionRotationDeg = delta
+                        invalidate()
+                    }
                     isResizingSelection -> {
                         val curDist = hypot(px - selectionPivotX, py - selectionPivotY).coerceAtLeast(4f)
                         selectionScale = (curDist / resizeStartDist).coerceIn(0.25f, 4.0f)
@@ -582,6 +715,26 @@ class NoteCanvasView(context: Context) : View(context) {
                 if (isErasing) {
                     isErasing = false
                     callbacks?.onEraseGestureFinished()
+                }
+                if (isDraggingTape) {
+                    isDraggingTape = false
+                    val l = min(tapeStartX, tapeEndX)
+                    val r = max(tapeStartX, tapeEndX)
+                    val midY = (tapeStartY + tapeEndY) * 0.5f
+                    val h = max(18f, kotlin.math.abs(tapeEndY - tapeStartY))
+                    if (r - l >= 12f) {
+                        callbacks?.onMaskTapeCreated(RectBounds(l, midY - h * 0.5f, r, midY + h * 0.5f))
+                    }
+                    invalidate()
+                }
+                if (isRotatingSelection) {
+                    isRotatingSelection = false
+                    val committedAngle = selectionRotationDeg
+                    selectionRotationDeg = 0f
+                    if (kotlin.math.abs(committedAngle) > 1.5f) {
+                        callbacks?.onSelectionRotated(selectionPivotX, selectionPivotY, committedAngle)
+                    }
+                    invalidate()
                 }
                 if (isResizingSelection) {
                     isResizingSelection = false
@@ -633,8 +786,11 @@ class NoteCanvasView(context: Context) : View(context) {
         val (px, py) = viewToPage(event.x, event.y)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                val hitTape = page.maskTapes.lastOrNull { it.bounds().expanded(6f).contains(px, py) }
                 val zr = zoomBoxTargetRect
-                if (zr != null && isNearZoomTargetBox(px, py, zr)) {
+                if (hitTape != null) {
+                    callbacks?.onMaskTapeToggle(hitTape.id)
+                } else if (zr != null && isNearZoomTargetBox(px, py, zr)) {
                     isDraggingZoomTarget = true
                     zoomDragLastX = px
                     zoomDragLastY = py
@@ -679,20 +835,16 @@ class NoteCanvasView(context: Context) : View(context) {
         val width = if (isHighlighter) highlighterSettings.widthPt else penSettings.widthPt
         val alpha = if (isHighlighter) highlighterSettings.alpha else penSettings.alpha
 
-        val effectiveConfig = if (inputMode == InputMode.FINGER) {
-            stabilizationConfig
-        } else {
-            stabilizationConfig
-        }
-
         stabilizer = StrokeStabilizer(
-            config = effectiveConfig,
+            config = stabilizationConfig,
             penType = penType,
             baseWidth = width,
             isStylusInput = isStylus && inputMode != InputMode.FINGER
         )
 
         val (px, py) = viewToPage(event.x, event.y)
+        straightLineStartX = px
+        straightLineStartY = py
         val pts = stabilizer!!.addRawPoint(px, py, event.pressure, event.eventTime)
         activeStroke = Stroke(
             penType = penType,
@@ -712,7 +864,35 @@ class NoteCanvasView(context: Context) : View(context) {
         val stroke = activeStroke ?: return
         val (px, py) = viewToPage(event.x, event.y)
 
-        // If already snapped to a line/curve, let user live-drag the endpoint!
+        // Straight-line lock mode for Highlighter
+        if (activeTool == ActiveTool.HIGHLIGHTER && highlighterSettings.straightLineMode) {
+            val dx = px - straightLineStartX
+            val dy = py - straightLineStartY
+            val dist = hypot(dx, dy)
+            val (ex, ey) = if (dist > 6f) {
+                val deg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble()))
+                val nearest45 = kotlin.math.round(deg / 45.0) * 45.0
+                if (kotlin.math.abs(deg - nearest45) <= 8.0) {
+                    val rad = Math.toRadians(nearest45)
+                    (straightLineStartX + dist * kotlin.math.cos(rad).toFloat()) to
+                        (straightLineStartY + dist * kotlin.math.sin(rad).toFloat())
+                } else {
+                    px to py
+                }
+            } else {
+                px to py
+            }
+            activeStroke = stroke.copy(
+                points = ShapeRecognizer.generateLinePoints(
+                    straightLineStartX, straightLineStartY, ex, ey, stroke.baseWidth
+                ),
+                isShapeSnapped = true
+            )
+            invalidate()
+            return
+        }
+
+        // If already snapped to a line/curve/arrow, let user live-drag the endpoint!
         val snapped = snappedShape
         if (snapped != null) {
             val adjusted = ShapeRecognizer.adjustSnappedShape(snapped, px, py)
@@ -736,7 +916,7 @@ class NoteCanvasView(context: Context) : View(context) {
         latestPts = stab.addRawPoint(px, py, event.pressure, event.eventTime)
         activeStroke = stroke.copy(points = latestPts)
 
-        // Hold-to-snap timer management: reset timer if finger moved beyond 4pt
+        // Hold-to-snap timer management: reset timer if finger moved beyond 4.5pt
         if (holdToSnapEnabled) {
             if (hypot(px - holdAnchorX, py - holdAnchorY) > 4.5f) {
                 holdAnchorX = px
@@ -767,7 +947,7 @@ class NoteCanvasView(context: Context) : View(context) {
     private fun finishDrawing() {
         isDrawing = false
         val stroke = activeStroke ?: return
-        val finalStroke = if (snappedShape != null) {
+        val finalStroke = if (snappedShape != null || (activeTool == ActiveTool.HIGHLIGHTER && highlighterSettings.straightLineMode)) {
             stroke
         } else {
             val finalPts = stabilizer?.finishStroke() ?: stroke.points
@@ -787,6 +967,8 @@ class NoteCanvasView(context: Context) : View(context) {
         isDrawing = false
         isErasing = false
         isDraggingLassoPolygon = false
+        isDraggingLassoRect = false
+        isDraggingTape = false
         activeStroke = null
         stabilizer = null
         snappedShape = null

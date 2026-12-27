@@ -14,6 +14,9 @@ import com.usefulnote.app.ui.editor.EditorScreen
 import com.usefulnote.app.ui.editor.NoteAppViewModel
 import com.usefulnote.app.ui.home.HomeScreen
 import com.usefulnote.app.ui.theme.UsefulNoteTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -28,9 +31,9 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            UsefulNoteTheme {
-                val state by viewModel.uiState.collectAsState()
+            val state by viewModel.uiState.collectAsState()
 
+            UsefulNoteTheme(darkTheme = state.preferences.darkMode) {
                 val pdfPickerLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
                 ) { uri ->
@@ -47,9 +50,27 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val backupExportLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument("application/zip")
+                ) { uri ->
+                    if (uri != null) {
+                        viewModel.exportBackup(uri)
+                    }
+                }
+
+                val backupRestoreLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        viewModel.restoreBackup(uri)
+                    }
+                }
+
                 if (state.currentNotebook == null) {
                     HomeScreen(
                         notebooks = state.notebooks,
+                        darkMode = state.preferences.darkMode,
+                        statusBanner = state.statusBanner,
                         onOpenNotebook = { viewModel.openNotebook(it) },
                         onCreateNotebook = { title, size, ori, tmpl, bg ->
                             viewModel.createNotebook(title, size, ori, tmpl, bg)
@@ -60,8 +81,22 @@ class MainActivity : ComponentActivity() {
                         onRenameNotebook = { id, newTitle ->
                             viewModel.renameNotebook(id, newTitle)
                         },
+                        onTogglePinNotebook = { id ->
+                            viewModel.togglePinNotebook(id)
+                        },
+                        onSetNotebookFolder = { id, folder ->
+                            viewModel.setNotebookFolder(id, folder)
+                        },
                         onDeleteNotebook = { id ->
                             viewModel.deleteNotebook(id)
+                        },
+                        onToggleDarkMode = { viewModel.toggleDarkMode() },
+                        onExportBackupClick = {
+                            val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                            backupExportLauncher.launch("UsefulNote_backup_$ts.zip")
+                        },
+                        onRestoreBackupClick = {
+                            backupRestoreLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
                         }
                     )
                 } else {
@@ -79,6 +114,11 @@ class MainActivity : ComponentActivity() {
                         onRedo = { viewModel.redo() },
                         onSelectPage = { viewModel.selectPage(it) },
                         onAddPage = { viewModel.addNewPage() },
+                        onInsertPageAfter = { viewModel.insertPageAfter(it) },
+                        onDuplicatePage = { viewModel.duplicatePage(it) },
+                        onDeletePage = { viewModel.deletePage(it) },
+                        onMovePage = { from, to -> viewModel.movePage(from, to) },
+                        onChangePageTemplate = { idx, t, bg -> viewModel.changePageTemplate(idx, t, bg) },
                         onSetActiveTool = { viewModel.setActiveTool(it) },
                         onSelectPenType = { viewModel.setPenType(it) },
                         onSelectColor = { viewModel.setPenColor(it) },
@@ -89,12 +129,15 @@ class MainActivity : ComponentActivity() {
                         onRemovePaletteColor = { viewModel.removeColorFromCurrentPenPalette(it) },
                         onChangeWidth = { viewModel.setPenWidth(it) },
                         onChangeAlpha = { viewModel.setPenAlpha(it) },
+                        onToggleHighlighterStraightLine = { viewModel.toggleHighlighterStraightLine() },
                         onSelectEraserMode = { viewModel.setEraserMode(it) },
                         onChangeEraserRadius = { viewModel.setEraserRadius(it) },
                         onSelectInputMode = { viewModel.setInputMode(it) },
                         onSelectStabilizationLevel = { viewModel.setStabilizationLevel(it) },
                         onUpdateStabilization = { viewModel.updateStabilizationConfig(it) },
                         onToggleHoldToSnap = { viewModel.setHoldToSnapEnabled(it) },
+                        onToggleDarkMode = { viewModel.toggleDarkMode() },
+                        onToggleBottomToolbar = { viewModel.toggleBottomToolbarMode() },
                         onCycleWritingGuide = { viewModel.cycleWritingGuide() },
                         onToggleZoomBox = { viewModel.toggleZoomBox() },
                         onToggleZoomAutoAdvance = { viewModel.toggleZoomBoxAutoAdvance() },
@@ -111,10 +154,17 @@ class MainActivity : ComponentActivity() {
                         onSelectLassoMode = { viewModel.setLassoMode(it) },
                         onSelectionMoved = { dx, dy -> viewModel.moveLassoSelection(dx, dy) },
                         onSelectionScaled = { px, py, s -> viewModel.scaleLassoSelection(px, py, s) },
+                        onSelectionRotated = { px, py, a -> viewModel.rotateLassoSelection(px, py, a) },
                         onQuickScaleSelection = { factor -> viewModel.scaleLassoSelectionByFactor(factor) },
+                        onRecolorSelection = { color -> viewModel.recolorLassoSelection(color) },
+                        onCropAndPasteSelection = { viewModel.cropSelectionAndPasteAsImage() },
                         onSelectionCleared = { viewModel.clearLassoSelection() },
                         onDuplicateSelection = { viewModel.duplicateLassoSelection() },
                         onDeleteSelection = { viewModel.deleteLassoSelection() },
+                        onAddTextBox = { txt, x, y, sz, col -> viewModel.addTextBox(txt, x, y, sz, col) },
+                        onMaskTapeCreated = { rect -> viewModel.addMaskTape(rect) },
+                        onMaskTapeToggle = { id -> viewModel.toggleMaskTapeReveal(id) },
+                        onSetAllMaskTapesRevealed = { rev -> viewModel.setAllMaskTapesRevealed(rev) },
                         onPickImageFromGallery = { imagePickerLauncher.launch("image/*") },
                         onPasteImageFromClipboard = {
                             if (!viewModel.pasteImageFromClipboard()) {

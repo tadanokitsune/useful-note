@@ -56,7 +56,7 @@ class NotebookRepository(private val context: Context) {
             val file = File(dir, "notebook.json")
             if (!file.exists()) return@mapNotNull null
             runCatching { json.decodeFromString<Notebook>(file.readText()) }.getOrNull()
-        }.sortedByDescending { it.updatedAt }
+        }.sortedWith(compareByDescending<Notebook> { it.isPinned }.thenByDescending { it.updatedAt })
     }
 
     suspend fun loadNotebook(id: String): Notebook? = withContext(Dispatchers.IO) {
@@ -108,6 +108,20 @@ class NotebookRepository(private val context: Context) {
     suspend fun renameNotebook(id: String, newTitle: String): Notebook? = withContext(Dispatchers.IO) {
         val nb = loadNotebook(id) ?: return@withContext null
         val updated = nb.copy(title = newTitle.ifBlank { nb.title }, updatedAt = System.currentTimeMillis())
+        saveNotebook(updated)
+        updated
+    }
+
+    suspend fun togglePinNotebook(id: String): Notebook? = withContext(Dispatchers.IO) {
+        val nb = loadNotebook(id) ?: return@withContext null
+        val updated = nb.copy(isPinned = !nb.isPinned)
+        saveNotebook(updated)
+        updated
+    }
+
+    suspend fun setNotebookFolder(id: String, folderName: String): Notebook? = withContext(Dispatchers.IO) {
+        val nb = loadNotebook(id) ?: return@withContext null
+        val updated = nb.copy(folderName = folderName.trim())
         saveNotebook(updated)
         updated
     }

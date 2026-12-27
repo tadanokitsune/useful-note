@@ -7,12 +7,15 @@ enum class ActiveTool(val labelJa: String) {
     HIGHLIGHTER("マーカー"),
     ERASER("消しゴム"),
     LASSO("投げ縄"),
+    TEXT("テキスト"),
+    TAPE("暗記テープ"),
     HAND("移動")
 }
 
 enum class EraserMode(val labelJa: String) {
     STROKE("ストローク消し"),
-    PARTIAL("部分消し")
+    PARTIAL("部分消し"),
+    HIGHLIGHTER_ONLY("マーカーのみ")
 }
 
 enum class LassoMode(val labelJa: String) {
@@ -73,7 +76,7 @@ data class StabilizationConfig(
 data class PenSettings(
     val penType: PenType = PenType.FOUNTAIN,
     val colorArgb: Int = 0xFF1A1C20.toInt(),
-    val widthPt: Float = 2.6f,
+    val widthPt: Float = 2.0f,
     val alpha: Float = 1.0f
 )
 
@@ -81,7 +84,8 @@ data class PenSettings(
 data class HighlighterSettings(
     val colorArgb: Int = 0xFFFFF026.toInt(),
     val widthPt: Float = 15.0f,
-    val alpha: Float = 0.45f
+    val alpha: Float = 0.45f,
+    val straightLineMode: Boolean = false
 )
 
 @Serializable
@@ -97,6 +101,8 @@ data class AppPreferences(
     val stabilization: StabilizationConfig = StabilizationConfig(),
     val holdToSnapEnabled: Boolean = true,
     val holdToSnapDelayMs: Long = 450L,
+    val darkMode: Boolean = false,
+    val bottomToolbarMode: Boolean = false,
     val customColors: List<Int> = DefaultPalettes.initialCustomColors,
     val penBarConfigs: Map<PenType, PenQuickBarConfig> = DefaultPalettes.defaultPenBarConfigs()
 )

@@ -14,6 +14,7 @@ import kotlin.math.sqrt
 
 enum class RecognizedShapeKind(val labelJa: String) {
     LINE("直線"),
+    ARROW("矢印"),
     QUADRATIC("放物線 (x²)"),
     CUBIC("3次曲線 (x³)"),
     SIN_WAVE("sin曲線"),
@@ -21,6 +22,7 @@ enum class RecognizedShapeKind(val labelJa: String) {
     CURVE("曲線"),
     CIRCLE("円"),
     ELLIPSE("楕円"),
+    TRIANGLE("三角形"),
     RECTANGLE("四角形")
 }
 
@@ -54,11 +56,14 @@ object ShapeRecognizer {
         val last = rawPoints.last()
         val chordDist = hypot(last.x - first.x, last.y - first.y)
 
-        // 1. Check if the stroke is a closed loop (Circle / Ellipse / Rectangle)
+        // 1. Check if the stroke is a closed loop (Triangle / Circle / Ellipse / Rectangle)
         val isClosed = chordDist < max(24f, pathLen * 0.20f) && pathLen > 45f
         if (isClosed) {
             tryRecognizeClosedShape(rawPoints, baseWidth)?.let { return it }
         }
+
+        // 1b. Check for single-stroke arrow (straight shaft + sharp tip turnaround for arrowhead)
+        tryRecognizeArrow(rawPoints, baseWidth)?.let { return it }
 
         // 2. Open stroke: check straight line first
         if (chordDist >= 12f) {
@@ -276,6 +281,12 @@ object ShapeRecognizer {
                     points = generateLinePoints(shape.startX, shape.startY, sx, sy, shape.baseWidth)
                 )
             }
+            RecognizedShapeKind.ARROW -> {
+                val (sx, sy) = snapLineAngle(shape.startX, shape.startY, newEndX, newEndY)
+                shape.copy(
+                    points = generateArrowPoints(shape.startX, shape.startY, sx, sy, shape.baseWidth)
+                )
+            }
             RecognizedShapeKind.CURVE -> {
                 shape.copy(
                     points = generateQuadBezierPoints(
@@ -486,6 +497,65 @@ object ShapeRecognizer {
         return count
     }
 
+    private fun tryRecognizeArrow(points: List<StrokePoint>, baseWidth: Float): RecognizedShape? {
+        if (points.size < 8) return null
+        val first = points.first()
+
+        // Find the farthest point from start (candidate arrow tip)
+        var tipIdx = -1
+        var maxDist = 0f
+        for (i in 3 until points.size - 2) {
+            val d = hypot(points[i].x - first.x, points[i].y - first.y)
+            if (d > maxDist) {
+                maxDist = d
+                tipIdx = i
+            }
+        }
+        if (tipIdx == -1 || maxDist < 36f) return null
+        // Tip must occur after at least 45% of the points and leave a tail for the arrowhead
+        val tipRatio = tipIdx.toFloat() / points.lastIndex.toFloat()
+        if (tipRatio < 0.45f || tipRatio > 0.90f) return null
+
+        val tip = points[tipIdx]
+        val shaftPts = points.subList(0, tipIdx + 1)
+        val shaftLen = StrokeStabilizer.polylineLength(shaftPts)
+        if (maxDist / shaftLen.coerceAtLeast(1f) < 0.90f) return null
+
+        // Verify shaft is straight
+        val ux = (tip.x - first.x) / maxDist
+        val uy = (tip.y - first.y) / maxDist
+        var maxShaftDev = 0f
+        for (i in 1 until tipIdx) {
+            val px = points[i].x - first.x
+            val py = points[i].y - first.y
+            val d = abs(ux * py - uy * px)
+            if (d > maxShaftDev) maxShaftDev = d
+        }
+        if (maxShaftDev > max(8f, maxDist * 0.09f)) return null
+
+        // Verify tail reverses back from the tip like an arrowhead (distance from tip > 8pt, moves back toward start)
+        val tailPts = points.subList(tipIdx, points.size)
+        val tailLen = StrokeStabilizer.polylineLength(tailPts)
+        if (tailLen < 10f || tailLen > maxDist * 0.95f) return null
+
+        val last = points.last()
+        val backDot = (last.x - tip.x) * (-ux) + (last.y - tip.y) * (-uy)
+        if (backDot < 6f) return null
+
+        val (snappedTipX, snappedTipY) = snapLineAngle(first.x, first.y, tip.x, tip.y)
+        val arrowPts = generateArrowPoints(first.x, first.y, snappedTipX, snappedTipY, baseWidth)
+        return RecognizedShape(
+            kind = RecognizedShapeKind.ARROW,
+            points = arrowPts,
+            startX = first.x,
+            startY = first.y,
+            baseWidth = baseWidth,
+            originalEndX = snappedTipX,
+            originalEndY = snappedTipY,
+            basePoints = arrowPts
+        )
+    }
+
     private fun tryRecognizeClosedShape(points: List<StrokePoint>, baseWidth: Float): RecognizedShape? {
         var minX = Float.POSITIVE_INFINITY
         var minY = Float.POSITIVE_INFINITY
@@ -505,6 +575,23 @@ object ShapeRecognizer {
         val cy = (minY + maxY) * 0.5f
         val rx = w * 0.5f
         val ry = h * 0.5f
+        val maxR = max(rx, ry).coerceAtLeast(1f)
+
+        // Check Triangle candidate: 3 farthest vertices
+        val triVerts = findTriangleVertices(points)
+        val avgTriErr = if (triVerts != null) {
+            val (v0, v1, v2) = triVerts
+            var sum = 0f
+            for (p in points) {
+                val d0 = distToSeg(p.x, p.y, v0.x, v0.y, v1.x, v1.y)
+                val d1 = distToSeg(p.x, p.y, v1.x, v1.y, v2.x, v2.y)
+                val d2 = distToSeg(p.x, p.y, v2.x, v2.y, v0.x, v0.y)
+                sum += min(d0, min(d1, d2)) / maxR
+            }
+            sum / points.size
+        } else {
+            Float.POSITIVE_INFINITY
+        }
 
         var ellipseErrSum = 0f
         var rectErrSum = 0f
@@ -517,12 +604,23 @@ object ShapeRecognizer {
             val distToRect = min(
                 min(abs(p.x - minX), abs(p.x - maxX)),
                 min(abs(p.y - minY), abs(p.y - maxY))
-            ) / max(rx, ry)
+            ) / maxR
             rectErrSum += distToRect
         }
 
         val avgEllipseErr = ellipseErrSum / points.size
         val avgRectErr = rectErrSum / points.size
+
+        if (triVerts != null && avgTriErr < avgRectErr * 0.85f && avgTriErr < avgEllipseErr * 0.85f && avgTriErr < 0.14f) {
+            val triPts = generateTrianglePoints(triVerts.first, triVerts.second, triVerts.third, baseWidth)
+            return RecognizedShape(
+                kind = RecognizedShapeKind.TRIANGLE,
+                points = triPts,
+                startX = cx,
+                startY = cy,
+                baseWidth = baseWidth
+            )
+        }
 
         if (avgRectErr < avgEllipseErr && avgRectErr < 0.16f) {
             val rectPts = generateRectPoints(minX, minY, maxX, maxY, baseWidth)
@@ -551,6 +649,91 @@ object ShapeRecognizer {
         }
 
         return null
+    }
+
+    private fun findTriangleVertices(points: List<StrokePoint>): Triple<StrokePoint, StrokePoint, StrokePoint>? {
+        if (points.size < 6) return null
+        val v0 = points.first()
+        var v1 = v0
+        var maxD1 = 0f
+        for (p in points) {
+            val d = hypot(p.x - v0.x, p.y - v0.y)
+            if (d > maxD1) {
+                maxD1 = d
+                v1 = p
+            }
+        }
+        if (maxD1 < 16f) return null
+        // Re-pick v0 as farthest from v1 so v0-v1 is a true long edge
+        var bestV0 = v0
+        var maxD0 = 0f
+        for (p in points) {
+            val d = hypot(p.x - v1.x, p.y - v1.y)
+            if (d > maxD0) {
+                maxD0 = d
+                bestV0 = p
+            }
+        }
+        // Pick v2 as point maximizing perpendicular distance to v0-v1
+        var v2 = bestV0
+        var maxD2 = 0f
+        for (p in points) {
+            val d = distToSeg(p.x, p.y, bestV0.x, bestV0.y, v1.x, v1.y)
+            if (d > maxD2) {
+                maxD2 = d
+                v2 = p
+            }
+        }
+        if (maxD2 < maxD0 * 0.28f) return null
+        return Triple(bestV0, v1, v2)
+    }
+
+    private fun distToSeg(px: Float, py: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
+        val dx = x2 - x1
+        val dy = y2 - y1
+        val lenSq = dx * dx + dy * dy
+        if (lenSq < 1e-6f) return hypot(px - x1, py - y1)
+        val t = (((px - x1) * dx + (py - y1) * dy) / lenSq).coerceIn(0f, 1f)
+        return hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+    }
+
+    fun generateArrowPoints(
+        x0: Float,
+        y0: Float,
+        x1: Float,
+        y1: Float,
+        width: Float
+    ): List<StrokePoint> {
+        val shaft = generateLinePoints(x0, y0, x1, y1, width)
+        val angle = atan2(y1 - y0, x1 - x0)
+        val len = hypot(x1 - x0, y1 - y0)
+        val headLen = (len * 0.18f).coerceIn(11f, 24f)
+        val wingAngle = Math.toRadians(150.0).toFloat()
+
+        val w1x = x1 + headLen * cos(angle + wingAngle)
+        val w1y = y1 + headLen * sin(angle + wingAngle)
+        val w2x = x1 + headLen * cos(angle - wingAngle)
+        val w2y = y1 + headLen * sin(angle - wingAngle)
+
+        val out = mutableListOf<StrokePoint>()
+        out.addAll(shaft)
+        out.addAll(generateLinePoints(x1, y1, w1x, w1y, width).drop(1))
+        out.addAll(generateLinePoints(w1x, w1y, x1, y1, width).drop(1))
+        out.addAll(generateLinePoints(x1, y1, w2x, w2y, width).drop(1))
+        return out
+    }
+
+    private fun generateTrianglePoints(
+        v0: StrokePoint,
+        v1: StrokePoint,
+        v2: StrokePoint,
+        width: Float
+    ): List<StrokePoint> {
+        val out = mutableListOf<StrokePoint>()
+        out.addAll(generateLinePoints(v0.x, v0.y, v1.x, v1.y, width))
+        out.addAll(generateLinePoints(v1.x, v1.y, v2.x, v2.y, width).drop(1))
+        out.addAll(generateLinePoints(v2.x, v2.y, v0.x, v0.y, width).drop(1))
+        return out
     }
 
     private fun snapLineAngle(x0: Float, y0: Float, x1: Float, y1: Float): Pair<Float, Float> {

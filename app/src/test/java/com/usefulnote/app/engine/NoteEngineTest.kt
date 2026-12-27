@@ -230,4 +230,54 @@ class NoteEngineTest {
         assertEquals(1, redone?.strokes?.size)
         assertEquals("s1", redone?.strokes?.first()?.id)
     }
+
+    @Test
+    fun shapeRecognizerSnapsArrow() {
+        // Horizontal shaft from x=20..180, then sharp arrowhead hook back to (155, 85)
+        val pts = mutableListOf<StrokePoint>()
+        for (i in 0..16) {
+            pts.add(StrokePoint(x = 20f + i * 10f, y = 100f, width = 2.5f))
+        }
+        pts.add(StrokePoint(x = 170f, y = 94f, width = 2.5f))
+        pts.add(StrokePoint(x = 160f, y = 88f, width = 2.5f))
+        pts.add(StrokePoint(x = 152f, y = 84f, width = 2.5f))
+
+        val shape = ShapeRecognizer.recognize(pts, 2.5f)
+        assertNotNull(shape)
+        assertEquals(RecognizedShapeKind.ARROW, shape!!.kind)
+    }
+
+    @Test
+    fun shapeRecognizerSnapsTriangle() {
+        // Closed equilateral-ish triangle
+        val verts = listOf(100f to 20f, 180f to 160f, 20f to 160f, 100f to 20f)
+        val pts = mutableListOf<StrokePoint>()
+        for (e in 0..2) {
+            val (x0, y0) = verts[e]
+            val (x1, y1) = verts[e + 1]
+            for (s in 0 until 10) {
+                val t = s / 10f
+                pts.add(StrokePoint(x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t, width = 2.5f))
+            }
+        }
+        pts.add(StrokePoint(100f, 20f, width = 2.5f))
+
+        val shape = ShapeRecognizer.recognize(pts, 2.5f)
+        assertNotNull(shape)
+        assertEquals(RecognizedShapeKind.TRIANGLE, shape!!.kind)
+    }
+
+    @Test
+    fun strokeRotationRotatesPoints90Degrees() {
+        val stroke = Stroke(
+            id = "r1",
+            penType = PenType.BALLPOINT,
+            colorArgb = 0xFF000000.toInt(),
+            baseWidth = 2f,
+            points = listOf(StrokePoint(110f, 100f))
+        )
+        val rotated = stroke.rotated(cx = 100f, cy = 100f, angleDeg = 90f)
+        assertEquals(100f, rotated.points[0].x, 0.05f)
+        assertEquals(110f, rotated.points[0].y, 0.05f)
+    }
 }

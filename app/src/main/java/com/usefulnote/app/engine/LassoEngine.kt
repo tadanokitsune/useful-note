@@ -16,10 +16,11 @@ import kotlin.math.min
 data class LassoSelection(
     val strokeIds: Set<String> = emptySet(),
     val imageIds: Set<String> = emptySet(),
+    val textBoxIds: Set<String> = emptySet(),
     val bounds: RectBounds? = null,
     val regionBounds: RectBounds? = null
 ) {
-    val hasElements: Boolean get() = strokeIds.isNotEmpty() || imageIds.isNotEmpty()
+    val hasElements: Boolean get() = strokeIds.isNotEmpty() || imageIds.isNotEmpty() || textBoxIds.isNotEmpty()
     val isEmpty: Boolean get() = !hasElements && regionBounds == null
     val screenshotBounds: RectBounds?
         get() = when {
@@ -30,7 +31,7 @@ data class LassoSelection(
 }
 
 /**
- * Handles lasso polygon/rectangle hit-testing (including PDF/background-only regions),
+ * Handles lasso polygon/rectangle hit-testing (including PDF/background-only regions and text boxes),
  * eraser hit-testing (whole stroke & partial split), and ultra-HD cropped screenshot capture.
  */
 object LassoEngine {
@@ -81,6 +82,7 @@ object LassoEngine {
 
         val selectedStrokes = mutableSetOf<String>()
         val selectedImages = mutableSetOf<String>()
+        val selectedTexts = mutableSetOf<String>()
         var combinedBounds: RectBounds? = null
 
         for (stroke in page.strokes) {
@@ -116,10 +118,20 @@ object LassoEngine {
             }
         }
 
+        for (tb in page.textBoxes) {
+            val b = tb.bounds()
+            val testPoints = listOf(b.centerX to b.centerY, b.left to b.top, b.right to b.bottom)
+            if (testPoints.any { (tx, ty) -> isPointInPolygon(tx, ty, polygon) }) {
+                selectedTexts.add(tb.id)
+                combinedBounds = combinedBounds?.union(b) ?: b
+            }
+        }
+
         val finalBounds = combinedBounds?.expanded(6f) ?: if (hasValidRegion) polyBounds else null
         return LassoSelection(
             strokeIds = selectedStrokes,
             imageIds = selectedImages,
+            textBoxIds = selectedTexts,
             bounds = finalBounds,
             regionBounds = if (hasValidRegion) polyBounds else null
         )
@@ -139,6 +151,7 @@ object LassoEngine {
 
         val selectedStrokes = mutableSetOf<String>()
         val selectedImages = mutableSetOf<String>()
+        val selectedTexts = mutableSetOf<String>()
         var combinedBounds: RectBounds? = null
 
         for (stroke in page.strokes) {
@@ -168,9 +181,20 @@ object LassoEngine {
             }
         }
 
+        for (tb in page.textBoxes) {
+            val b = tb.bounds()
+            val intersects = b.left <= clamped.right && b.right >= clamped.left &&
+                b.top <= clamped.bottom && b.bottom >= clamped.top
+            if (intersects) {
+                selectedTexts.add(tb.id)
+                combinedBounds = combinedBounds?.union(b) ?: b
+            }
+        }
+
         return LassoSelection(
             strokeIds = selectedStrokes,
             imageIds = selectedImages,
+            textBoxIds = selectedTexts,
             bounds = combinedBounds?.expanded(6f) ?: clamped,
             regionBounds = clamped
         )
@@ -179,7 +203,8 @@ object LassoEngine {
     fun computeSelectionBounds(
         page: PageData,
         strokeIds: Set<String>,
-        imageIds: Set<String>
+        imageIds: Set<String>,
+        textBoxIds: Set<String> = emptySet()
     ): RectBounds? {
         var combined: RectBounds? = null
         for (s in page.strokes) {
@@ -191,6 +216,12 @@ object LassoEngine {
         for (img in page.images) {
             if (img.id in imageIds) {
                 val b = img.bounds()
+                combined = combined?.union(b) ?: b
+            }
+        }
+        for (tb in page.textBoxes) {
+            if (tb.id in textBoxIds) {
+                val b = tb.bounds()
                 combined = combined?.union(b) ?: b
             }
         }
@@ -316,7 +347,9 @@ object LassoEngine {
         } else {
             page.copy(
                 strokes = page.strokes.filter { it.id in selection.strokeIds },
-                images = page.images.filter { it.id in selection.imageIds }
+                images = page.images.filter { it.id in selection.imageIds },
+                textBoxes = page.textBoxes.filter { it.id in selection.textBoxIds },
+                maskTapes = emptyList()
             )
         }
 
