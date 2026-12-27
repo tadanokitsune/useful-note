@@ -86,6 +86,11 @@ fun PenSettingsSheet(
     onToggleDarkMode: () -> Unit,
     onToggleBottomToolbar: () -> Unit,
     onSelectLineStyle: (com.usefulnote.app.model.StrokeLineStyle) -> Unit = {},
+    onSelectQuickPresetSlot: (Int) -> Unit = {},
+    onSaveCurrentToQuickPreset: (Int) -> Unit = {},
+    onSelectStabilizationLevelForPen: (PenType, StabilizationLevel) -> Unit = { _, lvl -> onSelectStabilizationLevel(lvl) },
+    onUpdateStabilizationForPen: (PenType, (StabilizationConfig) -> StabilizationConfig) -> Unit = { _, fn -> onUpdateStabilization(fn) },
+    onToggleZoomLock: (Boolean) -> Unit = {},
     onSelectStylusSideButton: (com.usefulnote.app.model.StylusButtonAction) -> Unit = {},
     onSelectStylusDoubleTap: (com.usefulnote.app.model.StylusButtonAction) -> Unit = {},
     onSelectFingerRole: (com.usefulnote.app.model.FingerRole) -> Unit = {},
@@ -93,6 +98,8 @@ fun PenSettingsSheet(
 ) {
     var selectedTab by remember { mutableIntStateOf(initialTab) }
     var showCustomColorPicker by remember { mutableStateOf(false) }
+    val initialEditPen = if (activeTool == ActiveTool.HIGHLIGHTER) PenType.HIGHLIGHTER else penSettings.penType
+    var stabEditPenType by remember(initialEditPen) { mutableStateOf(initialEditPen) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -150,6 +157,58 @@ fun PenSettingsSheet(
                     }
 
                     val isHl = activeTool == ActiveTool.HIGHLIGHTER
+                    val activePenType = if (isHl) PenType.HIGHLIGHTER else penSettings.penType
+                    val barCfg = preferences.penBarConfigs[activePenType]
+                        ?: DefaultPalettes.defaultQuickBarConfig(activePenType)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("保存プリセット（太さ・色・線種）", style = MaterialTheme.typography.labelLarge)
+                        OutlinedButton(
+                            onClick = { onSaveCurrentToQuickPreset(barCfg.selectedWidthIndex) }
+                        ) {
+                            Text("スロット${barCfg.selectedWidthIndex + 1}に保存")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        barCfg.widthPresets.forEachIndexed { idx, w ->
+                            val selectedSlot = idx == barCfg.selectedWidthIndex
+                            val slotColor = barCfg.colorForSlot(idx)
+                            val slotStyle = if (isHl) com.usefulnote.app.model.StrokeLineStyle.SOLID else barCfg.lineStyleForSlot(idx)
+                            val styleMark = when (slotStyle) {
+                                com.usefulnote.app.model.StrokeLineStyle.SOLID -> "━"
+                                com.usefulnote.app.model.StrokeLineStyle.DASHED -> "╌"
+                                com.usefulnote.app.model.StrokeLineStyle.DOTTED -> "⋯"
+                            }
+                            FilterChip(
+                                selected = selectedSlot,
+                                onClick = { onSelectQuickPresetSlot(idx) },
+                                label = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (slotColor != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(slotColor))
+                                            )
+                                        }
+                                        Text("${idx + 1}: ${"%.1f".format(w)}pt $styleMark")
+                                    }
+                                }
+                            )
+                        }
+                    }
+
                     if (!isHl) {
                         Text("線の種類", style = MaterialTheme.typography.labelLarge)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -300,7 +359,28 @@ fun PenSettingsSheet(
 
                 HorizontalDivider()
 
-                Text("手ブレ補正レベル", style = MaterialTheme.typography.labelLarge)
+                Text("ペンごとの手ブレ補正設定", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    "ボールペン・万年筆・筆ペン・えんぴつ毎に補正レベルを個別に保存します",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    PenType.entries.forEach { pt ->
+                        val lvlLabel = preferences.stabilizationFor(pt).level.labelJa
+                        FilterChip(
+                            selected = stabEditPenType == pt,
+                            onClick = { stabEditPenType = pt },
+                            label = { Text("${pt.labelJa}($lvlLabel)") }
+                        )
+                    }
+                }
+
+                val stab = preferences.stabilizationFor(stabEditPenType)
+                Text("${stabEditPenType.labelJa} の手ブレ補正レベル", style = MaterialTheme.typography.labelLarge)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -313,21 +393,20 @@ fun PenSettingsSheet(
                         StabilizationLevel.MAX
                     ).forEach { lvl ->
                         FilterChip(
-                            selected = preferences.stabilization.level == lvl,
-                            onClick = { onSelectStabilizationLevel(lvl) },
+                            selected = stab.level == lvl,
+                            onClick = { onSelectStabilizationLevelForPen(stabEditPenType, lvl) },
                             label = { Text(lvl.labelJa) }
                         )
                     }
                 }
 
-                val stab = preferences.stabilization
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("はね・抜き異常補正（素手向け）", style = MaterialTheme.typography.bodyMedium)
+                        Text("はね・抜き異常補正（${stabEditPenType.labelJa}）", style = MaterialTheme.typography.bodyMedium)
                         Text(
                             "指を離すときの長い「はね」やガタつきを自動修正",
                             style = MaterialTheme.typography.bodySmall,
@@ -337,7 +416,7 @@ fun PenSettingsSheet(
                     Switch(
                         checked = stab.tailFlickCorrection,
                         onCheckedChange = { checked ->
-                            onUpdateStabilization { it.copy(tailFlickCorrection = checked) }
+                            onUpdateStabilizationForPen(stabEditPenType) { it.copy(tailFlickCorrection = checked) }
                         }
                     )
                 }
@@ -381,6 +460,25 @@ fun PenSettingsSheet(
                 }
 
                 HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("ズームロック（横幅フィット固定）", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "筆記中の意図しない左右ズレ・拡大縮小を防ぎ、縦スクロールのみに制限",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.zoomLockEnabled,
+                        onCheckedChange = onToggleZoomLock
+                    )
+                }
 
                 Text("パームリジェクション時の「指1本」の役割", style = MaterialTheme.typography.labelLarge)
                 Text(

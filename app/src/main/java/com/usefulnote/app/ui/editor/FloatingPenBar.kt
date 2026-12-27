@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.ScreenRotationAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -68,28 +70,32 @@ import androidx.compose.ui.unit.sp
 import com.usefulnote.app.model.DefaultPalettes
 import com.usefulnote.app.model.PenQuickBarConfig
 import com.usefulnote.app.model.PenType
+import com.usefulnote.app.model.StrokeLineStyle
 import kotlin.math.roundToInt
 
 /**
  * GoodNotes-style movable floating bar for the currently active pen:
  * - Drag handle (⋮⋮) to position anywhere over the canvas
  * - Horizontal / Vertical orientation toggle
- * - 3 horizontal-bar thickness preset slots (横棒アイコン) per pen type: 1-tap to switch, tap active to edit
+ * - 3 preset slots per pen type (width + optional color + solid/dashed/dotted): 1-tap to switch, tap active or long-press to edit
  * - Editable color palette per pen type: 1-tap to select, long-press to remove, + to add/manage colors
  * - 1-shot Eyedropper button to sample any color directly from the page / PDF / pasted images
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun FloatingPenBar(
     penType: PenType,
     config: PenQuickBarConfig,
     currentColorArgb: Int,
     currentWidthPt: Float,
+    currentLineStyle: StrokeLineStyle = StrokeLineStyle.SOLID,
+    customColors: List<Int> = emptyList(),
     containerSize: IntSize,
     isEyedropperActive: Boolean = false,
     onToggleEyedropper: () -> Unit = {},
     onSelectWidthSlot: (Int) -> Unit,
     onUpdateWidthSlot: (Int, Float) -> Unit,
+    onUpdatePresetSlot: (Int, Float, Int?, StrokeLineStyle) -> Unit = { idx, w, _, _ -> onUpdateWidthSlot(idx, w) },
     onSelectColor: (Int) -> Unit,
     onAddPaletteColor: (Int) -> Unit,
     onRemovePaletteColor: (Int) -> Unit,
@@ -198,14 +204,15 @@ fun FloatingPenBar(
                     )
                 }
 
-                // 3 Horizontal-Bar thickness presets (横棒アイコン)
+                // 3 Preset slots (width + color + line style)
                 config.widthPresets.forEachIndexed { idx, presetW ->
                     val isSelected = idx == config.selectedWidthIndex
                     WidthBarPresetButton(
                         widthPt = presetW,
                         minWidthPt = penType.minWidthPt,
                         maxWidthPt = penType.maxWidthPt,
-                        colorArgb = currentColorArgb,
+                        colorArgb = config.colorForSlot(idx) ?: currentColorArgb,
+                        lineStyle = if (penType == PenType.HIGHLIGHTER) StrokeLineStyle.SOLID else config.lineStyleForSlot(idx),
                         selected = isSelected,
                         onClick = {
                             if (isSelected) {
@@ -314,14 +321,15 @@ fun FloatingPenBar(
                     )
                 }
 
-                // 3 Horizontal-Bar thickness presets
+                // 3 Preset slots (width + color + line style)
                 config.widthPresets.forEachIndexed { idx, presetW ->
                     val isSelected = idx == config.selectedWidthIndex
                     WidthBarPresetButton(
                         widthPt = presetW,
                         minWidthPt = penType.minWidthPt,
                         maxWidthPt = penType.maxWidthPt,
-                        colorArgb = currentColorArgb,
+                        colorArgb = config.colorForSlot(idx) ?: currentColorArgb,
+                        lineStyle = if (penType == PenType.HIGHLIGHTER) StrokeLineStyle.SOLID else config.lineStyleForSlot(idx),
                         selected = isSelected,
                         onClick = {
                             if (isSelected) {
@@ -407,40 +415,140 @@ fun FloatingPenBar(
         }
     }
 
-    // Dialog to customize one of the 3 thickness preset slots
+    // Dialog to customize one of the 3 preset slots (width + color + line style)
     if (editingWidthSlot in config.widthPresets.indices) {
         var sliderVal by remember(editingWidthSlot, penType) {
             mutableFloatStateOf(
                 config.widthPresets[editingWidthSlot].coerceIn(penType.minWidthPt, penType.maxWidthPt)
             )
         }
+        var slotColor by remember(editingWidthSlot, penType) {
+            mutableStateOf<Int?>(config.colorForSlot(editingWidthSlot))
+        }
+        var slotLineStyle by remember(editingWidthSlot, penType) {
+            mutableStateOf(
+                if (penType == PenType.HIGHLIGHTER) StrokeLineStyle.SOLID
+                else config.lineStyleForSlot(editingWidthSlot)
+            )
+        }
+        val previewColorArgb = slotColor ?: currentColorArgb
         AlertDialog(
             onDismissRequest = { editingWidthSlot = -1 },
-            title = { Text("${penType.labelJa} 太さプリセット ${editingWidthSlot + 1}") },
+            title = { Text("${penType.labelJa} プリセット ${editingWidthSlot + 1}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("${"%.1f".format(sliderVal)} pt", style = MaterialTheme.typography.titleMedium)
-                        Box(
+                        Canvas(
                             modifier = Modifier
-                                .width(84.dp)
-                                .height((sliderVal * 1.4f).coerceIn(2f, 22f).dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(Color(currentColorArgb))
-                        )
+                                .width(110.dp)
+                                .height(24.dp)
+                        ) {
+                            val strokePx = (sliderVal * 1.4f).coerceIn(2f, 18f).dp.toPx()
+                            val pe = when (slotLineStyle) {
+                                StrokeLineStyle.SOLID -> null
+                                StrokeLineStyle.DASHED -> PathEffect.dashPathEffect(floatArrayOf(strokePx * 2.6f, strokePx * 1.6f), 0f)
+                                StrokeLineStyle.DOTTED -> PathEffect.dashPathEffect(floatArrayOf(1f, strokePx * 2.0f), 0f)
+                            }
+                            drawLine(
+                                color = Color(previewColorArgb),
+                                start = Offset(6f, size.height * 0.5f),
+                                end = Offset(size.width - 6f, size.height * 0.5f),
+                                strokeWidth = strokePx,
+                                cap = StrokeCap.Round,
+                                pathEffect = pe
+                            )
+                        }
                     }
                     Slider(
                         value = sliderVal,
                         onValueChange = {
                             sliderVal = it
-                            onUpdateWidthSlot(editingWidthSlot, it)
+                            onUpdatePresetSlot(editingWidthSlot, it, slotColor, slotLineStyle)
                         },
                         valueRange = penType.minWidthPt..penType.maxWidthPt
                     )
+
+                    if (penType != PenType.HIGHLIGHTER) {
+                        Text("線の種類", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            StrokeLineStyle.entries.forEach { style ->
+                                val iconStr = when (style) {
+                                    StrokeLineStyle.SOLID -> "━━"
+                                    StrokeLineStyle.DASHED -> "━ ━"
+                                    StrokeLineStyle.DOTTED -> "・・・"
+                                }
+                                FilterChip(
+                                    selected = slotLineStyle == style,
+                                    onClick = {
+                                        slotLineStyle = style
+                                        onUpdatePresetSlot(editingWidthSlot, sliderVal, slotColor, style)
+                                    },
+                                    label = { Text("$iconStr ${style.labelJa}") }
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("保存する色", style = MaterialTheme.typography.labelLarge)
+                        TextButton(
+                            onClick = {
+                                slotColor = currentColorArgb
+                                val curStyle = if (penType == PenType.HIGHLIGHTER) StrokeLineStyle.SOLID else currentLineStyle
+                                slotLineStyle = curStyle
+                                sliderVal = currentWidthPt.coerceIn(penType.minWidthPt, penType.maxWidthPt)
+                                onUpdatePresetSlot(editingWidthSlot, sliderVal, slotColor, curStyle)
+                            }
+                        ) {
+                            Text("現在のペンを取込")
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = slotColor == null,
+                            onClick = {
+                                slotColor = null
+                                onUpdatePresetSlot(editingWidthSlot, sliderVal, null, slotLineStyle)
+                            },
+                            label = { Text("色固定なし") }
+                        )
+                        val candidateColors = (config.paletteColors + customColors + if (penType == PenType.HIGHLIGHTER) {
+                            DefaultPalettes.highlighterColors
+                        } else {
+                            DefaultPalettes.penColors
+                        }).distinct()
+                        candidateColors.forEach { argb ->
+                            PaletteDot(
+                                argb = argb,
+                                selected = slotColor == argb,
+                                onClick = {
+                                    slotColor = argb
+                                    onUpdatePresetSlot(editingWidthSlot, sliderVal, argb, slotLineStyle)
+                                },
+                                onLongClick = {}
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -473,6 +581,7 @@ private fun WidthBarPresetButton(
     minWidthPt: Float,
     maxWidthPt: Float,
     colorArgb: Int,
+    lineStyle: StrokeLineStyle = StrokeLineStyle.SOLID,
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
@@ -503,13 +612,20 @@ private fun WidthBarPresetButton(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Canvas(modifier = Modifier.size(width = 22.dp, height = 14.dp)) {
+            Canvas(modifier = Modifier.size(width = 24.dp, height = 14.dp)) {
+                val strokePx = strokeDp.dp.toPx()
+                val pe = when (lineStyle) {
+                    StrokeLineStyle.SOLID -> null
+                    StrokeLineStyle.DASHED -> PathEffect.dashPathEffect(floatArrayOf(strokePx * 2.0f, strokePx * 1.4f), 0f)
+                    StrokeLineStyle.DOTTED -> PathEffect.dashPathEffect(floatArrayOf(1f, strokePx * 1.8f), 0f)
+                }
                 drawLine(
                     color = Color(colorArgb),
                     start = Offset(2f, size.height * 0.5f),
                     end = Offset(size.width - 2f, size.height * 0.5f),
-                    strokeWidth = strokeDp.dp.toPx(),
-                    cap = StrokeCap.Round
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round,
+                    pathEffect = pe
                 )
             }
             Text(

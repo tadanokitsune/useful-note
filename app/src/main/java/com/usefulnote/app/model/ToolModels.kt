@@ -116,8 +116,15 @@ data class HighlighterSettings(
 data class PenQuickBarConfig(
     val widthPresets: List<Float>,
     val selectedWidthIndex: Int = 1,
-    val paletteColors: List<Int>
-)
+    val paletteColors: List<Int>,
+    val presetColors: List<Int?> = emptyList(),
+    val presetLineStyles: List<StrokeLineStyle> = emptyList()
+) {
+    fun colorForSlot(index: Int): Int? = presetColors.getOrNull(index)
+
+    fun lineStyleForSlot(index: Int): StrokeLineStyle =
+        presetLineStyles.getOrNull(index) ?: StrokeLineStyle.SOLID
+}
 
 @Serializable
 enum class FingerRole(val labelJa: String, val descriptionJa: String) {
@@ -141,7 +148,9 @@ enum class StylusButtonAction(val labelJa: String) {
 data class AppPreferences(
     val inputMode: InputMode = InputMode.AUTO,
     val fingerRole: FingerRole = FingerRole.SCROLL_ONLY,
+    val zoomLockEnabled: Boolean = false,
     val stabilization: StabilizationConfig = StabilizationConfig(),
+    val penStabilizations: Map<PenType, StabilizationConfig> = emptyMap(),
     val holdToSnapEnabled: Boolean = true,
     val holdToSnapDelayMs: Long = 450L,
     val autoFillClosedShapes: Boolean = false,
@@ -159,6 +168,9 @@ data class AppPreferences(
     val customColors: List<Int> = DefaultPalettes.initialCustomColors,
     val penBarConfigs: Map<PenType, PenQuickBarConfig> = DefaultPalettes.defaultPenBarConfigs()
 ) {
+    fun stabilizationFor(penType: PenType): StabilizationConfig =
+        penStabilizations[penType] ?: stabilization
+
     fun normalizedToolOrder(): List<ActiveTool> {
         val valid = toolOrder.distinct()
         val missing = ActiveTool.entries.filter { it !in valid }

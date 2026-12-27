@@ -115,6 +115,12 @@ data class AppUiState(
     val secondaryPage: PageData?
         get() = currentNotebook?.pages?.getOrNull(secondaryPageIndex)
 
+    val currentStabilization: StabilizationConfig
+        get() {
+            val activePen = if (activeTool == ActiveTool.HIGHLIGHTER) PenType.HIGHLIGHTER else penSettings.penType
+            return preferences.stabilizationFor(activePen)
+        }
+
     val zoomBoxLevelLabel: String
         get() {
             val pageW = currentPage?.widthPt ?: PaperSize.A4.widthPt
@@ -735,13 +741,18 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val cfg = getQuickBarConfig(penType)
-        val presetWidth = cfg.widthPresets.getOrElse(cfg.selectedWidthIndex) { penType.defaultWidthPt }
+        val idx = cfg.selectedWidthIndex.coerceIn(0, cfg.widthPresets.lastIndex)
+        val presetWidth = cfg.widthPresets.getOrElse(idx) { penType.defaultWidthPt }
+        val presetColor = cfg.colorForSlot(idx)
+        val presetStyle = cfg.lineStyleForSlot(idx)
         _uiState.update {
             it.copy(
                 activeTool = ActiveTool.PEN,
                 penSettings = it.penSettings.copy(
                     penType = penType,
                     widthPt = presetWidth.coerceIn(penType.minWidthPt, penType.maxWidthPt),
+                    colorArgb = presetColor ?: it.penSettings.colorArgb,
+                    lineStyle = presetStyle,
                     alpha = penType.defaultAlpha
                 )
             )
@@ -761,25 +772,109 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         val cfg = getQuickBarConfig(penType)
         val clampedIdx = index.coerceIn(0, cfg.widthPresets.lastIndex)
         val targetWidth = cfg.widthPresets[clampedIdx].coerceIn(penType.minWidthPt, penType.maxWidthPt)
+        val targetColor = cfg.colorForSlot(clampedIdx)
+        val targetLineStyle = cfg.lineStyleForSlot(clampedIdx)
 
         val updatedMap = _uiState.value.preferences.penBarConfigs.toMutableMap()
         updatedMap[penType] = cfg.copy(selectedWidthIndex = clampedIdx)
         updatePreferences(_uiState.value.preferences.copy(penBarConfigs = updatedMap))
-        setPenWidth(targetWidth)
+
+        _uiState.update { state ->
+            if (penType == PenType.HIGHLIGHTER) {
+                state.copy(
+                    highlighterSettings = state.highlighterSettings.copy(
+                        widthPt = targetWidth,
+                        colorArgb = targetColor ?: state.highlighterSettings.colorArgb
+                    )
+                )
+            } else {
+                state.copy(
+                    penSettings = state.penSettings.copy(
+                        widthPt = targetWidth,
+                        colorArgb = targetColor ?: state.penSettings.colorArgb,
+                        lineStyle = targetLineStyle
+                    )
+                )
+            }
+        }
     }
 
     fun updateQuickWidthPreset(index: Int, newWidthPt: Float) {
         val penType = currentBarPenType()
         val cfg = getQuickBarConfig(penType)
         val clampedIdx = index.coerceIn(0, cfg.widthPresets.lastIndex)
+        updateQuickPenPreset(
+            index = clampedIdx,
+            newWidthPt = newWidthPt,
+            newColorArgb = cfg.colorForSlot(clampedIdx),
+            newLineStyle = cfg.lineStyleForSlot(clampedIdx)
+        )
+    }
+
+    fun updateQuickPenPreset(
+        index: Int,
+        newWidthPt: Float,
+        newColorArgb: Int?,
+        newLineStyle: com.usefulnote.app.model.StrokeLineStyle
+    ) {
+        val penType = currentBarPenType()
+        val cfg = getQuickBarConfig(penType)
+        val slotCount = cfg.widthPresets.size.coerceAtLeast(3)
+        val clampedIdx = index.coerceIn(0, slotCount - 1)
         val clampedW = newWidthPt.coerceIn(penType.minWidthPt, penType.maxWidthPt)
-        val newList = cfg.widthPresets.toMutableList()
-        newList[clampedIdx] = clampedW
+
+        val newWidths = MutableList(slotCount) { i -> cfg.widthPresets.getOrElse(i) { penType.defaultWidthPt } }
+        newWidths[clampedIdx] = clampedW
+
+        val newColors = MutableList<Int?>(slotCount) { i -> cfg.presetColors.getOrNull(i) }
+        newColors[clampedIdx] = newColorArgb
+
+        val newStyles = MutableList(slotCount) { i ->
+            cfg.presetLineStyles.getOrNull(i) ?: com.usefulnote.app.model.StrokeLineStyle.SOLID
+        }
+        newStyles[clampedIdx] = if (penType == PenType.HIGHLIGHTER) {
+            com.usefulnote.app.model.StrokeLineStyle.SOLID
+        } else {
+            newLineStyle
+        }
 
         val updatedMap = _uiState.value.preferences.penBarConfigs.toMutableMap()
-        updatedMap[penType] = cfg.copy(widthPresets = newList, selectedWidthIndex = clampedIdx)
+        updatedMap[penType] = cfg.copy(
+            widthPresets = newWidths,
+            selectedWidthIndex = clampedIdx,
+            presetColors = newColors,
+            presetLineStyles = newStyles
+        )
         updatePreferences(_uiState.value.preferences.copy(penBarConfigs = updatedMap))
-        setPenWidth(clampedW)
+
+        _uiState.update { state ->
+            if (penType == PenType.HIGHLIGHTER) {
+                state.copy(
+                    highlighterSettings = state.highlighterSettings.copy(
+                        widthPt = clampedW,
+                        colorArgb = newColorArgb ?: state.highlighterSettings.colorArgb
+                    )
+                )
+            } else {
+                state.copy(
+                    penSettings = state.penSettings.copy(
+                        widthPt = clampedW,
+                        colorArgb = newColorArgb ?: state.penSettings.colorArgb,
+                        lineStyle = newStyles[clampedIdx]
+                    )
+                )
+            }
+        }
+    }
+
+    fun saveCurrentPenToQuickPreset(index: Int) {
+        val state = _uiState.value
+        val penType = currentBarPenType()
+        val curWidth = if (penType == PenType.HIGHLIGHTER) state.highlighterSettings.widthPt else state.penSettings.widthPt
+        val curColor = if (penType == PenType.HIGHLIGHTER) state.highlighterSettings.colorArgb else state.penSettings.colorArgb
+        val curStyle = if (penType == PenType.HIGHLIGHTER) com.usefulnote.app.model.StrokeLineStyle.SOLID else state.penSettings.lineStyle
+        updateQuickPenPreset(index, curWidth, curColor, curStyle)
+        showBanner("${penType.labelJa} プリセット${index + 1}に保存しました")
     }
 
     fun addColorToCurrentPenPalette(argb: Int) {
@@ -862,27 +957,55 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
 
     fun setInputMode(mode: InputMode) {
         val prefs = _uiState.value.preferences
+        val penType = currentBarPenType()
+        val curStab = prefs.stabilizationFor(penType)
         val newStab = when (mode) {
-            InputMode.FINGER -> StabilizationConfig.fromLevel(StabilizationLevel.MAX, prefs.stabilization.velocityWidthDynamics)
-            InputMode.STYLUS -> StabilizationConfig.fromLevel(StabilizationLevel.LOW, prefs.stabilization.velocityWidthDynamics)
-            InputMode.AUTO -> prefs.stabilization
+            InputMode.FINGER -> StabilizationConfig.fromLevel(StabilizationLevel.MAX, curStab.velocityWidthDynamics)
+            InputMode.STYLUS -> StabilizationConfig.fromLevel(StabilizationLevel.LOW, curStab.velocityWidthDynamics)
+            InputMode.AUTO -> curStab
         }
-        updatePreferences(prefs.copy(inputMode = mode, stabilization = newStab))
+        val updatedMap = prefs.penStabilizations.toMutableMap()
+        updatedMap[penType] = newStab
+        updatePreferences(prefs.copy(inputMode = mode, stabilization = newStab, penStabilizations = updatedMap))
     }
 
-    fun setStabilizationLevel(level: StabilizationLevel) {
+    fun setStabilizationLevel(level: StabilizationLevel, penType: PenType? = null) {
         val prefs = _uiState.value.preferences
+        val targetPen = penType ?: currentBarPenType()
+        val curStab = prefs.stabilizationFor(targetPen)
+        val newStab = StabilizationConfig.fromLevel(level, curStab.velocityWidthDynamics)
+        val updatedMap = prefs.penStabilizations.toMutableMap()
+        updatedMap[targetPen] = newStab
         updatePreferences(
             prefs.copy(
-                stabilization = StabilizationConfig.fromLevel(level, prefs.stabilization.velocityWidthDynamics)
+                stabilization = if (penType == null) newStab else prefs.stabilization,
+                penStabilizations = updatedMap
             )
         )
     }
 
-    fun updateStabilizationConfig(transform: (StabilizationConfig) -> StabilizationConfig) {
+    fun updateStabilizationConfig(
+        penType: PenType? = null,
+        transform: (StabilizationConfig) -> StabilizationConfig
+    ) {
         val prefs = _uiState.value.preferences
-        val updated = transform(prefs.stabilization).copy(level = StabilizationLevel.CUSTOM)
-        updatePreferences(prefs.copy(stabilization = updated))
+        val targetPen = penType ?: currentBarPenType()
+        val curStab = prefs.stabilizationFor(targetPen)
+        val updated = transform(curStab).copy(level = StabilizationLevel.CUSTOM)
+        val updatedMap = prefs.penStabilizations.toMutableMap()
+        updatedMap[targetPen] = updated
+        updatePreferences(
+            prefs.copy(
+                stabilization = if (penType == null) updated else prefs.stabilization,
+                penStabilizations = updatedMap
+            )
+        )
+    }
+
+    fun setZoomLockEnabled(enabled: Boolean) {
+        val prefs = _uiState.value.preferences
+        updatePreferences(prefs.copy(zoomLockEnabled = enabled))
+        showBanner(if (enabled) "横幅フィット固定（縦スクロール専用）ON" else "ズーム固定を解除しました")
     }
 
     fun setHoldToSnapEnabled(enabled: Boolean) {

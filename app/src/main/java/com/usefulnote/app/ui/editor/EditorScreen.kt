@@ -232,6 +232,11 @@ fun EditorScreen(
     onSelectStylusDoubleTap: (com.usefulnote.app.model.StylusButtonAction) -> Unit = {},
     onSelectFingerRole: (com.usefulnote.app.model.FingerRole) -> Unit = {},
     onToggleAutoFillClosedShapes: (Boolean) -> Unit = {},
+    onToggleZoomLock: (Boolean) -> Unit = {},
+    onUpdateQuickPresetSlot: (Int, Float, Int?, com.usefulnote.app.model.StrokeLineStyle) -> Unit = { idx, w, _, _ -> onUpdateQuickWidthSlot(idx, w) },
+    onSaveCurrentToQuickPreset: (Int) -> Unit = {},
+    onSelectStabilizationLevelForPen: (PenType, StabilizationLevel) -> Unit = { _, lvl -> onSelectStabilizationLevel(lvl) },
+    onUpdateStabilizationForPen: (PenType, (StabilizationConfig) -> StabilizationConfig) -> Unit = { _, fn -> onUpdateStabilization(fn) },
     onStrokeUpdated: (Stroke) -> Unit = {},
     onToggleDualView: () -> Unit = {},
     onSelectSecondaryPage: (Int) -> Unit = {},
@@ -264,7 +269,6 @@ fun EditorScreen(
     var editingTextBox by remember { mutableStateOf<com.usefulnote.app.model.TextBoxItem?>(null) }
     var showNotebookSearch by remember { mutableStateOf(false) }
     var rulerVisible by remember { mutableStateOf(false) }
-    var isZoomLocked by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
     var isPresentationMode by remember { mutableStateOf(false) }
     var isReadOnlyMode by remember { mutableStateOf(false) }
@@ -509,7 +513,7 @@ fun EditorScreen(
                 ) {
                     Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(14.dp))
                     Text(
-                        text = "補正:${state.preferences.stabilization.level.labelJa}",
+                        text = "補正:${state.currentStabilization.level.labelJa}",
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
@@ -555,18 +559,6 @@ fun EditorScreen(
                 label = "全体表示",
                 selected = false,
                 onClick = { fitToScreenVersion++ }
-            )
-
-            ToolChipButton(
-                icon = if (isZoomLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                label = "ズーム固定",
-                selected = isZoomLocked,
-                onClick = {
-                    isZoomLocked = !isZoomLocked
-                    onShapeSnappedFeedback(
-                        if (isZoomLocked) "横幅フィット固定（縦スクロール専用）ON" else "ズーム固定を解除しました"
-                    )
-                }
             )
 
             ToolChipButton(
@@ -927,8 +919,8 @@ fun EditorScreen(
                             view.inputMode = state.preferences.inputMode
                             view.fingerRole = state.preferences.fingerRole
                             view.autoFillClosedShapes = state.preferences.autoFillClosedShapes
-                            view.isZoomLocked = isZoomLocked
-                            view.stabilizationConfig = state.preferences.stabilization
+                            view.isZoomLocked = state.preferences.zoomLockEnabled
+                            view.stabilizationConfig = state.currentStabilization
                             view.holdToSnapEnabled = state.preferences.holdToSnapEnabled
                             view.holdToSnapDelayMs = state.preferences.holdToSnapDelayMs
                             view.hasStylusDoubleTapAction = state.preferences.stylusDoubleTapAction != com.usefulnote.app.model.StylusButtonAction.NONE
@@ -1008,7 +1000,10 @@ fun EditorScreen(
                                     view.eraserMode = state.eraserMode
                                     view.eraserRadiusPt = state.eraserRadiusPt
                                     view.inputMode = state.preferences.inputMode
-                                    view.stabilizationConfig = state.preferences.stabilization
+                                    view.fingerRole = state.preferences.fingerRole
+                                    view.autoFillClosedShapes = state.preferences.autoFillClosedShapes
+                                    view.isZoomLocked = state.preferences.zoomLockEnabled
+                                    view.stabilizationConfig = state.currentStabilization
                                     view.holdToSnapEnabled = state.preferences.holdToSnapEnabled
                                     view.holdToSnapDelayMs = state.preferences.holdToSnapDelayMs
                                     view.hasStylusDoubleTapAction = state.preferences.stylusDoubleTapAction != com.usefulnote.app.model.StylusButtonAction.NONE
@@ -1314,6 +1309,8 @@ fun EditorScreen(
                         config = barConfig,
                         currentColorArgb = curColor,
                         currentWidthPt = curWidth,
+                        currentLineStyle = if (state.activeTool == ActiveTool.HIGHLIGHTER) com.usefulnote.app.model.StrokeLineStyle.SOLID else state.penSettings.lineStyle,
+                        customColors = state.preferences.customColors,
                         containerSize = canvasContainerSize,
                         isEyedropperActive = isEyedropperMode,
                         onToggleEyedropper = {
@@ -1324,6 +1321,7 @@ fun EditorScreen(
                         },
                         onSelectWidthSlot = onSelectQuickWidthSlot,
                         onUpdateWidthSlot = onUpdateQuickWidthSlot,
+                        onUpdatePresetSlot = onUpdateQuickPresetSlot,
                         onSelectColor = onSelectColor,
                         onAddPaletteColor = onAddPaletteColor,
                         onRemovePaletteColor = onRemovePaletteColor
@@ -1516,7 +1514,7 @@ fun EditorScreen(
                     eraserMode = state.eraserMode,
                     eraserRadiusPt = state.eraserRadiusPt,
                     inputMode = state.preferences.inputMode,
-                    stabilizationConfig = state.preferences.stabilization,
+                    stabilizationConfig = state.currentStabilization,
                     holdToSnapEnabled = state.preferences.holdToSnapEnabled,
                     writingGuideStyle = state.writingGuideStyle,
                     autoAdvanceEnabled = state.zoomBoxAutoAdvance,
@@ -1566,6 +1564,11 @@ fun EditorScreen(
             onToggleDarkMode = onToggleDarkMode,
             onToggleBottomToolbar = onToggleBottomToolbar,
             onSelectLineStyle = onSelectLineStyle,
+            onSelectQuickPresetSlot = onSelectQuickWidthSlot,
+            onSaveCurrentToQuickPreset = onSaveCurrentToQuickPreset,
+            onSelectStabilizationLevelForPen = onSelectStabilizationLevelForPen,
+            onUpdateStabilizationForPen = onUpdateStabilizationForPen,
+            onToggleZoomLock = onToggleZoomLock,
             onSelectStylusSideButton = onSelectStylusSideButton,
             onSelectStylusDoubleTap = onSelectStylusDoubleTap,
             onSelectFingerRole = onSelectFingerRole,
