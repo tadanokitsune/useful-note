@@ -47,7 +47,8 @@ data class Stroke(
     val isShapeSnapped: Boolean = false,
     val shapeLabel: String? = null,
     val groupId: String? = null,
-    val lineStyle: StrokeLineStyle = StrokeLineStyle.SOLID
+    val lineStyle: StrokeLineStyle = StrokeLineStyle.SOLID,
+    val fillAlpha: Float = 0f
 ) {
     fun bounds(): RectBounds? {
         if (points.isEmpty()) return null

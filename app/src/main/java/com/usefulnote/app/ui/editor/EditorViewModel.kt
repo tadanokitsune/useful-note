@@ -525,6 +525,34 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.savePreferences(updated) }
     }
 
+    fun setFingerRole(role: com.usefulnote.app.model.FingerRole) {
+        val updated = _uiState.value.preferences.copy(fingerRole = role)
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
+    fun setAutoFillClosedShapes(enabled: Boolean) {
+        val updated = _uiState.value.preferences.copy(autoFillClosedShapes = enabled)
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
+    fun updateStroke(updated: Stroke) {
+        val state = _uiState.value
+        val nb = state.currentNotebook ?: return
+        val idx = state.currentPageIndex
+        if (idx !in nb.pages.indices) return
+        val curPage = nb.pages[idx]
+        if (curPage.strokes.none { it.id == updated.id }) return
+        val updatedPages = nb.pages.toMutableList()
+        updatedPages[idx] = curPage.copy(
+            strokes = curPage.strokes.map { if (it.id == updated.id) updated else it }
+        )
+        val updatedNb = nb.copy(pages = updatedPages, updatedAt = System.currentTimeMillis())
+        _uiState.update { it.copy(currentNotebook = updatedNb) }
+        persistCurrentNotebook()
+    }
+
     fun onStylusSideButtonClicked(isDoubleTap: Boolean) {
         val prefs = _uiState.value.preferences
         val action = if (isDoubleTap) prefs.stylusDoubleTapAction else prefs.stylusSideButtonAction

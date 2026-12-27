@@ -37,6 +37,7 @@ import kotlin.math.min
 
 interface NoteCanvasCallbacks {
     fun onStrokeCompleted(stroke: Stroke)
+    fun onStrokeUpdated(stroke: Stroke) {}
     fun onEraseAt(pageX: Float, pageY: Float, radiusPt: Float, mode: EraserMode)
     fun onEraseGestureFinished()
     fun onLassoCompleted(polygon: List<Pair<Float, Float>>)
@@ -248,10 +249,51 @@ class NoteCanvasView(context: Context) : View(context) {
 
     // Stylus hardware side-button & double-tap state
     var hasStylusDoubleTapAction: Boolean = true
+    var fingerRole: com.usefulnote.app.model.FingerRole = com.usefulnote.app.model.FingerRole.SCROLL_ONLY
+    var autoFillClosedShapes: Boolean = false
+    var isZoomLocked: Boolean = false
+        set(value) {
+            val changed = field != value
+            field = value
+            if (value && (changed || width > 0)) {
+                lockZoomToWidth()
+            }
+        }
     private var wasStylusButtonPressed = false
     private var lastStylusButtonClickMs = 0L
     private val stylusSingleClickRunnable = Runnable {
         callbacks?.onStylusSideButtonClicked(isDoubleTap = false)
+    }
+
+    // Finger long-press PDF text selection timer (for FingerRole.SCROLL_AND_LONG_PRESS_TEXT)
+    private var fingerHoldX = 0f
+    private var fingerHoldY = 0f
+    private val fingerPdfHoldRunnable = Runnable {
+        if (page.pdfFileName != null && !isPdfTextSelecting && !isTwoFingerGesture) {
+            isPdfTextSelecting = true
+            pdfSelectStartX = fingerHoldX
+            pdfSelectStartY = fingerHoldY
+            pdfSelectEndX = fingerHoldX
+            pdfSelectEndY = fingerHoldY
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            invalidate()
+        }
+    }
+
+    // Post-snap shape vertex fine-tuning state
+    private var postSnapStroke: Stroke? = null
+    private var postSnapKind: com.usefulnote.app.engine.RecognizedShapeKind? = null
+    private var postSnapVertices: List<Pair<Float, Float>> = emptyList()
+    private var draggingPostSnapVertexIdx: Int = -1
+
+    private fun lockZoomToWidth() {
+        if (width <= 0 || page.widthPt <= 0f) return
+        val pad = 12f
+        val fitW = ((width - pad * 2f) / page.widthPt).coerceIn(0.3f, 8.0f)
+        zoomScale = fitW
+        panX = (width - page.widthPt * zoomScale) * 0.5f
+        onZoomScaleChanged?.invoke((zoomScale * 100f).toInt())
+        invalidate()
     }
 
     // Lasso state
@@ -502,6 +544,30 @@ class NoteCanvasView(context: Context) : View(context) {
             }
             canvas.drawRoundRect(selRect, 4f, 4f, fillP)
             canvas.drawRoundRect(selRect, 4f, 4f, borderP)
+        }
+
+        // Post-snap shape vertex fine-tuning handles
+        if (postSnapStroke != null && postSnapVertices.isNotEmpty()) {
+            val rOuter = 8.5f / zoomScale
+            val rInner = 5.5f / zoomScale
+            val outerP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFFFFFFF.toInt()
+                style = Paint.Style.FILL
+            }
+            val innerP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF2563EB.toInt()
+                style = Paint.Style.FILL
+            }
+            val ringP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF2563EB.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 1.6f / zoomScale
+            }
+            postSnapVertices.forEach { (vx, vy) ->
+                canvas.drawCircle(vx, vy, rOuter, outerP)
+                canvas.drawCircle(vx, vy, rOuter, ringP)
+                canvas.drawCircle(vx, vy, rInner, innerP)
+            }
         }
 
         // Active lasso polygon or rectangle preview
@@ -907,7 +973,9 @@ class NoteCanvasView(context: Context) : View(context) {
             } else {
                 multiTouchMaxPointers = max(multiTouchMaxPointers, event.pointerCount)
             }
-            scaleDetector.onTouchEvent(event)
+            if (!isZoomLocked) {
+                scaleDetector.onTouchEvent(event)
+            }
             val fx = (event.getX(0) + event.getX(1)) * 0.5f
             val fy = (event.getY(0) + event.getY(1)) * 0.5f
             when (event.actionMasked) {
@@ -919,7 +987,9 @@ class NoteCanvasView(context: Context) : View(context) {
                     val dx = fx - lastPanFocusX
                     val dy = fy - lastPanFocusY
                     multiTouchMovedDist += hypot(dx, dy)
-                    panX += dx
+                    if (!isZoomLocked) {
+                        panX += dx
+                    }
                     panY += dy
                     lastPanFocusX = fx
                     lastPanFocusY = fy
@@ -1033,12 +1103,66 @@ class NoteCanvasView(context: Context) : View(context) {
             return true
         }
 
-        // Determine if 1-finger should pan instead of draw (HAND tool or Stylus-only palm rejection)
-        val fingerShouldPan = activeTool == ActiveTool.HAND ||
-            (!isStylus && inputMode == InputMode.STYLUS) ||
+        // Determine if 1-finger should pan/act differently from stylus (HAND tool or Stylus palm rejection + FingerRole)
+        val isStylusPalmRejectionActive = (!isStylus && inputMode == InputMode.STYLUS) ||
             (!isStylus && inputMode == InputMode.AUTO && stylusSeenRecently)
+        val fingerUsesLasso = isStylusPalmRejectionActive && fingerRole == com.usefulnote.app.model.FingerRole.LASSO_SELECT
+        val fingerShouldPan = activeTool == ActiveTool.HAND ||
+            (isStylusPalmRejectionActive && (fingerRole == com.usefulnote.app.model.FingerRole.SCROLL_ONLY ||
+                fingerRole == com.usefulnote.app.model.FingerRole.SCROLL_AND_LONG_PRESS_TEXT))
 
         if (fingerShouldPan) {
+            val (fpx, fpy) = viewToPage(event.x, event.y)
+            if (isPdfTextSelecting) {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> {
+                        pdfSelectEndX = fpx
+                        pdfSelectEndY = fpy
+                        invalidate()
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        isPdfTextSelecting = false
+                        val draggedDist = hypot(pdfSelectEndX - pdfSelectStartX, pdfSelectEndY - pdfSelectStartY)
+                        val region = if (draggedDist < 14f) {
+                            RectBounds(
+                                left = (pdfSelectStartX - 46f).coerceIn(0f, page.widthPt),
+                                top = (pdfSelectStartY - 12f).coerceIn(0f, page.heightPt),
+                                right = (pdfSelectStartX + 46f).coerceIn(0f, page.widthPt),
+                                bottom = (pdfSelectStartY + 12f).coerceIn(0f, page.heightPt)
+                            )
+                        } else {
+                            RectBounds(
+                                left = min(pdfSelectStartX, pdfSelectEndX).coerceIn(0f, page.widthPt),
+                                top = (min(pdfSelectStartY, pdfSelectEndY) - 8f).coerceIn(0f, page.heightPt),
+                                right = max(pdfSelectStartX, pdfSelectEndX).coerceIn(0f, page.widthPt),
+                                bottom = (max(pdfSelectStartY, pdfSelectEndY) + 8f).coerceIn(0f, page.heightPt)
+                            )
+                        }
+                        callbacks?.onPdfTextRegionSelected(region)
+                        invalidate()
+                        return true
+                    }
+                }
+            }
+            if (isStylusPalmRejectionActive && fingerRole == com.usefulnote.app.model.FingerRole.SCROLL_AND_LONG_PRESS_TEXT) {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        fingerHoldX = fpx
+                        fingerHoldY = fpy
+                        mainHandler.removeCallbacks(fingerPdfHoldRunnable)
+                        mainHandler.postDelayed(fingerPdfHoldRunnable, 450L)
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (hypot(fpx - fingerHoldX, fpy - fingerHoldY) > 10f) {
+                            mainHandler.removeCallbacks(fingerPdfHoldRunnable)
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        mainHandler.removeCallbacks(fingerPdfHoldRunnable)
+                    }
+                }
+            }
             if (activeTool == ActiveTool.HAND) {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -1072,6 +1196,31 @@ class NoteCanvasView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 activePointerId = event.getPointerId(0)
+
+                // Check post-snap shape vertex handles first so user can fine-tune right after drawing!
+                if (postSnapStroke != null && postSnapVertices.isNotEmpty()) {
+                    val vHitR = (22f / zoomScale).coerceIn(10f, 34f)
+                    val hitIdx = postSnapVertices.indexOfFirst { (vx, vy) -> hypot(px - vx, py - vy) <= vHitR }
+                    if (hitIdx >= 0) {
+                        draggingPostSnapVertexIdx = hitIdx
+                        return true
+                    } else {
+                        // Touched outside handles -> dismiss handles and proceed normally
+                        postSnapStroke = null
+                        postSnapKind = null
+                        postSnapVertices = emptyList()
+                        invalidate()
+                    }
+                }
+
+                // If FingerRole.LASSO_SELECT is active for finger while using stylus, run lasso directly!
+                if (fingerUsesLasso) {
+                    isDraggingLassoPolygon = true
+                    lassoPolygon.clear()
+                    lassoPolygon.add(px to py)
+                    invalidate()
+                    return true
+                }
 
                 // Check Ruler interaction first when ruler is visible
                 if (rulerVisible) {
@@ -1295,6 +1444,27 @@ class NoteCanvasView(context: Context) : View(context) {
                         pdfSelectEndY = py
                         invalidate()
                     }
+                    draggingPostSnapVertexIdx >= 0 -> {
+                        val st = postSnapStroke
+                        val kind = postSnapKind
+                        if (st != null && kind != null) {
+                            val (newVerts, newPts) = ShapeRecognizer.rebuildShapeFromVertexDrag(
+                                kind = kind,
+                                vertices = postSnapVertices,
+                                draggedIdx = draggingPostSnapVertexIdx,
+                                newX = px,
+                                newY = py,
+                                baseWidth = st.baseWidth
+                            )
+                            if (newPts.size >= 2) {
+                                postSnapVertices = newVerts
+                                val updated = st.copy(points = newPts)
+                                postSnapStroke = updated
+                                callbacks?.onStrokeUpdated(updated)
+                                invalidate()
+                            }
+                        }
+                    }
                     isRotatingSelection -> {
                         val curAngle = Math.toDegrees(
                             kotlin.math.atan2((py - selectionPivotY).toDouble(), (px - selectionPivotX).toDouble())
@@ -1505,6 +1675,10 @@ class NoteCanvasView(context: Context) : View(context) {
                     }
                     invalidate()
                 }
+                if (draggingPostSnapVertexIdx >= 0) {
+                    draggingPostSnapVertexIdx = -1
+                    invalidate()
+                }
                 activePointerId = MotionEvent.INVALID_POINTER_ID
             }
         }
@@ -1552,7 +1726,9 @@ class NoteCanvasView(context: Context) : View(context) {
                         )
                     }
                 } else {
-                    panX += event.x - lastPanFocusX
+                    if (!isZoomLocked) {
+                        panX += event.x - lastPanFocusX
+                    }
                     panY += event.y - lastPanFocusY
                     lastPanFocusX = event.x
                     lastPanFocusY = event.y
@@ -1757,10 +1933,12 @@ class NoteCanvasView(context: Context) : View(context) {
         val rawRecognized = ShapeRecognizer.recognize(stroke.points, stroke.baseWidth) ?: return
         val recognized = ShapeRecognizer.snapLineToExistingEndpoints(rawRecognized, page.strokes, stroke.baseWidth)
         snappedShape = recognized
+        val shouldFill = autoFillClosedShapes && ShapeRecognizer.isClosedShape(recognized.kind)
         activeStroke = stroke.copy(
             points = recognized.points,
             isShapeSnapped = true,
-            shapeLabel = recognized.kind.labelJa
+            shapeLabel = recognized.kind.labelJa,
+            fillAlpha = if (shouldFill) 0.22f else 0f
         )
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         callbacks?.onShapeSnappedFeedback(recognized.kind.labelJa)
@@ -1772,7 +1950,8 @@ class NoteCanvasView(context: Context) : View(context) {
         val wasRulerSnap = isSnappingToRulerEdge
         isSnappingToRulerEdge = false
         val stroke = activeStroke ?: return
-        val finalStroke = if (snappedShape != null || wasRulerSnap || (activeTool == ActiveTool.HIGHLIGHTER && highlighterSettings.straightLineMode)) {
+        val snapped = snappedShape
+        val finalStroke = if (snapped != null || wasRulerSnap || (activeTool == ActiveTool.HIGHLIGHTER && highlighterSettings.straightLineMode)) {
             stroke
         } else {
             val finalPts = stabilizer?.finishStroke() ?: stroke.points
@@ -1783,6 +1962,14 @@ class NoteCanvasView(context: Context) : View(context) {
         snappedShape = null
         if (finalStroke.points.isNotEmpty()) {
             callbacks?.onStrokeCompleted(finalStroke)
+            if (snapped != null) {
+                val verts = ShapeRecognizer.extractControlVertices(snapped.kind, finalStroke.points)
+                if (verts.isNotEmpty()) {
+                    postSnapStroke = finalStroke
+                    postSnapKind = snapped.kind
+                    postSnapVertices = verts
+                }
+            }
         }
         invalidate()
     }

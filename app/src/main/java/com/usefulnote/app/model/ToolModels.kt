@@ -120,6 +120,14 @@ data class PenQuickBarConfig(
 )
 
 @Serializable
+enum class FingerRole(val labelJa: String, val descriptionJa: String) {
+    SCROLL_ONLY("スクロール専用", "指1本で画面移動（誤筆記を完全防止）"),
+    SCROLL_AND_LONG_PRESS_TEXT("スクロール＋長押しPDF選択", "指でスクロール、長押しでPDFテキスト選択"),
+    LASSO_SELECT("指で投げ縄選択", "ペンで書きつつ、指1本ですぐ投げ縄選択"),
+    DRAW("指でも筆記する", "ペンと指のどちらでもそのまま筆記")
+}
+
+@Serializable
 enum class StylusButtonAction(val labelJa: String) {
     TOGGLE_ERASER("消しゴムに切り替え"),
     TOGGLE_LASSO("投げ縄に切り替え"),
@@ -132,9 +140,11 @@ enum class StylusButtonAction(val labelJa: String) {
 @Serializable
 data class AppPreferences(
     val inputMode: InputMode = InputMode.AUTO,
+    val fingerRole: FingerRole = FingerRole.SCROLL_ONLY,
     val stabilization: StabilizationConfig = StabilizationConfig(),
     val holdToSnapEnabled: Boolean = true,
     val holdToSnapDelayMs: Long = 450L,
+    val autoFillClosedShapes: Boolean = false,
     val stylusSideButtonAction: StylusButtonAction = StylusButtonAction.TOGGLE_ERASER,
     val stylusDoubleTapAction: StylusButtonAction = StylusButtonAction.PREVIOUS_TOOL,
     val darkMode: Boolean = false,

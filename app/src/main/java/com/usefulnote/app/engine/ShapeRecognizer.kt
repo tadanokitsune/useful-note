@@ -958,4 +958,147 @@ object ShapeRecognizer {
         }
         return reversals >= 3
     }
+
+    fun isClosedShape(kind: RecognizedShapeKind): Boolean = when (kind) {
+        RecognizedShapeKind.CIRCLE,
+        RecognizedShapeKind.ELLIPSE,
+        RecognizedShapeKind.TRIANGLE,
+        RecognizedShapeKind.RECTANGLE -> true
+        else -> false
+    }
+
+    /**
+     * Extracts draggable vertex/corner control points right after a shape is snapped so the user
+     * can immediately fine-tune size, aspect, or angle by dragging any vertex.
+     */
+    fun extractControlVertices(
+        kind: RecognizedShapeKind,
+        points: List<StrokePoint>
+    ): List<Pair<Float, Float>> {
+        if (points.size < 2) return emptyList()
+        return when (kind) {
+            RecognizedShapeKind.LINE, RecognizedShapeKind.ARROW -> {
+                listOf(
+                    points.first().x to points.first().y,
+                    points.last().x to points.last().y
+                )
+            }
+            RecognizedShapeKind.RECTANGLE, RecognizedShapeKind.CIRCLE, RecognizedShapeKind.ELLIPSE -> {
+                var minX = Float.POSITIVE_INFINITY
+                var minY = Float.POSITIVE_INFINITY
+                var maxX = Float.NEGATIVE_INFINITY
+                var maxY = Float.NEGATIVE_INFINITY
+                for (p in points) {
+                    if (p.x < minX) minX = p.x
+                    if (p.y < minY) minY = p.y
+                    if (p.x > maxX) maxX = p.x
+                    if (p.y > maxY) maxY = p.y
+                }
+                listOf(
+                    minX to minY,
+                    maxX to minY,
+                    maxX to maxY,
+                    minX to maxY
+                )
+            }
+            RecognizedShapeKind.TRIANGLE -> {
+                // Sample 3 corners: start, point farthest from start, point farthest from segment(v0, v1)
+                val v0 = points.first()
+                var v1 = points[points.size / 3]
+                var maxD1 = -1f
+                for (p in points) {
+                    val d = hypot(p.x - v0.x, p.y - v0.y)
+                    if (d > maxD1) {
+                        maxD1 = d
+                        v1 = p
+                    }
+                }
+                var v2 = points[(points.size * 2) / 3]
+                var maxD2 = -1f
+                val dx = v1.x - v0.x
+                val dy = v1.y - v0.y
+                val segLen = hypot(dx, dy).coerceAtLeast(1f)
+                for (p in points) {
+                    val perp = abs((p.x - v0.x) * dy - (p.y - v0.y) * dx) / segLen
+                    if (perp > maxD2) {
+                        maxD2 = perp
+                        v2 = p
+                    }
+                }
+                listOf(v0.x to v0.y, v1.x to v1.y, v2.x to v2.y)
+            }
+            else -> emptyList()
+        }
+    }
+
+    /**
+     * Rebuilds a snapped shape's stroke points when the user drags one of its control vertices.
+     */
+    fun rebuildShapeFromVertexDrag(
+        kind: RecognizedShapeKind,
+        vertices: List<Pair<Float, Float>>,
+        draggedIdx: Int,
+        newX: Float,
+        newY: Float,
+        baseWidth: Float
+    ): Pair<List<Pair<Float, Float>>, List<StrokePoint>> {
+        if (draggedIdx !in vertices.indices) return vertices to emptyList()
+        return when (kind) {
+            RecognizedShapeKind.LINE -> {
+                val updated = vertices.toMutableList()
+                updated[draggedIdx] = newX to newY
+                val pts = generateLinePoints(updated[0].first, updated[0].second, updated[1].first, updated[1].second, baseWidth)
+                updated to pts
+            }
+            RecognizedShapeKind.ARROW -> {
+                val updated = vertices.toMutableList()
+                updated[draggedIdx] = newX to newY
+                val sx = updated[0].first
+                val sy = updated[0].second
+                val ex = updated[1].first
+                val ey = updated[1].second
+                val shaft = generateLinePoints(sx, sy, ex, ey, baseWidth)
+                val angle = atan2(ey - sy, ex - sx)
+                val headLen = max(12f, baseWidth * 4.5f).coerceAtMost(hypot(ex - sx, ey - sy) * 0.45f)
+                val wingAngle = (28.0 * PI / 180.0).toFloat()
+                val lx = ex - headLen * cos(angle - wingAngle)
+                val ly = ey - headLen * sin(angle - wingAngle)
+                val rx = ex - headLen * cos(angle + wingAngle)
+                val ry = ey - headLen * sin(angle + wingAngle)
+                val out = ArrayList<StrokePoint>(shaft.size + 12)
+                out.addAll(shaft)
+                out.addAll(generateLinePoints(ex, ey, lx, ly, baseWidth).drop(1))
+                out.addAll(generateLinePoints(lx, ly, ex, ey, baseWidth).drop(1))
+                out.addAll(generateLinePoints(ex, ey, rx, ry, baseWidth).drop(1))
+                updated to out
+            }
+            RecognizedShapeKind.TRIANGLE -> {
+                if (vertices.size < 3) return vertices to emptyList()
+                val updated = vertices.toMutableList()
+                updated[draggedIdx] = newX to newY
+                val out = ArrayList<StrokePoint>()
+                out.addAll(generateLinePoints(updated[0].first, updated[0].second, updated[1].first, updated[1].second, baseWidth))
+                out.addAll(generateLinePoints(updated[1].first, updated[1].second, updated[2].first, updated[2].second, baseWidth).drop(1))
+                out.addAll(generateLinePoints(updated[2].first, updated[2].second, updated[0].first, updated[0].second, baseWidth).drop(1))
+                updated to out
+            }
+            RecognizedShapeKind.RECTANGLE, RecognizedShapeKind.CIRCLE, RecognizedShapeKind.ELLIPSE -> {
+                if (vertices.size < 4) return vertices to emptyList()
+                val oppIdx = (draggedIdx + 2) % 4
+                val opp = vertices[oppIdx]
+                val l = min(newX, opp.first)
+                val r = max(newX, opp.first).coerceAtLeast(l + 10f)
+                val t = min(newY, opp.second)
+                val b = max(newY, opp.second).coerceAtLeast(t + 10f)
+                val updated = listOf(l to t, r to t, r to b, l to b)
+                val pts = if (kind == RecognizedShapeKind.RECTANGLE) {
+                    generateRectPoints(l, t, r, b, baseWidth)
+                } else {
+                    generateEllipsePoints((l + r) * 0.5f, (t + b) * 0.5f, (r - l) * 0.5f, (b - t) * 0.5f, baseWidth)
+                }
+                updated to pts
+            }
+            else -> vertices to emptyList()
+        }
+    }
 }

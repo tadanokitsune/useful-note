@@ -55,6 +55,8 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Pause
@@ -228,6 +230,9 @@ fun EditorScreen(
     onStylusSideButtonClicked: (Boolean) -> Unit = {},
     onSelectStylusSideButton: (com.usefulnote.app.model.StylusButtonAction) -> Unit = {},
     onSelectStylusDoubleTap: (com.usefulnote.app.model.StylusButtonAction) -> Unit = {},
+    onSelectFingerRole: (com.usefulnote.app.model.FingerRole) -> Unit = {},
+    onToggleAutoFillClosedShapes: (Boolean) -> Unit = {},
+    onStrokeUpdated: (Stroke) -> Unit = {},
     onToggleDualView: () -> Unit = {},
     onSelectSecondaryPage: (Int) -> Unit = {},
     onSecondaryStrokeCompleted: (Stroke) -> Unit = {},
@@ -259,6 +264,7 @@ fun EditorScreen(
     var editingTextBox by remember { mutableStateOf<com.usefulnote.app.model.TextBoxItem?>(null) }
     var showNotebookSearch by remember { mutableStateOf(false) }
     var rulerVisible by remember { mutableStateOf(false) }
+    var isZoomLocked by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
     var isPresentationMode by remember { mutableStateOf(false) }
     var isReadOnlyMode by remember { mutableStateOf(false) }
@@ -282,6 +288,7 @@ fun EditorScreen(
     val canvasCallbacks = remember {
         object : NoteCanvasCallbacks {
             override fun onStrokeCompleted(stroke: Stroke) = onStrokeCompleted(stroke)
+            override fun onStrokeUpdated(stroke: Stroke) = onStrokeUpdated(stroke)
             override fun onEraseAt(pageX: Float, pageY: Float, radiusPt: Float, mode: EraserMode) =
                 onEraseAt(pageX, pageY, radiusPt, mode)
             override fun onEraseGestureFinished() = onEraseFinished()
@@ -548,6 +555,18 @@ fun EditorScreen(
                 label = "全体表示",
                 selected = false,
                 onClick = { fitToScreenVersion++ }
+            )
+
+            ToolChipButton(
+                icon = if (isZoomLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                label = "ズーム固定",
+                selected = isZoomLocked,
+                onClick = {
+                    isZoomLocked = !isZoomLocked
+                    onShapeSnappedFeedback(
+                        if (isZoomLocked) "横幅フィット固定（縦スクロール専用）ON" else "ズーム固定を解除しました"
+                    )
+                }
             )
 
             ToolChipButton(
@@ -906,6 +925,9 @@ fun EditorScreen(
                             view.eraserMode = state.eraserMode
                             view.eraserRadiusPt = state.eraserRadiusPt
                             view.inputMode = state.preferences.inputMode
+                            view.fingerRole = state.preferences.fingerRole
+                            view.autoFillClosedShapes = state.preferences.autoFillClosedShapes
+                            view.isZoomLocked = isZoomLocked
                             view.stabilizationConfig = state.preferences.stabilization
                             view.holdToSnapEnabled = state.preferences.holdToSnapEnabled
                             view.holdToSnapDelayMs = state.preferences.holdToSnapDelayMs
@@ -1545,7 +1567,9 @@ fun EditorScreen(
             onToggleBottomToolbar = onToggleBottomToolbar,
             onSelectLineStyle = onSelectLineStyle,
             onSelectStylusSideButton = onSelectStylusSideButton,
-            onSelectStylusDoubleTap = onSelectStylusDoubleTap
+            onSelectStylusDoubleTap = onSelectStylusDoubleTap,
+            onSelectFingerRole = onSelectFingerRole,
+            onToggleAutoFillClosedShapes = onToggleAutoFillClosedShapes
         )
     }
 

@@ -87,7 +87,9 @@ fun PenSettingsSheet(
     onToggleBottomToolbar: () -> Unit,
     onSelectLineStyle: (com.usefulnote.app.model.StrokeLineStyle) -> Unit = {},
     onSelectStylusSideButton: (com.usefulnote.app.model.StylusButtonAction) -> Unit = {},
-    onSelectStylusDoubleTap: (com.usefulnote.app.model.StylusButtonAction) -> Unit = {}
+    onSelectStylusDoubleTap: (com.usefulnote.app.model.StylusButtonAction) -> Unit = {},
+    onSelectFingerRole: (com.usefulnote.app.model.FingerRole) -> Unit = {},
+    onToggleAutoFillClosedShapes: (Boolean) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(initialTab) }
     var showCustomColorPicker by remember { mutableStateOf(false) }
@@ -357,6 +359,46 @@ fun PenSettingsSheet(
                         checked = preferences.holdToSnapEnabled,
                         onCheckedChange = onToggleHoldToSnap
                     )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("閉じた図形を自動で半透明塗りつぶし", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "円・楕円・三角形・四角形を長押し補正したときに自動で半透明に塗ります",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.autoFillClosedShapes,
+                        onCheckedChange = onToggleAutoFillClosedShapes
+                    )
+                }
+
+                HorizontalDivider()
+
+                Text("パームリジェクション時の「指1本」の役割", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    preferences.fingerRole.descriptionJa,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    com.usefulnote.app.model.FingerRole.entries.forEach { role ->
+                        FilterChip(
+                            selected = preferences.fingerRole == role,
+                            onClick = { onSelectFingerRole(role) },
+                            label = { Text(role.labelJa) }
+                        )
+                    }
                 }
 
                 HorizontalDivider()

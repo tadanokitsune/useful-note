@@ -631,6 +631,23 @@ object StrokeRenderer {
             return
         }
 
+        if (stroke.fillAlpha > 0f && pts.size >= 3) {
+            val fillA = (stroke.fillAlpha.coerceIn(0.05f, 0.85f) * 255).toInt()
+            val fillColor = (fillA shl 24) or rgb
+            val fillPath = Path().apply {
+                moveTo(pts[0].x + offsetX, pts[0].y + offsetY)
+                for (i in 1 until pts.size) {
+                    lineTo(pts[i].x + offsetX, pts[i].y + offsetY)
+                }
+                close()
+            }
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = fillColor
+                style = Paint.Style.FILL
+            }
+            canvas.drawPath(fillPath, fillPaint)
+        }
+
         if (stroke.penType != PenType.HIGHLIGHTER && stroke.lineStyle != com.usefulnote.app.model.StrokeLineStyle.SOLID) {
             drawStyledSmoothPath(canvas, stroke, finalColor, offsetX, offsetY)
             return
