@@ -200,6 +200,9 @@ class MainActivity : ComponentActivity() {
                         onSelectLassoMode = { viewModel.setLassoMode(it) },
                         onSelectionMoved = { dx, dy -> viewModel.moveLassoSelection(dx, dy) },
                         onSelectionScaled = { px, py, s -> viewModel.scaleLassoSelection(px, py, s) },
+                        onSelectionScaledXY = { px, py, sx, sy, preserveW ->
+                            viewModel.scaleLassoSelectionXY(px, py, sx, sy, preserveW)
+                        },
                         onSelectionRotated = { px, py, a -> viewModel.rotateLassoSelection(px, py, a) },
                         onQuickScaleSelection = { factor -> viewModel.scaleLassoSelectionByFactor(factor) },
                         onRecolorSelection = { color -> viewModel.recolorLassoSelection(color) },
@@ -207,6 +210,9 @@ class MainActivity : ComponentActivity() {
                         onSelectionCleared = { viewModel.clearLassoSelection() },
                         onDuplicateSelection = { viewModel.duplicateLassoSelection() },
                         onDeleteSelection = { viewModel.deleteLassoSelection() },
+                        onDuplicateSelectedPages = { indices -> viewModel.duplicatePages(indices) },
+                        onRotateSelectedPages = { indices -> viewModel.rotatePages90(indices) },
+                        onDeleteSelectedPages = { indices -> viewModel.deletePages(indices) },
                         onAddTextBox = { txt, x, y, sz, col -> viewModel.addTextBox(txt, x, y, sz, col) },
                         onUpdateTextBox = { id, txt, sz, col -> viewModel.updateTextBox(id, txt, sz, col) },
                         onDeleteTextBox = { id -> viewModel.deleteTextBox(id) },
@@ -221,8 +227,8 @@ class MainActivity : ComponentActivity() {
                         },
                         onShapeSnappedFeedback = { viewModel.showBanner(it) },
                         onDismissBanner = { viewModel.dismissBanner() },
-                        onExport = { fmt, scope, action, includeBg ->
-                            viewModel.exportNote(fmt, scope, action, includeBg) { result ->
+                        onExport = { fmt, scope, action, includeBg, selectedPages ->
+                            viewModel.exportNote(fmt, scope, action, includeBg, selectedPages) { result ->
                                 result.shareIntent?.let { startActivity(it) }
                             }
                         }

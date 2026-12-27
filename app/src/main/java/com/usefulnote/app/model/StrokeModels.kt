@@ -60,14 +60,46 @@ data class Stroke(
         return copy(points = points.map { it.copy(x = it.x + dx, y = it.y + dy) })
     }
 
-    fun scaled(cx: Float, cy: Float, scale: Float): Stroke {
+    fun isRectangleStroke(): Boolean {
+        if (shapeLabel == "四角形") return true
+        // Also recognize clean closed 4-corner axis-aligned rectangles even without shapeLabel
+        if (points.size < 4) return false
+        val first = points.first()
+        val last = points.last()
+        val b = bounds() ?: return false
+        val diag = kotlin.math.hypot(b.width, b.height)
+        if (diag < 16f) return false
+        val closedDist = kotlin.math.hypot(last.x - first.x, last.y - first.y)
+        if (closedDist > diag * 0.12f) return false
+        // Check if >= 90% of points lie close to the 4 edges of the bounding box
+        val tol = (minOf(b.width, b.height) * 0.14f).coerceIn(3f, 16f)
+        val onEdgeCount = points.count { p ->
+            val nearX = kotlin.math.abs(p.x - b.left) <= tol || kotlin.math.abs(p.x - b.right) <= tol
+            val nearY = kotlin.math.abs(p.y - b.top) <= tol || kotlin.math.abs(p.y - b.bottom) <= tol
+            nearX || nearY
+        }
+        return onEdgeCount >= points.size * 0.90f
+    }
+
+    fun scaled(cx: Float, cy: Float, scale: Float, preserveWidth: Boolean = false): Stroke {
+        return scaledXY(cx, cy, scale, scale, preserveWidth)
+    }
+
+    fun scaledXY(
+        cx: Float,
+        cy: Float,
+        scaleX: Float,
+        scaleY: Float,
+        preserveWidth: Boolean = false
+    ): Stroke {
+        val avgScale = (scaleX + scaleY) * 0.5f
         return copy(
-            baseWidth = (baseWidth * scale).coerceIn(0.4f, 60f),
+            baseWidth = if (preserveWidth) baseWidth else (baseWidth * avgScale).coerceIn(0.4f, 60f),
             points = points.map {
                 it.copy(
-                    x = cx + (it.x - cx) * scale,
-                    y = cy + (it.y - cy) * scale,
-                    width = (it.width * scale).coerceIn(0.4f, 60f)
+                    x = cx + (it.x - cx) * scaleX,
+                    y = cy + (it.y - cy) * scaleY,
+                    width = if (preserveWidth) it.width else (it.width * avgScale).coerceIn(0.4f, 60f)
                 )
             }
         )
@@ -179,6 +211,29 @@ data class TextBoxItem(
 
     fun bounds(): RectBounds = RectBounds(x, y, x + width, y + estimatedHeight())
 
+    /**
+     * Tight bounding box covering only the rendered characters (excluding trailing empty box space),
+     * used for convenient tap-to-edit without accidentally intercepting nearby handwriting.
+     */
+    fun tightTextBounds(): RectBounds {
+        val lines = text.split("\n").ifEmpty { listOf("") }
+        var maxLineW = 0f
+        var visualLines = 0
+        for (line in lines) {
+            var lineW = 0f
+            for (ch in line) {
+                lineW += if (ch.code <= 0x007F) fontSizePt * 0.58f else fontSizePt * 1.02f
+            }
+            val wrapped = ((lineW / width.coerceAtLeast(24f)).toInt() + 1).coerceAtLeast(1)
+            visualLines += wrapped
+            val usedW = if (wrapped > 1) width else lineW
+            if (usedW > maxLineW) maxLineW = usedW
+        }
+        val tightW = maxLineW.coerceIn(fontSizePt * 1.1f, width)
+        val tightH = (visualLines * fontSizePt * 1.32f).coerceAtLeast(fontSizePt * 1.35f)
+        return RectBounds(x, y, x + tightW, y + tightH)
+    }
+
     fun translated(dx: Float, dy: Float): TextBoxItem = copy(x = x + dx, y = y + dy)
 
     fun scaled(cx: Float, cy: Float, scale: Float): TextBoxItem {
@@ -229,13 +284,68 @@ data class PageData(
     val backgroundColor: PaperBackgroundColor = PaperBackgroundColor.WHITE,
     val pdfFileName: String? = null,
     val pdfPageIndex: Int? = null,
+    val rotationDeg: Int = 0,
     val strokes: List<Stroke> = emptyList(),
     val images: List<PastedImage> = emptyList(),
     val textBoxes: List<TextBoxItem> = emptyList(),
     val maskTapes: List<MaskTapeItem> = emptyList(),
     val isBookmarked: Boolean = false,
     val bookmarkTitle: String = ""
-)
+) {
+    /**
+     * Rotates the entire page 90° clockwise: swaps widthPt/heightPt and maps (x, y) -> (oldH - y, x).
+     */
+    fun rotated90Clockwise(): PageData {
+        val oldH = heightPt
+        val newW = heightPt
+        val newH = widthPt
+
+        val rotStrokes = strokes.map { s ->
+            s.copy(points = s.points.map { p -> p.copy(x = oldH - p.y, y = p.x) })
+        }
+        val rotImages = images.map { img ->
+            val cx = img.x + img.width * 0.5f
+            val cy = img.y + img.height * 0.5f
+            val newCx = oldH - cy
+            val newCy = cx
+            img.copy(
+                x = newCx - img.width * 0.5f,
+                y = newCy - img.height * 0.5f,
+                rotationDeg = (img.rotationDeg + 90f) % 360f
+            )
+        }
+        val rotTexts = textBoxes.map { tb ->
+            val b = tb.bounds()
+            val newCx = oldH - b.centerY
+            val newCy = b.centerX
+            tb.copy(
+                x = newCx - tb.width * 0.5f,
+                y = newCy - b.height * 0.5f,
+                rotationDeg = (tb.rotationDeg + 90f) % 360f
+            )
+        }
+        val rotTapes = maskTapes.map { tape ->
+            val newX = oldH - (tape.y + tape.height)
+            val newY = tape.x
+            tape.copy(
+                x = newX,
+                y = newY,
+                width = tape.height,
+                height = tape.width
+            )
+        }
+
+        return copy(
+            widthPt = newW,
+            heightPt = newH,
+            rotationDeg = (rotationDeg + 90) % 360,
+            strokes = rotStrokes,
+            images = rotImages,
+            textBoxes = rotTexts,
+            maskTapes = rotTapes
+        )
+    }
+}
 
 @Serializable
 data class Notebook(

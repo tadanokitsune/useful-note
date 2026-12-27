@@ -820,24 +820,49 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun scaleLassoSelection(pivotX: Float, pivotY: Float, scale: Float) {
+        val page = _uiState.value.currentPage
+        val sel = _uiState.value.lassoSelection
+        val rectOnly = page != null &&
+            sel.imageIds.isEmpty() &&
+            sel.textBoxIds.isEmpty() &&
+            sel.strokeIds.isNotEmpty() &&
+            page.strokes.filter { it.id in sel.strokeIds }.all { it.isRectangleStroke() }
+        scaleLassoSelectionXY(pivotX, pivotY, scale, scale, preserveStrokeWidth = rectOnly)
+    }
+
+    fun scaleLassoSelectionXY(
+        pivotX: Float,
+        pivotY: Float,
+        scaleX: Float,
+        scaleY: Float,
+        preserveStrokeWidth: Boolean
+    ) {
         val sel = _uiState.value.lassoSelection
         if (sel.isEmpty) return
-        val clamped = scale.coerceIn(0.25f, 4.0f)
-        if (kotlin.math.abs(clamped - 1f) < 0.01f) return
+        val sx = scaleX.coerceIn(0.15f, 6.0f)
+        val sy = scaleY.coerceIn(0.15f, 6.0f)
+        if (kotlin.math.abs(sx - 1f) < 0.01f && kotlin.math.abs(sy - 1f) < 0.01f) return
         val scaledRegion = sel.regionBounds?.let { r ->
             RectBounds(
-                left = pivotX + (r.left - pivotX) * clamped,
-                top = pivotY + (r.top - pivotY) * clamped,
-                right = pivotX + (r.right - pivotX) * clamped,
-                bottom = pivotY + (r.bottom - pivotY) * clamped
+                left = pivotX + (r.left - pivotX) * sx,
+                top = pivotY + (r.top - pivotY) * sy,
+                right = pivotX + (r.right - pivotX) * sx,
+                bottom = pivotY + (r.bottom - pivotY) * sy
             )
         }
+        val uniformAvg = (sx + sy) * 0.5f
         if (sel.hasElements) {
             mutateCurrentPage("投げ縄リサイズ") { page ->
                 page.copy(
-                    strokes = page.strokes.map { s -> if (s.id in sel.strokeIds) s.scaled(pivotX, pivotY, clamped) else s },
-                    images = page.images.map { img -> if (img.id in sel.imageIds) img.scaled(pivotX, pivotY, clamped) else img },
-                    textBoxes = page.textBoxes.map { tb -> if (tb.id in sel.textBoxIds) tb.scaled(pivotX, pivotY, clamped) else tb }
+                    strokes = page.strokes.map { s ->
+                        if (s.id in sel.strokeIds) s.scaledXY(pivotX, pivotY, sx, sy, preserveStrokeWidth) else s
+                    },
+                    images = page.images.map { img ->
+                        if (img.id in sel.imageIds) img.scaled(pivotX, pivotY, uniformAvg) else img
+                    },
+                    textBoxes = page.textBoxes.map { tb ->
+                        if (tb.id in sel.textBoxIds) tb.scaled(pivotX, pivotY, uniformAvg) else tb
+                    }
                 )
             }
             val page = _uiState.value.currentPage ?: return
@@ -1141,6 +1166,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         scope: ExportScope,
         action: ExportAction,
         includePaperBackground: Boolean,
+        selectedPageIndices: Set<Int> = emptySet(),
         onResult: (ExportResult) -> Unit
     ) {
         val state = _uiState.value
@@ -1154,12 +1180,87 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
                 scope = scope,
                 action = action,
                 lassoSelection = if (scope == ExportScope.LASSO_SELECTION) state.lassoSelection else null,
+                selectedPageIndices = selectedPageIndices,
                 includePaperBackground = includePaperBackground
             )
             _uiState.update { it.copy(isExporting = false) }
             showBanner(result.message)
             onResult(result)
         }
+    }
+
+    // ---- Batch Page Operations (Sidebar Multi-Select) ----
+
+    fun duplicatePages(indices: Set<Int>) {
+        val nb = _uiState.value.currentNotebook ?: return
+        val sorted = indices.filter { it in nb.pages.indices }.sorted()
+        if (sorted.isEmpty()) return
+        val copies = sorted.map { idx ->
+            val src = nb.pages[idx]
+            src.copy(
+                id = UUID.randomUUID().toString(),
+                strokes = src.strokes.map { it.copy(id = UUID.randomUUID().toString()) },
+                images = src.images.map { it.copy(id = UUID.randomUUID().toString()) },
+                textBoxes = src.textBoxes.map { it.copy(id = UUID.randomUUID().toString()) },
+                maskTapes = src.maskTapes.map { it.copy(id = UUID.randomUUID().toString()) }
+            )
+        }
+        val insertAt = (sorted.last() + 1).coerceAtMost(nb.pages.size)
+        val newPages = nb.pages.toMutableList().apply { addAll(insertAt, copies) }
+        val updated = nb.copy(pages = newPages, updatedAt = System.currentTimeMillis())
+        _uiState.update { it.copy(currentNotebook = updated, currentPageIndex = insertAt) }
+        loadCurrentPagePdfBitmap()
+        viewModelScope.launch {
+            repository.saveNotebook(updated)
+            refreshNotebooks()
+        }
+        showBanner("${copies.size}ページをコピーしました")
+    }
+
+    fun rotatePages90(indices: Set<Int>) {
+        val nb = _uiState.value.currentNotebook ?: return
+        val valid = indices.filter { it in nb.pages.indices }.toSet()
+        if (valid.isEmpty()) return
+        val newPages = nb.pages.mapIndexed { idx, p ->
+            if (idx in valid) p.rotated90Clockwise() else p
+        }
+        val updated = nb.copy(pages = newPages, updatedAt = System.currentTimeMillis())
+        _uiState.update { it.copy(currentNotebook = updated) }
+        viewModelScope.launch {
+            repository.saveNotebook(updated)
+            refreshNotebooks()
+        }
+        showBanner("${valid.size}ページを90°回転しました")
+    }
+
+    fun deletePages(indices: Set<Int>) {
+        val nb = _uiState.value.currentNotebook ?: return
+        val valid = indices.filter { it in nb.pages.indices }.toSet()
+        if (valid.isEmpty()) return
+        if (valid.size >= nb.pages.size) {
+            showBanner("最低1ページは残す必要があります")
+            return
+        }
+        val newPages = nb.pages.filterIndexed { idx, _ -> idx !in valid }
+        val newCurIdx = _uiState.value.currentPageIndex.coerceIn(0, newPages.lastIndex)
+        val updated = nb.copy(pages = newPages, updatedAt = System.currentTimeMillis())
+        undoHistory.clear()
+        _uiState.update {
+            it.copy(
+                currentNotebook = updated,
+                currentPageIndex = newCurIdx,
+                currentPdfBitmap = null,
+                lassoSelection = LassoSelection(),
+                canUndo = false,
+                canRedo = false
+            )
+        }
+        loadCurrentPagePdfBitmap()
+        viewModelScope.launch {
+            repository.saveNotebook(updated)
+            refreshNotebooks()
+        }
+        showBanner("${valid.size}ページを削除しました")
     }
 
     // ---- Lifecycle Autosave, TextBox Edit/Delete, Notebook Duplicate ----

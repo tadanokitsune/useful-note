@@ -43,6 +43,7 @@ interface NoteCanvasCallbacks {
     fun onLassoRectCompleted(rect: RectBounds)
     fun onSelectionMoved(dx: Float, dy: Float)
     fun onSelectionScaled(pivotX: Float, pivotY: Float, scale: Float)
+    fun onSelectionScaledXY(pivotX: Float, pivotY: Float, scaleX: Float, scaleY: Float, preserveStrokeWidth: Boolean)
     fun onSelectionRotated(pivotX: Float, pivotY: Float, angleDeg: Float)
     fun onSelectionCleared()
     fun onShapeSnappedFeedback(labelJa: String)
@@ -104,6 +105,9 @@ class NoteCanvasView(context: Context) : View(context) {
             selectionDragOffsetX = 0f
             selectionDragOffsetY = 0f
             selectionScale = 1f
+            selectionScaleX = 1f
+            selectionScaleY = 1f
+            activeResizeAxis = ResizeAxis.NONE
             selectionRotationDeg = 0f
             isResizingSelection = false
             isRotatingSelection = false
@@ -210,12 +214,33 @@ class NoteCanvasView(context: Context) : View(context) {
     private var selectionDragStartY = 0f
     private var selectionDragOffsetX = 0f
     private var selectionDragOffsetY = 0f
+    private enum class ResizeAxis { NONE, UNIFORM, LEFT, RIGHT, TOP, BOTTOM }
+
     private var selectionScale = 1f
+    private var selectionScaleX = 1f
+    private var selectionScaleY = 1f
+    private var activeResizeAxis = ResizeAxis.NONE
+    private var resizeOrigWidth = 1f
+    private var resizeOrigHeight = 1f
     private var selectionRotationDeg = 0f
     private var rotateStartAngleDeg = 0f
     private var selectionPivotX = 0f
     private var selectionPivotY = 0f
     private var resizeStartDist = 1f
+
+    // Tap-on-text-characters candidate when using non-TEXT tools (PEN, HIGHLIGHTER, HAND)
+    private var tapCandidateTextBox: com.usefulnote.app.model.TextBoxItem? = null
+    private var tapDownViewX = 0f
+    private var tapDownViewY = 0f
+    private var tapDownTimeMs = 0L
+
+    private fun isRectangleOnlySelection(): Boolean {
+        if (lassoSelection.isEmpty) return false
+        if (lassoSelection.imageIds.isNotEmpty() || lassoSelection.textBoxIds.isNotEmpty()) return false
+        if (lassoSelection.strokeIds.isEmpty()) return false
+        val selectedStrokes = page.strokes.filter { it.id in lassoSelection.strokeIds }
+        return selectedStrokes.isNotEmpty() && selectedStrokes.all { it.isRectangleStroke() }
+    }
 
     // Zoom target box drag & width resize state
     private var isDraggingZoomTarget = false
@@ -377,6 +402,8 @@ class NoteCanvasView(context: Context) : View(context) {
             selectionOffsetX = selectionDragOffsetX,
             selectionOffsetY = selectionDragOffsetY,
             selectionScale = selectionScale,
+            selectionScaleX = selectionScaleX,
+            selectionScaleY = selectionScaleY,
             selectionRotationDeg = selectionRotationDeg,
             selectionPivotX = selectionPivotX,
             selectionPivotY = selectionPivotY,
@@ -424,14 +451,14 @@ class NoteCanvasView(context: Context) : View(context) {
             canvas.drawRect(r, lassoPaint)
         }
 
-        // Current lasso selection bounding box + 4 corner resize handles + top rotation handle
+        // Current lasso selection bounding box + 4 corner resize handles (+ 4 edge handles for rectangle-only) + top rotation handle
         lassoSelection.bounds?.let { b ->
             val rect = if (isResizingSelection) {
                 RectF(
-                    selectionPivotX + (b.left - selectionPivotX) * selectionScale,
-                    selectionPivotY + (b.top - selectionPivotY) * selectionScale,
-                    selectionPivotX + (b.right - selectionPivotX) * selectionScale,
-                    selectionPivotY + (b.bottom - selectionPivotY) * selectionScale
+                    selectionPivotX + (b.left - selectionPivotX) * selectionScaleX,
+                    selectionPivotY + (b.top - selectionPivotY) * selectionScaleY,
+                    selectionPivotX + (b.right - selectionPivotX) * selectionScaleX,
+                    selectionPivotY + (b.bottom - selectionPivotY) * selectionScaleY
                 )
             } else {
                 RectF(
@@ -467,6 +494,22 @@ class NoteCanvasView(context: Context) : View(context) {
                 }
             }
 
+            // 4 edge midpoint pill handles ONLY when selection consists exclusively of rectangle(s) (incl. double-rect)
+            if (isRectangleOnlySelection()) {
+                val pillLong = (16f / zoomScale).coerceIn(6f, 28f)
+                val pillShort = (6.5f / zoomScale).coerceIn(2.5f, 11f)
+                val edgeRects = listOf(
+                    RectF(rect.centerX() - pillLong * 0.5f, rect.top - pillShort * 0.5f, rect.centerX() + pillLong * 0.5f, rect.top + pillShort * 0.5f),
+                    RectF(rect.centerX() - pillLong * 0.5f, rect.bottom - pillShort * 0.5f, rect.centerX() + pillLong * 0.5f, rect.bottom + pillShort * 0.5f),
+                    RectF(rect.left - pillShort * 0.5f, rect.centerY() - pillLong * 0.5f, rect.left + pillShort * 0.5f, rect.centerY() + pillLong * 0.5f),
+                    RectF(rect.right - pillShort * 0.5f, rect.centerY() - pillLong * 0.5f, rect.right + pillShort * 0.5f, rect.centerY() + pillLong * 0.5f)
+                )
+                edgeRects.forEach { er ->
+                    canvas.drawRoundRect(er, pillShort * 0.5f, pillShort * 0.5f, handleAccentFillPaint)
+                    canvas.drawRoundRect(er, pillShort * 0.5f, pillShort * 0.5f, handleStrokePaint)
+                }
+            }
+
             // Rotation handle above top-center (only when elements are selected)
             if (lassoSelection.hasElements) {
                 val stemLen = (24f / zoomScale).coerceIn(10f, 38f)
@@ -479,10 +522,13 @@ class NoteCanvasView(context: Context) : View(context) {
             canvas.restore()
 
             if (isResizingSelection || isRotatingSelection) {
-                val label = if (isRotatingSelection) {
-                    "${selectionRotationDeg.toInt()}°"
-                } else {
-                    "${(selectionScale * 100).toInt()}%"
+                val label = when {
+                    isRotatingSelection -> "${selectionRotationDeg.toInt()}°"
+                    activeResizeAxis == ResizeAxis.LEFT || activeResizeAxis == ResizeAxis.RIGHT ->
+                        "横 ${(selectionScaleX * 100).toInt()}%"
+                    activeResizeAxis == ResizeAxis.TOP || activeResizeAxis == ResizeAxis.BOTTOM ->
+                        "縦 ${(selectionScaleY * 100).toInt()}%"
+                    else -> "${(selectionScaleX * 100).toInt()}%"
                 }
                 scaleBadgeTextPaint.textSize = (13f / zoomScale).coerceIn(6f, 22f)
                 val bw = (52f / zoomScale)
@@ -826,6 +872,11 @@ class NoteCanvasView(context: Context) : View(context) {
 
                 when (activeTool) {
                     ActiveTool.PEN, ActiveTool.HIGHLIGHTER -> {
+                        val hitText = page.textBoxes.lastOrNull { it.tightTextBounds().expanded(3f).contains(px, py) }
+                        tapCandidateTextBox = hitText
+                        tapDownViewX = event.x
+                        tapDownViewY = event.y
+                        tapDownTimeMs = event.eventTime
                         startDrawing(event, isStylus)
                     }
                     ActiveTool.LASER -> {
@@ -842,7 +893,7 @@ class NoteCanvasView(context: Context) : View(context) {
                         invalidate()
                     }
                     ActiveTool.TEXT -> {
-                        val hitText = page.textBoxes.lastOrNull { it.bounds().expanded(8f).contains(px, py) }
+                        val hitText = page.textBoxes.lastOrNull { it.tightTextBounds().expanded(4f).contains(px, py) }
                         if (hitText != null) {
                             callbacks?.onTextBoxSelected(hitText)
                         } else {
@@ -865,6 +916,11 @@ class NoteCanvasView(context: Context) : View(context) {
                     }
                     ActiveTool.LASSO -> {
                         val bounds = lassoSelection.bounds
+                        val edgeHit = if (!lassoSelection.isEmpty && bounds != null && isRectangleOnlySelection()) {
+                            hitRectEdgeHandle(px, py, bounds)
+                        } else {
+                            ResizeAxis.NONE
+                        }
                         if (!lassoSelection.isEmpty && bounds != null && isNearRotationHandle(px, py, bounds)) {
                             isRotatingSelection = true
                             selectionPivotX = bounds.centerX
@@ -875,10 +931,31 @@ class NoteCanvasView(context: Context) : View(context) {
                             selectionRotationDeg = 0f
                         } else if (!lassoSelection.isEmpty && bounds != null && isNearAnyCornerHandle(px, py, bounds)) {
                             isResizingSelection = true
+                            activeResizeAxis = ResizeAxis.UNIFORM
                             selectionPivotX = bounds.centerX
                             selectionPivotY = bounds.centerY
                             resizeStartDist = hypot(px - selectionPivotX, py - selectionPivotY).coerceAtLeast(8f)
                             selectionScale = 1f
+                            selectionScaleX = 1f
+                            selectionScaleY = 1f
+                        } else if (edgeHit != ResizeAxis.NONE && bounds != null) {
+                            isResizingSelection = true
+                            activeResizeAxis = edgeHit
+                            resizeOrigWidth = bounds.width.coerceAtLeast(8f)
+                            resizeOrigHeight = bounds.height.coerceAtLeast(8f)
+                            selectionPivotX = when (edgeHit) {
+                                ResizeAxis.LEFT -> bounds.right
+                                ResizeAxis.RIGHT -> bounds.left
+                                else -> bounds.centerX
+                            }
+                            selectionPivotY = when (edgeHit) {
+                                ResizeAxis.TOP -> bounds.bottom
+                                ResizeAxis.BOTTOM -> bounds.top
+                                else -> bounds.centerY
+                            }
+                            selectionScale = 1f
+                            selectionScaleX = 1f
+                            selectionScaleY = 1f
                         } else if (!lassoSelection.isEmpty && bounds != null && bounds.contains(px, py)) {
                             isDraggingSelection = true
                             selectionDragStartX = px
@@ -990,8 +1067,35 @@ class NoteCanvasView(context: Context) : View(context) {
                         invalidate()
                     }
                     isResizingSelection -> {
-                        val curDist = hypot(px - selectionPivotX, py - selectionPivotY).coerceAtLeast(4f)
-                        selectionScale = (curDist / resizeStartDist).coerceIn(0.25f, 4.0f)
+                        when (activeResizeAxis) {
+                            ResizeAxis.LEFT -> {
+                                val newW = (selectionPivotX - px).coerceAtLeast(10f)
+                                selectionScaleX = (newW / resizeOrigWidth).coerceIn(0.15f, 6.0f)
+                                selectionScaleY = 1f
+                            }
+                            ResizeAxis.RIGHT -> {
+                                val newW = (px - selectionPivotX).coerceAtLeast(10f)
+                                selectionScaleX = (newW / resizeOrigWidth).coerceIn(0.15f, 6.0f)
+                                selectionScaleY = 1f
+                            }
+                            ResizeAxis.TOP -> {
+                                val newH = (selectionPivotY - py).coerceAtLeast(10f)
+                                selectionScaleX = 1f
+                                selectionScaleY = (newH / resizeOrigHeight).coerceIn(0.15f, 6.0f)
+                            }
+                            ResizeAxis.BOTTOM -> {
+                                val newH = (py - selectionPivotY).coerceAtLeast(10f)
+                                selectionScaleX = 1f
+                                selectionScaleY = (newH / resizeOrigHeight).coerceIn(0.15f, 6.0f)
+                            }
+                            else -> {
+                                val curDist = hypot(px - selectionPivotX, py - selectionPivotY).coerceAtLeast(4f)
+                                val s = (curDist / resizeStartDist).coerceIn(0.25f, 4.0f)
+                                selectionScale = s
+                                selectionScaleX = s
+                                selectionScaleY = s
+                            }
+                        }
                         invalidate()
                     }
                     isDraggingSelection -> {
@@ -1024,7 +1128,22 @@ class NoteCanvasView(context: Context) : View(context) {
                     return true
                 }
                 if (isDrawing) {
-                    finishDrawing()
+                    val tapTb = tapCandidateTextBox
+                    tapCandidateTextBox = null
+                    val tapDist = hypot(event.x - tapDownViewX, event.y - tapDownViewY)
+                    val tapDur = event.eventTime - tapDownTimeMs
+                    if (tapTb != null && event.actionMasked == MotionEvent.ACTION_UP && tapDist < 12f && tapDur < 260L) {
+                        isDrawing = false
+                        activeStroke = null
+                        stabilizer = null
+                        snappedShape = null
+                        invalidate()
+                        callbacks?.onTextBoxSelected(tapTb)
+                    } else {
+                        finishDrawing()
+                    }
+                } else {
+                    tapCandidateTextBox = null
                 }
                 if (isLaserActive) {
                     isLaserActive = false
@@ -1057,10 +1176,21 @@ class NoteCanvasView(context: Context) : View(context) {
                 }
                 if (isResizingSelection) {
                     isResizingSelection = false
-                    val committedScale = selectionScale
+                    val committedSX = selectionScaleX
+                    val committedSY = selectionScaleY
+                    val preserveWidth = isRectangleOnlySelection()
                     selectionScale = 1f
-                    if (kotlin.math.abs(committedScale - 1f) > 0.015f) {
-                        callbacks?.onSelectionScaled(selectionPivotX, selectionPivotY, committedScale)
+                    selectionScaleX = 1f
+                    selectionScaleY = 1f
+                    activeResizeAxis = ResizeAxis.NONE
+                    if (kotlin.math.abs(committedSX - 1f) > 0.015f || kotlin.math.abs(committedSY - 1f) > 0.015f) {
+                        callbacks?.onSelectionScaledXY(
+                            selectionPivotX,
+                            selectionPivotY,
+                            committedSX,
+                            committedSY,
+                            preserveWidth
+                        )
                     }
                     invalidate()
                 }
@@ -1108,12 +1238,22 @@ class NoteCanvasView(context: Context) : View(context) {
                 val hitTape = page.maskTapes.lastOrNull { it.bounds().expanded(6f).contains(px, py) }
                 val zr = zoomBoxTargetRect
                 if (hitTape != null) {
+                    tapCandidateTextBox = null
                     callbacks?.onMaskTapeToggle(hitTape.id)
                 } else if (zr != null && isNearZoomTargetBox(px, py, zr)) {
+                    tapCandidateTextBox = null
                     isDraggingZoomTarget = true
                     zoomDragLastX = px
                     zoomDragLastY = py
                 } else {
+                    tapCandidateTextBox = if (!isReadOnlyMode) {
+                        page.textBoxes.lastOrNull { it.tightTextBounds().expanded(3f).contains(px, py) }
+                    } else {
+                        null
+                    }
+                    tapDownViewX = event.x
+                    tapDownViewY = event.y
+                    tapDownTimeMs = event.eventTime
                     lastPanFocusX = event.x
                     lastPanFocusY = event.y
                 }
@@ -1141,7 +1281,27 @@ class NoteCanvasView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 isDraggingZoomTarget = false
+                val tapTb = tapCandidateTextBox
+                tapCandidateTextBox = null
+                if (tapTb != null && event.actionMasked == MotionEvent.ACTION_UP) {
+                    val dist = hypot(event.x - tapDownViewX, event.y - tapDownViewY)
+                    val dur = event.eventTime - tapDownTimeMs
+                    if (dist < 12f && dur < 260L) {
+                        callbacks?.onTextBoxSelected(tapTb)
+                    }
+                }
             }
+        }
+    }
+
+    private fun hitRectEdgeHandle(px: Float, py: Float, bounds: RectBounds): ResizeAxis {
+        val hitR = (20f / zoomScale).coerceIn(10f, 34f)
+        return when {
+            hypot(px - bounds.centerX, py - bounds.top) <= hitR -> ResizeAxis.TOP
+            hypot(px - bounds.centerX, py - bounds.bottom) <= hitR -> ResizeAxis.BOTTOM
+            hypot(px - bounds.left, py - bounds.centerY) <= hitR -> ResizeAxis.LEFT
+            hypot(px - bounds.right, py - bounds.centerY) <= hitR -> ResizeAxis.RIGHT
+            else -> ResizeAxis.NONE
         }
     }
 

@@ -168,6 +168,7 @@ fun EditorScreen(
     onSelectLassoMode: (LassoMode) -> Unit,
     onSelectionMoved: (Float, Float) -> Unit,
     onSelectionScaled: (Float, Float, Float) -> Unit,
+    onSelectionScaledXY: (Float, Float, Float, Float, Boolean) -> Unit = { _, _, _, _, _ -> },
     onSelectionRotated: (Float, Float, Float) -> Unit,
     onQuickScaleSelection: (Float) -> Unit,
     onRecolorSelection: (Int) -> Unit,
@@ -175,6 +176,9 @@ fun EditorScreen(
     onSelectionCleared: () -> Unit,
     onDuplicateSelection: () -> Unit,
     onDeleteSelection: () -> Unit,
+    onDuplicateSelectedPages: (Set<Int>) -> Unit = {},
+    onRotateSelectedPages: (Set<Int>) -> Unit = {},
+    onDeleteSelectedPages: (Set<Int>) -> Unit = {},
     onAddTextBox: (String, Float, Float, Float, Int) -> Unit,
     onUpdateTextBox: (String, String, Float, Int) -> Unit = { _, _, _, _ -> },
     onDeleteTextBox: (String) -> Unit = {},
@@ -185,7 +189,7 @@ fun EditorScreen(
     onPasteImageFromClipboard: () -> Unit,
     onShapeSnappedFeedback: (String) -> Unit,
     onDismissBanner: () -> Unit,
-    onExport: (ExportFormat, ExportScope, ExportAction, Boolean) -> Unit
+    onExport: (ExportFormat, ExportScope, ExportAction, Boolean, Set<Int>) -> Unit
 ) {
     val notebook = state.currentNotebook ?: return
     val page = state.currentPage ?: return
@@ -194,6 +198,7 @@ fun EditorScreen(
     var penSheetInitialTab by remember { mutableIntStateOf(0) }
     var showExportDialog by remember { mutableStateOf(false) }
     var showPageManager by remember { mutableStateOf(false) }
+    var showPageSidebar by remember { mutableStateOf(false) }
     var showRecolorDialog by remember { mutableStateOf(false) }
     var pendingTextTap by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var editingTextBox by remember { mutableStateOf<com.usefulnote.app.model.TextBoxItem?>(null) }
@@ -207,6 +212,7 @@ fun EditorScreen(
     var canvasZoomPercent by remember { mutableIntStateOf(100) }
     var exportInitialScope by remember { mutableStateOf(ExportScope.CURRENT_PAGE) }
     var exportInitialFormat by remember { mutableStateOf(ExportFormat.PDF) }
+    var exportSelectedPageIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var showPasteMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.statusBanner) {
@@ -227,6 +233,13 @@ fun EditorScreen(
             override fun onSelectionMoved(dx: Float, dy: Float) = onSelectionMoved(dx, dy)
             override fun onSelectionScaled(pivotX: Float, pivotY: Float, scale: Float) =
                 onSelectionScaled(pivotX, pivotY, scale)
+            override fun onSelectionScaledXY(
+                pivotX: Float,
+                pivotY: Float,
+                scaleX: Float,
+                scaleY: Float,
+                preserveStrokeWidth: Boolean
+            ) = onSelectionScaledXY(pivotX, pivotY, scaleX, scaleY, preserveStrokeWidth)
             override fun onSelectionRotated(pivotX: Float, pivotY: Float, angleDeg: Float) =
                 onSelectionRotated(pivotX, pivotY, angleDeg)
             override fun onSelectionCleared() = onSelectionCleared()
@@ -236,6 +249,7 @@ fun EditorScreen(
                 pendingTextTap = pageX to pageY
             }
             override fun onTextBoxSelected(textBox: com.usefulnote.app.model.TextBoxItem) {
+                onSetActiveTool(ActiveTool.TEXT)
                 editingTextBox = textBox
             }
             override fun onMaskTapeCreated(rect: RectBounds) = onMaskTapeCreated(rect)
@@ -560,12 +574,17 @@ fun EditorScreen(
                                 }
                                 Row(
                                     modifier = Modifier
-                                        .clickable { showPageManager = true }
+                                        .clickable { showPageSidebar = !showPageSidebar }
                                         .padding(horizontal = 4.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Icon(Icons.Default.Layers, contentDescription = "ページ管理", modifier = Modifier.size(13.dp))
+                                    Icon(
+                                        Icons.Default.Layers,
+                                        contentDescription = "ページ一覧サイドバー",
+                                        tint = if (showPageSidebar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(13.dp)
+                                    )
                                     Text(
                                         text = "${state.currentPageIndex + 1}/${notebook.pages.size}",
                                         style = MaterialTheme.typography.labelMedium
@@ -704,6 +723,37 @@ fun EditorScreen(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                // Left-docked Page List Sidebar (long-press any page for multi-select Export/Copy/Rotate/Delete)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showPageSidebar && !isFullscreen,
+                    enter = androidx.compose.animation.slideInHorizontally { -it },
+                    exit = androidx.compose.animation.slideOutHorizontally { -it },
+                    modifier = Modifier.align(Alignment.CenterStart)
+                ) {
+                    PageSidebar(
+                        notebook = notebook,
+                        currentPageIndex = state.currentPageIndex,
+                        imageProvider = imageProvider,
+                        pdfThumbnailLoader = pdfThumbnailLoader,
+                        onSelectPage = onSelectPage,
+                        onAddPage = onAddPage,
+                        onOpenFullPageManager = {
+                            showPageSidebar = false
+                            showPageManager = true
+                        },
+                        onExportSelectedPages = { indices ->
+                            exportSelectedPageIndices = indices
+                            exportInitialScope = ExportScope.SELECTED_PAGES
+                            exportInitialFormat = ExportFormat.PDF
+                            showExportDialog = true
+                        },
+                        onDuplicateSelectedPages = onDuplicateSelectedPages,
+                        onRotateSelectedPages = onRotateSelectedPages,
+                        onDeleteSelectedPages = onDeleteSelectedPages,
+                        onClose = { showPageSidebar = false }
+                    )
+                }
 
                 // Floating Read-Only Mode pill (tap to resume editing)
                 androidx.compose.animation.AnimatedVisibility(
@@ -1015,6 +1065,7 @@ fun EditorScreen(
     if (showExportDialog) {
         ExportDialog(
             hasLassoSelection = !state.lassoSelection.isEmpty,
+            selectedPageCount = exportSelectedPageIndices.size,
             initialScope = exportInitialScope,
             initialFormat = exportInitialFormat,
             pageCount = notebook.pages.size,
@@ -1022,7 +1073,7 @@ fun EditorScreen(
             onDismiss = { showExportDialog = false },
             onExecuteExport = { fmt, scope, action, includeBg ->
                 showExportDialog = false
-                onExport(fmt, scope, action, includeBg)
+                onExport(fmt, scope, action, includeBg, exportSelectedPageIndices)
             }
         )
     }

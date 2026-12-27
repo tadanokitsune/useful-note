@@ -36,6 +36,7 @@ import com.usefulnote.app.data.ExportScope
 @Composable
 fun ExportDialog(
     hasLassoSelection: Boolean,
+    selectedPageCount: Int = 0,
     initialScope: ExportScope = ExportScope.CURRENT_PAGE,
     initialFormat: ExportFormat = ExportFormat.PDF,
     pageCount: Int,
@@ -81,6 +82,13 @@ fun ExportDialog(
                                 label = { Text("全${pageCount}ページ") }
                             )
                         }
+                    }
+                    if (selectedPageCount > 0) {
+                        FilterChip(
+                            selected = scope == ExportScope.SELECTED_PAGES,
+                            onClick = { scope = ExportScope.SELECTED_PAGES },
+                            label = { Text("選択中の${selectedPageCount}ページ") }
+                        )
                     }
                     if (hasLassoSelection) {
                         FilterChip(

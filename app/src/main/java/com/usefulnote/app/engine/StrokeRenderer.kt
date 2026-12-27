@@ -44,6 +44,8 @@ object StrokeRenderer {
         selectionOffsetX: Float = 0f,
         selectionOffsetY: Float = 0f,
         selectionScale: Float = 1f,
+        selectionScaleX: Float = selectionScale,
+        selectionScaleY: Float = selectionScale,
         selectionRotationDeg: Float = 0f,
         selectionPivotX: Float = 0f,
         selectionPivotY: Float = 0f,
@@ -59,7 +61,8 @@ object StrokeRenderer {
             drawWritingGuide(canvas, page.widthPt, page.heightPt, guideStyle, page.backgroundColor)
         }
 
-        val hasSelectionTransform = selectionScale != 1f ||
+        val hasSelectionTransform = selectionScaleX != 1f ||
+            selectionScaleY != 1f ||
             selectionRotationDeg != 0f ||
             selectionOffsetX != 0f ||
             selectionOffsetY != 0f
@@ -73,7 +76,7 @@ object StrokeRenderer {
             if (isSel && hasSelectionTransform) {
                 canvas.translate(selectionOffsetX, selectionOffsetY)
                 canvas.rotate(selectionRotationDeg, selectionPivotX, selectionPivotY)
-                canvas.scale(selectionScale, selectionScale, selectionPivotX, selectionPivotY)
+                canvas.scale(selectionScaleX, selectionScaleY, selectionPivotX, selectionPivotY)
             }
             if (img.rotationDeg != 0f) {
                 canvas.rotate(img.rotationDeg, img.x + img.width * 0.5f, img.y + img.height * 0.5f)
@@ -90,7 +93,7 @@ object StrokeRenderer {
                 canvas.save()
                 canvas.translate(selectionOffsetX, selectionOffsetY)
                 canvas.rotate(selectionRotationDeg, selectionPivotX, selectionPivotY)
-                canvas.scale(selectionScale, selectionScale, selectionPivotX, selectionPivotY)
+                canvas.scale(selectionScaleX, selectionScaleY, selectionPivotX, selectionPivotY)
                 drawStroke(canvas, stroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
                 canvas.restore()
             } else {
@@ -106,7 +109,7 @@ object StrokeRenderer {
                 canvas.save()
                 canvas.translate(selectionOffsetX, selectionOffsetY)
                 canvas.rotate(selectionRotationDeg, selectionPivotX, selectionPivotY)
-                canvas.scale(selectionScale, selectionScale, selectionPivotX, selectionPivotY)
+                canvas.scale(selectionScaleX, selectionScaleY, selectionPivotX, selectionPivotY)
                 drawStroke(canvas, stroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
                 canvas.restore()
             } else {
@@ -121,7 +124,7 @@ object StrokeRenderer {
             if (isSel && hasSelectionTransform) {
                 canvas.translate(selectionOffsetX, selectionOffsetY)
                 canvas.rotate(selectionRotationDeg, selectionPivotX, selectionPivotY)
-                canvas.scale(selectionScale, selectionScale, selectionPivotX, selectionPivotY)
+                canvas.scale(selectionScaleX, selectionScaleY, selectionPivotX, selectionPivotY)
             }
             drawTextBox(canvas, tb)
             canvas.restore()
@@ -206,9 +209,21 @@ object StrokeRenderer {
         canvas.drawRect(0f, 0f, page.widthPt, page.heightPt, bgPaint)
 
         if (pdfBackground != null) {
-            val dst = RectF(0f, 0f, page.widthPt, page.heightPt)
             val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawBitmap(pdfBackground, null, dst, bmpPaint)
+            val rot = ((page.rotationDeg % 360) + 360) % 360
+            if (rot == 0) {
+                val dst = RectF(0f, 0f, page.widthPt, page.heightPt)
+                canvas.drawBitmap(pdfBackground, null, dst, bmpPaint)
+            } else {
+                canvas.save()
+                canvas.translate(page.widthPt * 0.5f, page.heightPt * 0.5f)
+                canvas.rotate(rot.toFloat())
+                val drawW = if (rot == 90 || rot == 270) page.heightPt else page.widthPt
+                val drawH = if (rot == 90 || rot == 270) page.widthPt else page.heightPt
+                val dst = RectF(-drawW * 0.5f, -drawH * 0.5f, drawW * 0.5f, drawH * 0.5f)
+                canvas.drawBitmap(pdfBackground, null, dst, bmpPaint)
+                canvas.restore()
+            }
             return
         }
 

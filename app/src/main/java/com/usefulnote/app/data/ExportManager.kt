@@ -35,6 +35,7 @@ enum class ExportFormat(val labelJa: String, val mimeType: String, val extension
 
 enum class ExportScope(val labelJa: String) {
     CURRENT_PAGE("現在のページ"),
+    SELECTED_PAGES("選択したページ"),
     ALL_PAGES("すべてのページ"),
     LASSO_SELECTION("投げ縄選択範囲")
 }
@@ -70,6 +71,7 @@ class ExportManager(
         scope: ExportScope,
         action: ExportAction,
         lassoSelection: LassoSelection? = null,
+        selectedPageIndices: Set<Int> = emptySet(),
         includePaperBackground: Boolean = true
     ): ExportResult = withContext(Dispatchers.IO) {
         runCatching {
@@ -82,6 +84,13 @@ class ExportManager(
                 ExportFormat.PDF -> {
                     val pagesToExport = when (scope) {
                         ExportScope.ALL_PAGES -> notebook.pages
+                        ExportScope.SELECTED_PAGES -> {
+                            val chosen = selectedPageIndices
+                                .filter { it in notebook.pages.indices }
+                                .sorted()
+                                .map { notebook.pages[it] }
+                            if (chosen.isNotEmpty()) chosen else listOf(notebook.pages[currentPageIndex.coerceIn(notebook.pages.indices)])
+                        }
                         ExportScope.CURRENT_PAGE, ExportScope.LASSO_SELECTION ->
                             listOf(notebook.pages[currentPageIndex.coerceIn(notebook.pages.indices)])
                     }
@@ -89,7 +98,13 @@ class ExportManager(
                 }
 
                 ExportFormat.JPEG, ExportFormat.PNG -> {
-                    val page = notebook.pages[currentPageIndex.coerceIn(notebook.pages.indices)]
+                    val pageIdxForImage = if (scope == ExportScope.SELECTED_PAGES) {
+                        selectedPageIndices.filter { it in notebook.pages.indices }.minOrNull()
+                            ?: currentPageIndex.coerceIn(notebook.pages.indices)
+                    } else {
+                        currentPageIndex.coerceIn(notebook.pages.indices)
+                    }
+                    val page = notebook.pages[pageIdxForImage]
                     val bitmap = if (scope == ExportScope.LASSO_SELECTION && lassoSelection != null && !lassoSelection.isEmpty) {
                         val pdfFn = page.pdfFileName
                         val pdfIdx = page.pdfPageIndex
