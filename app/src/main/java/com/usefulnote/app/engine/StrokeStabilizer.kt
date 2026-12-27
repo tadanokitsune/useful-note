@@ -244,9 +244,8 @@ class StrokeStabilizer(
     private fun computeInitialWidth(point: StrokePoint): Float {
         return when (penType) {
             PenType.BALLPOINT, PenType.HIGHLIGHTER -> baseWidth
-            // Natural touch-down ("トンっ") instead of pinched sharp tip
-            PenType.FOUNTAIN -> baseWidth * 1.04f
-            PenType.BRUSH -> baseWidth * 1.12f
+            PenType.FOUNTAIN -> baseWidth * 1.0f
+            PenType.BRUSH -> baseWidth * 1.04f
             PenType.PENCIL -> baseWidth * 0.95f
         }
     }
@@ -269,13 +268,13 @@ class StrokeStabilizer(
             PenType.FOUNTAIN -> {
                 // Classic 35° calligraphy nib modulation + velocity feel
                 val nibAngle = (35.0 * PI / 180.0).toFloat()
-                val nibFactor = 0.66f + 0.48f * abs(sin(angle - nibAngle))
-                val speedMod = 0.84f + 0.32f * pressFactor
+                val nibFactor = 0.72f + 0.38f * abs(sin(angle - nibAngle))
+                val speedMod = 0.88f + 0.24f * pressFactor
                 baseWidth * (1f - dyn + dyn * nibFactor * speedMod)
             }
             PenType.BRUSH -> {
                 // Expressive calligraphy brush: slow/heavy = thick, fast/light = thin
-                val brushScale = 0.42f + 1.06f * pressFactor.pow(1.1f)
+                val brushScale = 0.48f + 0.92f * pressFactor.pow(1.1f)
                 baseWidth * (1f - dyn + dyn * brushScale)
             }
             PenType.PENCIL -> {
@@ -286,8 +285,8 @@ class StrokeStabilizer(
         }
 
         // Smooth width transitions to avoid abrupt bulges
-        val clamped = targetWidth.coerceIn(baseWidth * 0.30f, baseWidth * 1.65f)
-        return prevWidth * 0.65f + clamped * 0.35f
+        val clamped = targetWidth.coerceIn(baseWidth * 0.32f, baseWidth * 1.50f)
+        return prevWidth * 0.68f + clamped * 0.32f
     }
 
     private fun applyFinalWidths(points: List<StrokePoint>, haraiStrength: Float = 0f): List<StrokePoint> {
@@ -298,8 +297,8 @@ class StrokeStabilizer(
 
         val totalLen = polylineLength(points).coerceAtLeast(1f)
         var accLen = 0f
-        val result = ArrayList<StrokePoint>(points.size)
-        var prevW = computeInitialWidth(points.first())
+        val rawWidths = FloatArray(points.size)
+        var prevBaseW = computeInitialWidth(points.first())
 
         for (i in points.indices) {
             val p = points[i]
@@ -311,31 +310,22 @@ class StrokeStabilizer(
             val next = points[min(points.lastIndex, i + 1)]
             val angle = atan2(next.y - prev.y, next.x - prev.x)
             val dt = max(1L, p.timestamp - prev.timestamp).toFloat()
-            val vel = if (i == 0) 0.15f else hypot(p.x - prev.x, p.y - prev.y) / dt
+            val vel = if (i == 0) 0.22f else hypot(p.x - prev.x, p.y - prev.y) / dt
 
-            var w = computePointWidth(p.pressure, vel, angle, prevW, progress)
+            // Keep prevBaseW unboosted so entry/exit multipliers never compound across points
+            val baseW = computePointWidth(p.pressure, vel, angle, prevBaseW, progress)
+            prevBaseW = baseW
+            var w = baseW
 
-            // 1. Entry ("トンっ" rounded bulb -> gradual smooth taper into body):
-            //    Measured in physical arc length (pt) so proportions stay consistent on short & long strokes.
+            // 1. Subtle, smooth monotonic entry ("トンっ" rounded cap gently easing into body):
+            //    No exaggerated bulb — starts subtly fuller at the rounded cap and tapers smoothly (C1 cosine).
             if (penType == PenType.BRUSH || penType == PenType.FOUNTAIN) {
-                val peakBoost = if (penType == PenType.BRUSH) 0.34f else 0.22f
-                val startBoost = if (penType == PenType.BRUSH) 0.14f else 0.08f
-                val peakDist = min(totalLen * 0.14f, baseWidth * 0.65f).coerceAtLeast(0.5f)
-                val endDist = min(totalLen * 0.55f, baseWidth * 3.4f).coerceAtLeast(peakDist + 1.0f)
-
+                val entryBoost = if (penType == PenType.BRUSH) 0.16f else 0.08f
+                val endDist = min(totalLen * 0.40f, baseWidth * 2.8f).coerceAtLeast(1.2f)
                 if (accLen < endDist) {
-                    val mult = if (accLen <= peakDist) {
-                        // Smooth rounded swell from start cap outward to bulb peak
-                        val u = (accLen / peakDist).coerceIn(0f, 1f)
-                        val swellEase = sin(u * PI.toFloat() * 0.5f)
-                        1f + startBoost + (peakBoost - startBoost) * swellEase
-                    } else {
-                        // Gradual C1-continuous cosine ease from bulb peak down to 1.0x body width
-                        val u = ((accLen - peakDist) / (endDist - peakDist)).coerceIn(0f, 1f)
-                        val easeOut = 0.5f * (1f + cos(u * PI.toFloat()))
-                        1f + peakBoost * easeOut
-                    }
-                    w *= mult
+                    val u = (accLen / endDist).coerceIn(0f, 1f)
+                    val easeOut = 0.5f * (1f + cos(u * PI.toFloat()))
+                    w *= (1f + entryBoost * easeOut)
                 }
             }
 
@@ -347,7 +337,7 @@ class StrokeStabilizer(
                     else -> 0.06f
                 }
                 if (progress > 1f - exitSpan) {
-                    val t = ((1f - progress) / exitSpan).coerceIn(0f, 1f) // 1 at span start -> 0 at tip
+                    val t = ((1f - progress) / exitSpan).coerceIn(0f, 1f)
                     val targetMinEnd = when (penType) {
                         PenType.BRUSH -> 1f - (1f - 0.18f) * haraiStrength
                         PenType.FOUNTAIN -> 1f - (1f - 0.36f) * haraiStrength
@@ -356,23 +346,35 @@ class StrokeStabilizer(
                     w *= (targetMinEnd + (1f - targetMinEnd) * t.pow(0.85f))
                 }
             } else {
-                // Grounded "止め": keep full rounded width with a subtle brush rest swell
-                val tomeSpan = if (penType == PenType.BRUSH) 0.07f else 0.04f
+                // Grounded "止め": subtle rounded ink rest without bulge
+                val tomeSpan = if (penType == PenType.BRUSH) 0.06f else 0.04f
                 if (progress > 1f - tomeSpan) {
-                    val t = ((progress - (1f - tomeSpan)) / tomeSpan).coerceIn(0f, 1f) // 0 -> 1 at tip
+                    val t = ((progress - (1f - tomeSpan)) / tomeSpan).coerceIn(0f, 1f)
                     val swell = when (penType) {
-                        PenType.BRUSH -> 0.07f * sin(t * PI.toFloat() * 0.7f)
-                        PenType.FOUNTAIN -> 0.03f * sin(t * PI.toFloat() * 0.7f)
+                        PenType.BRUSH -> 0.04f * sin(t * PI.toFloat() * 0.7f)
+                        PenType.FOUNTAIN -> 0.02f * sin(t * PI.toFloat() * 0.7f)
                         else -> 0f
                     }
                     w *= (1f + swell)
                 }
             }
 
-            prevW = w
-            result.add(p.copy(width = w))
+            rawWidths[i] = w
         }
-        return result
+
+        // Smooth width contour across 2 light passes so start/end transitions are silky continuous
+        var smoothed = rawWidths
+        if (points.size >= 4) {
+            repeat(2) {
+                val next = smoothed.copyOf()
+                for (i in 1 until points.size - 1) {
+                    next[i] = smoothed[i - 1] * 0.22f + smoothed[i] * 0.56f + smoothed[i + 1] * 0.22f
+                }
+                smoothed = next
+            }
+        }
+
+        return points.mapIndexed { idx, pt -> pt.copy(width = smoothed[idx]) }
     }
 
     companion object {

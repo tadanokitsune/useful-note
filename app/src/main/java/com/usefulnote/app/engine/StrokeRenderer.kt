@@ -742,8 +742,10 @@ object StrokeRenderer {
         var lastNy = 1f
 
         for (i in 0 until n) {
-            val prev = pts[max(0, i - 1)]
-            val next = pts[min(n - 1, i + 1)]
+            val prevIdx = if (i == n - 1) max(0, n - 3) else max(0, i - 1)
+            val nextIdx = if (i == 0) min(n - 1, 2) else min(n - 1, i + 1)
+            val prev = pts[prevIdx]
+            val next = pts[nextIdx]
             val tx = next.x - prev.x
             val ty = next.y - prev.y
             val len = hypot(tx, ty)
