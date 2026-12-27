@@ -103,6 +103,8 @@ class MainActivity : ComponentActivity() {
                         onEraseAt = { x, y, r, m -> viewModel.eraseAt(x, y, r, m) },
                         onEraseFinished = { viewModel.finishEraseGesture() },
                         onLassoCompleted = { viewModel.completeLassoPolygon(it) },
+                        onLassoRectCompleted = { viewModel.completeLassoRect(it) },
+                        onSelectLassoMode = { viewModel.setLassoMode(it) },
                         onSelectionMoved = { dx, dy -> viewModel.moveLassoSelection(dx, dy) },
                         onSelectionScaled = { px, py, s -> viewModel.scaleLassoSelection(px, py, s) },
                         onQuickScaleSelection = { factor -> viewModel.scaleLassoSelectionByFactor(factor) },

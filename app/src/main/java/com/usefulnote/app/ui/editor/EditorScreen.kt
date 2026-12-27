@@ -113,6 +113,8 @@ fun EditorScreen(
     onEraseAt: (Float, Float, Float, EraserMode) -> Unit,
     onEraseFinished: () -> Unit,
     onLassoCompleted: (List<Pair<Float, Float>>) -> Unit,
+    onLassoRectCompleted: (RectBounds) -> Unit,
+    onSelectLassoMode: (com.usefulnote.app.model.LassoMode) -> Unit,
     onSelectionMoved: (Float, Float) -> Unit,
     onSelectionScaled: (Float, Float, Float) -> Unit,
     onQuickScaleSelection: (Float) -> Unit,
@@ -150,6 +152,7 @@ fun EditorScreen(
                 onEraseAt(pageX, pageY, radiusPt, mode)
             override fun onEraseGestureFinished() = onEraseFinished()
             override fun onLassoCompleted(polygon: List<Pair<Float, Float>>) = onLassoCompleted(polygon)
+            override fun onLassoRectCompleted(rect: RectBounds) = onLassoRectCompleted(rect)
             override fun onSelectionMoved(dx: Float, dy: Float) = onSelectionMoved(dx, dy)
             override fun onSelectionScaled(pivotX: Float, pivotY: Float, scale: Float) =
                 onSelectionScaled(pivotX, pivotY, scale)
@@ -297,10 +300,41 @@ fun EditorScreen(
                     )
                     ToolChipButton(
                         icon = Icons.Default.Crop,
-                        label = "投げ縄",
+                        label = state.lassoMode.labelJa,
                         selected = state.activeTool == ActiveTool.LASSO,
-                        onClick = { onSetActiveTool(ActiveTool.LASSO) }
+                        onClick = {
+                            if (state.activeTool == ActiveTool.LASSO) {
+                                val next = if (state.lassoMode == com.usefulnote.app.model.LassoMode.FREEHAND) {
+                                    com.usefulnote.app.model.LassoMode.RECTANGLE
+                                } else {
+                                    com.usefulnote.app.model.LassoMode.FREEHAND
+                                }
+                                onSelectLassoMode(next)
+                            } else {
+                                onSetActiveTool(ActiveTool.LASSO)
+                            }
+                        }
                     )
+                    if (state.activeTool == ActiveTool.LASSO) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.clickable {
+                                val next = if (state.lassoMode == com.usefulnote.app.model.LassoMode.FREEHAND) {
+                                    com.usefulnote.app.model.LassoMode.RECTANGLE
+                                } else {
+                                    com.usefulnote.app.model.LassoMode.FREEHAND
+                                }
+                                onSelectLassoMode(next)
+                            }
+                        ) {
+                            Text(
+                                text = if (state.lassoMode == com.usefulnote.app.model.LassoMode.FREEHAND) "→四角に切替" else "→自由に切替",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                     ToolChipButton(
                         icon = Icons.Default.PanTool,
                         label = "移動",
@@ -433,6 +467,7 @@ fun EditorScreen(
                         view.pdfBackground = state.currentPdfBitmap
                         view.imageProvider = imageProvider
                         view.activeTool = state.activeTool
+                        view.lassoMode = state.lassoMode
                         view.penSettings = state.penSettings
                         view.highlighterSettings = state.highlighterSettings
                         view.eraserMode = state.eraserMode
@@ -542,6 +577,7 @@ fun EditorScreen(
                     inputMode = state.preferences.inputMode,
                     stabilizationConfig = state.preferences.stabilization,
                     holdToSnapEnabled = state.preferences.holdToSnapEnabled,
+                    writingGuideStyle = state.writingGuideStyle,
                     autoAdvanceEnabled = state.zoomBoxAutoAdvance,
                     zoomLevelLabel = state.zoomBoxLevelLabel,
                     onToggleAutoAdvance = onToggleZoomAutoAdvance,
@@ -550,6 +586,7 @@ fun EditorScreen(
                     onStepRight = onZoomStepRight,
                     onNewLine = onZoomNewLine,
                     onClose = onToggleZoomBox,
+                    onTargetRectChanged = onZoomTargetMoved,
                     onStrokeCompleted = onStrokeCompleted,
                     onEraseAt = onEraseAt,
                     onEraseFinished = onEraseFinished,

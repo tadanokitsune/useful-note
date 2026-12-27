@@ -191,6 +191,14 @@ class NoteEngineTest {
         assertFalse("s2" in sel.strokeIds)
         assertTrue("img1" in sel.imageIds)
         assertNotNull(sel.bounds)
+
+        val rectSel = LassoEngine.selectInRect(
+            page,
+            com.usefulnote.app.model.RectBounds(20f, 20f, 120f, 120f)
+        )
+        assertTrue("s1" in rectSel.strokeIds)
+        assertFalse("s2" in rectSel.strokeIds)
+        assertTrue("img1" in rectSel.imageIds)
     }
 
     @Test

@@ -13,8 +13,8 @@ enum class PenType(
     val usesPressureAndVelocity: Boolean
 ) {
     BALLPOINT("ボールペン", 2.0f, 0.5f, 12f, 1.0f, false),
-    FOUNTAIN("万年筆", 2.6f, 0.8f, 14f, 1.0f, true),
-    BRUSH("筆ペン", 4.5f, 1.2f, 24f, 1.0f, true),
+    FOUNTAIN("万年筆", 2.0f, 0.5f, 14f, 1.0f, true),
+    BRUSH("筆ペン", 4.5f, 1.0f, 24f, 1.0f, true),
     HIGHLIGHTER("蛍光マーカー", 14.0f, 6f, 36f, 0.36f, false),
     PENCIL("鉛筆", 2.2f, 0.6f, 10f, 0.82f, true)
 }

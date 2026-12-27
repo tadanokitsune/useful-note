@@ -97,6 +97,50 @@ object LassoEngine {
         )
     }
 
+    fun selectInRect(
+        page: PageData,
+        rect: RectBounds
+    ): LassoSelection {
+        if (rect.width < 2f && rect.height < 2f) return LassoSelection()
+
+        val selectedStrokes = mutableSetOf<String>()
+        val selectedImages = mutableSetOf<String>()
+        var combinedBounds: RectBounds? = null
+
+        for (stroke in page.strokes) {
+            if (stroke.points.isEmpty()) continue
+            var insideCount = 0
+            for (pt in stroke.points) {
+                if (rect.contains(pt.x, pt.y)) insideCount++
+            }
+            val ratio = insideCount.toFloat() / stroke.points.size.toFloat()
+            val b = stroke.bounds()
+            val centerInside = b != null && rect.contains(b.centerX, b.centerY)
+            if (ratio >= 0.30f || centerInside) {
+                selectedStrokes.add(stroke.id)
+                if (b != null) {
+                    combinedBounds = combinedBounds?.union(b) ?: b
+                }
+            }
+        }
+
+        for (img in page.images) {
+            val b = img.bounds()
+            val intersects = b.left <= rect.right && b.right >= rect.left &&
+                b.top <= rect.bottom && b.bottom >= rect.top
+            if (intersects) {
+                selectedImages.add(img.id)
+                combinedBounds = combinedBounds?.union(b) ?: b
+            }
+        }
+
+        return LassoSelection(
+            strokeIds = selectedStrokes,
+            imageIds = selectedImages,
+            bounds = combinedBounds?.expanded(6f)
+        )
+    }
+
     fun computeSelectionBounds(
         page: PageData,
         strokeIds: Set<String>,

@@ -15,6 +15,11 @@ enum class EraserMode(val labelJa: String) {
     PARTIAL("部分消し")
 }
 
+enum class LassoMode(val labelJa: String) {
+    FREEHAND("投げ縄"),
+    RECTANGLE("四角選択")
+}
+
 @Serializable
 enum class InputMode(val labelJa: String, val descriptionJa: String) {
     AUTO("自動判定", "ペン使用時は指でスクロール、指のみならそのまま筆記"),

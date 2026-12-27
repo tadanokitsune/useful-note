@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,11 +57,14 @@ import com.usefulnote.app.model.StabilizationConfig
 import com.usefulnote.app.model.Stroke
 import com.usefulnote.app.model.WritingGuideStyle
 import kotlin.math.hypot
+import kotlin.math.max
 
 /**
  * Native magnified canvas rendered inside the docked ZoomWritingBox at the bottom of the screen.
- * Lets smartphone users write crisp, neat characters in a large zoomed-in area with an
- * automatic right-advance zone (自動送りエリア).
+ * Supports:
+ * - High-magnification writing (4x..15x) with optional auto-advance zone
+ * - 2-finger pinch zoom & 2-finger pan directly inside the zoom box!
+ * - Respects user's writingGuideStyle (no unwanted automatic guide lines)
  */
 class ZoomBoxCanvasView(context: Context) : View(context) {
 
@@ -75,7 +79,7 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
             invalidate()
         }
     var imageProvider: (String) -> Bitmap? = { null }
-    var targetRect: RectBounds = RectBounds(24f, 48f, 224f, 128f)
+    var targetRect: RectBounds = RectBounds(24f, 48f, 116f, 94f)
         set(value) {
             field = value
             invalidate()
@@ -89,19 +93,57 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
     var holdToSnapEnabled: Boolean = true
     var holdToSnapDelayMs: Long = 450L
     var autoAdvanceEnabled: Boolean = true
-    var writingGuideStyle: WritingGuideStyle = WritingGuideStyle.BASELINE
+    var writingGuideStyle: WritingGuideStyle = WritingGuideStyle.NONE
+        set(value) {
+            field = value
+            invalidate()
+        }
 
     var onStrokeCompleted: ((Stroke) -> Unit)? = null
     var onEraseAt: ((Float, Float, Float, EraserMode) -> Unit)? = null
     var onEraseFinished: (() -> Unit)? = null
     var onAutoAdvanceTriggered: (() -> Unit)? = null
     var onShapeSnappedFeedback: ((String) -> Unit)? = null
+    var onTargetRectChanged: ((RectBounds) -> Unit)? = null
 
     private var stabilizer: StrokeStabilizer? = null
     private var activeStroke: Stroke? = null
     private var snappedShape: RecognizedShape? = null
     private var isDrawing = false
     private var isErasing = false
+
+    // Two-finger pinch zoom & pan state inside the Zoom Box
+    private var isTwoFingerGesture = false
+    private var lastTwoFingerX = 0f
+    private var lastTwoFingerY = 0f
+
+    private val scaleDetector = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val factor = detector.scaleFactor
+                if (factor <= 0.01f) return false
+                // Pinching OUT (factor > 1) zooms IN -> smaller targetRect on page
+                val minW = 28f
+                val maxW = (page.widthPt * 0.65f).coerceAtLeast(100f)
+                val newW = (targetRect.width / factor).coerceIn(minW, maxW)
+                val aspect = if (width > 0 && height > 0) {
+                    (height.toFloat() / width.toFloat()).coerceIn(0.32f, 0.75f)
+                } else {
+                    0.50f
+                }
+                val newH = (newW * aspect).coerceAtMost(page.heightPt)
+                val cx = targetRect.centerX
+                val cy = targetRect.centerY
+                val left = (cx - newW * 0.5f).coerceIn(0f, max(0f, page.widthPt - newW))
+                val top = (cy - newH * 0.5f).coerceIn(0f, max(0f, page.heightPt - newH))
+                val updated = RectBounds(left, top, left + newW, top + newH)
+                targetRect = updated
+                onTargetRectChanged?.invoke(updated)
+                return true
+            }
+        }
+    )
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var holdAnchorX = 0f
@@ -156,6 +198,43 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        // Two-finger pinch zoom & pan directly inside the Zoom Box
+        if (event.pointerCount >= 2) {
+            if (isDrawing || isErasing) {
+                cancelActiveStroke()
+            }
+            isTwoFingerGesture = true
+            scaleDetector.onTouchEvent(event)
+            val fx = (event.getX(0) + event.getX(1)) * 0.5f
+            val fy = (event.getY(0) + event.getY(1)) * 0.5f
+            when (event.actionMasked) {
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    lastTwoFingerX = fx
+                    lastTwoFingerY = fy
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val s = uniformScale()
+                    val dxPage = -(fx - lastTwoFingerX) / s
+                    val dyPage = -(fy - lastTwoFingerY) / s
+                    lastTwoFingerX = fx
+                    lastTwoFingerY = fy
+                    val newLeft = (targetRect.left + dxPage).coerceIn(0f, max(0f, page.widthPt - targetRect.width))
+                    val newTop = (targetRect.top + dyPage).coerceIn(0f, max(0f, page.heightPt - targetRect.height))
+                    val updated = RectBounds(newLeft, newTop, newLeft + targetRect.width, newTop + targetRect.height)
+                    targetRect = updated
+                    onTargetRectChanged?.invoke(updated)
+                }
+            }
+            return true
+        }
+
+        if (isTwoFingerGesture) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                isTwoFingerGesture = false
+            }
+            return true
+        }
+
         val isStylus = event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
         val (px, py) = viewToPage(event.x, event.y)
 
@@ -164,7 +243,7 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
                 mainHandler.removeCallbacks(autoAdvanceRunnable)
                 if (activeTool == ActiveTool.ERASER) {
                     isErasing = true
-                    onEraseAt?.invoke(px, py, 10f, eraserMode)
+                    onEraseAt?.invoke(px, py, 8f, eraserMode)
                 } else {
                     isDrawing = true
                     snappedShape = null
@@ -196,7 +275,7 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
 
             MotionEvent.ACTION_MOVE -> {
                 if (isErasing) {
-                    onEraseAt?.invoke(px, py, 10f, eraserMode)
+                    onEraseAt?.invoke(px, py, 8f, eraserMode)
                 } else if (isDrawing) {
                     val stab = stabilizer ?: return true
                     val stroke = activeStroke ?: return true
@@ -245,7 +324,6 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
                         snappedShape = null
                         if (finalStroke.points.isNotEmpty()) {
                             onStrokeCompleted?.invoke(finalStroke)
-                            // Trigger auto-advance if stroke ended in the right 28% zone
                             val endViewX = (finalStroke.points.last().x - targetRect.left) * uniformScale()
                             if (autoAdvanceEnabled && endViewX >= width * 0.72f) {
                                 mainHandler.postDelayed(autoAdvanceRunnable, 340L)
@@ -257,6 +335,16 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
             }
         }
         return true
+    }
+
+    private fun cancelActiveStroke() {
+        mainHandler.removeCallbacks(holdSnapRunnable)
+        isDrawing = false
+        isErasing = false
+        activeStroke = null
+        stabilizer = null
+        snappedShape = null
+        invalidate()
     }
 
     private fun triggerHoldSnap() {
@@ -284,6 +372,7 @@ fun ZoomWritingBoxPanel(
     inputMode: InputMode,
     stabilizationConfig: StabilizationConfig,
     holdToSnapEnabled: Boolean,
+    writingGuideStyle: WritingGuideStyle,
     autoAdvanceEnabled: Boolean,
     zoomLevelLabel: String,
     onToggleAutoAdvance: () -> Unit,
@@ -292,6 +381,7 @@ fun ZoomWritingBoxPanel(
     onStepRight: () -> Unit,
     onNewLine: () -> Unit,
     onClose: () -> Unit,
+    onTargetRectChanged: (RectBounds) -> Unit,
     onStrokeCompleted: (Stroke) -> Unit,
     onEraseAt: (Float, Float, Float, EraserMode) -> Unit,
     onEraseFinished: () -> Unit,
@@ -356,7 +446,7 @@ fun ZoomWritingBoxPanel(
                 }
             }
 
-            // Magnified writing area
+            // Magnified writing area (supports 2-finger pinch zoom & pan)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -376,7 +466,9 @@ fun ZoomWritingBoxPanel(
                         view.inputMode = inputMode
                         view.stabilizationConfig = stabilizationConfig
                         view.holdToSnapEnabled = holdToSnapEnabled
+                        view.writingGuideStyle = writingGuideStyle
                         view.autoAdvanceEnabled = autoAdvanceEnabled
+                        view.onTargetRectChanged = onTargetRectChanged
                         view.onStrokeCompleted = onStrokeCompleted
                         view.onEraseAt = onEraseAt
                         view.onEraseFinished = onEraseFinished

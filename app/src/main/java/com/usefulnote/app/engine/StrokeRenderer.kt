@@ -404,7 +404,7 @@ object StrokeRenderer {
                 ny = lastNy
             }
 
-            val halfW = max(0.35f, pts[i].width * 0.5f)
+            val halfW = max(0.18f, pts[i].width * 0.5f)
             val px = pts[i].x + dx
             val py = pts[i].y + dy
             leftX[i] = px + nx * halfW
@@ -438,8 +438,8 @@ object StrokeRenderer {
         canvas.drawPath(ribbon, fillPaint)
 
         // Smooth rounded caps at start and end
-        val startR = max(0.35f, pts.first().width * 0.5f)
-        val endR = max(0.35f, pts.last().width * 0.5f)
+        val startR = max(0.18f, pts.first().width * 0.5f)
+        val endR = max(0.18f, pts.last().width * 0.5f)
         canvas.drawCircle(pts.first().x + dx, pts.first().y + dy, startR, fillPaint)
         canvas.drawCircle(pts.last().x + dx, pts.last().y + dy, endR, fillPaint)
     }

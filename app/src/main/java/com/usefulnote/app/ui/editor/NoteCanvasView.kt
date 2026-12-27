@@ -23,6 +23,7 @@ import com.usefulnote.app.model.ActiveTool
 import com.usefulnote.app.model.EraserMode
 import com.usefulnote.app.model.HighlighterSettings
 import com.usefulnote.app.model.InputMode
+import com.usefulnote.app.model.LassoMode
 import com.usefulnote.app.model.PageData
 import com.usefulnote.app.model.PenSettings
 import com.usefulnote.app.model.PenType
@@ -39,6 +40,7 @@ interface NoteCanvasCallbacks {
     fun onEraseAt(pageX: Float, pageY: Float, radiusPt: Float, mode: EraserMode)
     fun onEraseGestureFinished()
     fun onLassoCompleted(polygon: List<Pair<Float, Float>>)
+    fun onLassoRectCompleted(rect: RectBounds)
     fun onSelectionMoved(dx: Float, dy: Float)
     fun onSelectionScaled(pivotX: Float, pivotY: Float, scale: Float)
     fun onSelectionCleared()
@@ -77,6 +79,7 @@ class NoteCanvasView(context: Context) : View(context) {
     var imageProvider: (String) -> Bitmap? = { null }
 
     var activeTool: ActiveTool = ActiveTool.PEN
+    var lassoMode: LassoMode = LassoMode.FREEHAND
     var penSettings: PenSettings = PenSettings()
     var highlighterSettings: HighlighterSettings = HighlighterSettings()
     var eraserMode: EraserMode = EraserMode.STROKE
@@ -128,6 +131,11 @@ class NoteCanvasView(context: Context) : View(context) {
     // Lasso state
     private val lassoPolygon = mutableListOf<Pair<Float, Float>>()
     private var isDraggingLassoPolygon = false
+    private var isDraggingLassoRect = false
+    private var lassoRectStartX = 0f
+    private var lassoRectStartY = 0f
+    private var lassoRectEndX = 0f
+    private var lassoRectEndY = 0f
     private var isDraggingSelection = false
     private var isResizingSelection = false
     private var selectionDragStartX = 0f
@@ -290,7 +298,7 @@ class NoteCanvasView(context: Context) : View(context) {
         pageBorderPaint.strokeWidth = 1f / zoomScale
         canvas.drawRect(0f, 0f, page.widthPt, page.heightPt, pageBorderPaint)
 
-        // Active lasso polygon
+        // Active lasso polygon or rectangle preview
         if (lassoPolygon.size >= 2) {
             val lp = Path()
             lp.moveTo(lassoPolygon[0].first, lassoPolygon[0].second)
@@ -300,6 +308,16 @@ class NoteCanvasView(context: Context) : View(context) {
             lassoPaint.strokeWidth = 2f / zoomScale
             canvas.drawPath(lp, lassoFillPaint)
             canvas.drawPath(lp, lassoPaint)
+        } else if (isDraggingLassoRect) {
+            val r = RectF(
+                min(lassoRectStartX, lassoRectEndX),
+                min(lassoRectStartY, lassoRectEndY),
+                max(lassoRectStartX, lassoRectEndX),
+                max(lassoRectStartY, lassoRectEndY)
+            )
+            lassoPaint.strokeWidth = 2f / zoomScale
+            canvas.drawRect(r, lassoFillPaint)
+            canvas.drawRect(r, lassoPaint)
         }
 
         // Current lasso selection bounding box + 4 corner resize handles
@@ -485,8 +503,16 @@ class NoteCanvasView(context: Context) : View(context) {
                         } else {
                             callbacks?.onSelectionCleared()
                             lassoPolygon.clear()
-                            lassoPolygon.add(px to py)
-                            isDraggingLassoPolygon = true
+                            if (lassoMode == LassoMode.RECTANGLE) {
+                                isDraggingLassoRect = true
+                                lassoRectStartX = px
+                                lassoRectStartY = py
+                                lassoRectEndX = px
+                                lassoRectEndY = py
+                            } else {
+                                lassoPolygon.add(px to py)
+                                isDraggingLassoPolygon = true
+                            }
                         }
                         invalidate()
                     }
@@ -529,6 +555,11 @@ class NoteCanvasView(context: Context) : View(context) {
                         selectionDragOffsetY = py - selectionDragStartY
                         invalidate()
                     }
+                    isDraggingLassoRect -> {
+                        lassoRectEndX = px
+                        lassoRectEndY = py
+                        invalidate()
+                    }
                     isDraggingLassoPolygon -> {
                         val last = lassoPolygon.lastOrNull()
                         if (last == null || hypot(px - last.first, py - last.second) > 3f) {
@@ -568,6 +599,19 @@ class NoteCanvasView(context: Context) : View(context) {
                     }
                     selectionDragOffsetX = 0f
                     selectionDragOffsetY = 0f
+                    invalidate()
+                }
+                if (isDraggingLassoRect) {
+                    isDraggingLassoRect = false
+                    val rect = RectBounds(
+                        left = min(lassoRectStartX, lassoRectEndX),
+                        top = min(lassoRectStartY, lassoRectEndY),
+                        right = max(lassoRectStartX, lassoRectEndX),
+                        bottom = max(lassoRectStartY, lassoRectEndY)
+                    )
+                    if (rect.width > 4f && rect.height > 4f) {
+                        callbacks?.onLassoRectCompleted(rect)
+                    }
                     invalidate()
                 }
                 if (isDraggingLassoPolygon) {

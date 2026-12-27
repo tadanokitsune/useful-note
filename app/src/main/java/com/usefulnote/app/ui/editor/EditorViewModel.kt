@@ -53,6 +53,7 @@ data class AppUiState(
     val currentPdfBitmap: Bitmap? = null,
 
     val activeTool: ActiveTool = ActiveTool.PEN,
+    val lassoMode: com.usefulnote.app.model.LassoMode = com.usefulnote.app.model.LassoMode.FREEHAND,
     val penSettings: PenSettings = PenSettings(),
     val highlighterSettings: HighlighterSettings = HighlighterSettings(),
     val eraserMode: EraserMode = EraserMode.STROKE,
@@ -64,8 +65,8 @@ data class AppUiState(
     // Zoom Writing Box state
     val isZoomBoxVisible: Boolean = false,
     val zoomBoxAutoAdvance: Boolean = true,
-    val zoomBoxScalePreset: Int = 1, // 0=2.2x, 1=3.0x, 2=4.0x
-    val zoomBoxTargetRect: RectBounds = RectBounds(24f, 48f, 224f, 128f),
+    val zoomBoxScalePreset: Int = 1, // 0=4x, 1=6x, 2=8x, 3=10x
+    val zoomBoxTargetRect: RectBounds = RectBounds(24f, 48f, 116f, 94f),
 
     // Lasso selection state
     val lassoSelection: LassoSelection = LassoSelection(),
@@ -82,11 +83,11 @@ data class AppUiState(
         get() = currentNotebook?.pages?.getOrNull(currentPageIndex)
 
     val zoomBoxLevelLabel: String
-        get() = when (zoomBoxScalePreset) {
-            0 -> "4×"
-            1 -> "6×"
-            2 -> "8×"
-            else -> "10×"
+        get() {
+            val pageW = currentPage?.widthPt ?: PaperSize.A4.widthPt
+            val rectW = zoomBoxTargetRect.width.coerceAtLeast(16f)
+            val approxZoom = (pageW / rectW).coerceIn(1.5f, 20f)
+            return "${"%.1f".format(approxZoom)}×"
         }
 }
 
@@ -484,13 +485,28 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
 
     // ---- Lasso Operations ----
 
+    fun setLassoMode(mode: com.usefulnote.app.model.LassoMode) {
+        _uiState.update { it.copy(activeTool = ActiveTool.LASSO, lassoMode = mode) }
+        showBanner("選択モード: ${mode.labelJa}")
+    }
+
     fun completeLassoPolygon(polygon: List<Pair<Float, Float>>) {
         val page = _uiState.value.currentPage ?: return
         val selection = LassoEngine.selectInPolygon(page, polygon)
         _uiState.update { it.copy(lassoSelection = selection) }
         if (!selection.isEmpty) {
             val count = selection.strokeIds.size + selection.imageIds.size
-            showBanner("${count}件を選択しました（ドラッグで移動・スクショ可能）")
+            showBanner("${count}件を選択しました（ドラッグで移動・角で拡大縮小）")
+        }
+    }
+
+    fun completeLassoRect(rect: RectBounds) {
+        val page = _uiState.value.currentPage ?: return
+        val selection = LassoEngine.selectInRect(page, rect)
+        _uiState.update { it.copy(lassoSelection = selection) }
+        if (!selection.isEmpty) {
+            val count = selection.strokeIds.size + selection.imageIds.size
+            showBanner("${count}件を選択しました（ドラッグで移動・角で拡大縮小）")
         }
     }
 
