@@ -87,6 +87,11 @@ import kotlin.math.roundToInt
 fun GlobalSettingsDialog(
     preferences: AppPreferences,
     isSyncing: Boolean,
+    currentVersionName: String = "1.0.1",
+    isCheckingUpdate: Boolean = false,
+    isDownloadingUpdate: Boolean = false,
+    updateDownloadProgress: Float = 0f,
+    updateCheckResult: com.usefulnote.app.data.UpdateCheckResult? = null,
     initialTab: Int = 0,
     onDismiss: () -> Unit,
     onToggleDarkMode: () -> Unit,
@@ -104,7 +109,11 @@ fun GlobalSettingsDialog(
     onToggleAutoSync: (Boolean) -> Unit,
     onDisconnectCloud: () -> Unit,
     onExportBackupClick: () -> Unit,
-    onRestoreBackupClick: () -> Unit
+    onRestoreBackupClick: () -> Unit,
+    onSaveGithubToken: (String) -> Unit = {},
+    onCheckForUpdate: () -> Unit = {},
+    onDownloadAndInstallUpdate: () -> Unit = {},
+    onOpenReleasesInBrowser: () -> Unit = {}
 ) {
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
 
@@ -138,7 +147,8 @@ fun GlobalSettingsDialog(
                 TabRow(selectedTabIndex = selectedTab) {
                     Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("全般") })
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("ツール順") })
-                    Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("クラウド同期") })
+                    Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("同期") })
+                    Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("更新") })
                 }
 
                 Column(
@@ -174,6 +184,18 @@ fun GlobalSettingsDialog(
                             onDisconnectCloud = onDisconnectCloud,
                             onExportBackupClick = onExportBackupClick,
                             onRestoreBackupClick = onRestoreBackupClick
+                        )
+                        3 -> AppUpdateSettingsTab(
+                            currentVersionName = currentVersionName,
+                            savedToken = preferences.githubUpdateToken,
+                            isCheckingUpdate = isCheckingUpdate,
+                            isDownloadingUpdate = isDownloadingUpdate,
+                            downloadProgress = updateDownloadProgress,
+                            checkResult = updateCheckResult,
+                            onSaveGithubToken = onSaveGithubToken,
+                            onCheckForUpdate = onCheckForUpdate,
+                            onDownloadAndInstallUpdate = onDownloadAndInstallUpdate,
+                            onOpenReleasesInBrowser = onOpenReleasesInBrowser
                         )
                     }
                 }
@@ -544,6 +566,139 @@ private fun CloudSyncSettingsTab(
             Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
             Text("ZIP復元")
+        }
+    }
+}
+
+@Composable
+private fun AppUpdateSettingsTab(
+    currentVersionName: String,
+    savedToken: String,
+    isCheckingUpdate: Boolean,
+    isDownloadingUpdate: Boolean,
+    downloadProgress: Float,
+    checkResult: com.usefulnote.app.data.UpdateCheckResult?,
+    onSaveGithubToken: (String) -> Unit,
+    onCheckForUpdate: () -> Unit,
+    onDownloadAndInstallUpdate: () -> Unit,
+    onOpenReleasesInBrowser: () -> Unit
+) {
+    var tokenInput by remember(savedToken) { androidx.compose.runtime.mutableStateOf(savedToken) }
+
+    Text("アプリ内アップデート", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("現在のバージョン: v$currentVersionName", style = MaterialTheme.typography.titleSmall)
+
+            when {
+                isDownloadingUpdate -> {
+                    Text(
+                        "最新APKをダウンロード中... ${(downloadProgress * 100).roundToInt()}%",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { downloadProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                checkResult?.errorMessage != null -> {
+                    Text(
+                        checkResult.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                checkResult?.hasUpdate == true -> {
+                    Text(
+                        "新しいバージョン v${checkResult.latestVersionName} が見つかりました！",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Button(
+                        onClick = onDownloadAndInstallUpdate,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("v${checkResult.latestVersionName} をダウンロードして更新")
+                    }
+                }
+                checkResult != null -> {
+                    Text(
+                        "お使いのアプリは最新バージョンです。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                else -> {
+                    Text(
+                        "GitHub Releases から最新ビルドを確認し、アプリ内でそのままダウンロード・上書き更新できます。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                FilledTonalButton(
+                    onClick = onCheckForUpdate,
+                    enabled = !isCheckingUpdate && !isDownloadingUpdate,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(if (isCheckingUpdate) "確認中..." else "アップデートを確認")
+                }
+                OutlinedButton(
+                    onClick = onOpenReleasesInBrowser,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("ブラウザで開く")
+                }
+            }
+        }
+    }
+
+    HorizontalDivider()
+
+    Text("プライベートリポジトリ認証（任意）", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Text(
+        "リポジトリが非公開（Private）のままだとGitHubの仕様でトークンが必要です。読み取り専用トークン（Contents: Read）を一度保存しておくと、以降はアプリ内からワンタップで自動更新できます（リポジトリをPublicにしている場合は空欄のままでOK）。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    androidx.compose.material3.OutlinedTextField(
+        value = tokenInput,
+        onValueChange = { tokenInput = it },
+        label = { Text("GitHub Personal Access Token") },
+        placeholder = { Text("github_pat_... または ghp_...") },
+        singleLine = true,
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth()
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = {
+                onSaveGithubToken(tokenInput)
+                onCheckForUpdate()
+            },
+            enabled = !isCheckingUpdate && !isDownloadingUpdate
+        ) {
+            Text("保存して確認")
+        }
+        if (savedToken.isNotBlank()) {
+            TextButton(onClick = {
+                tokenInput = ""
+                onSaveGithubToken("")
+            }) {
+                Text("クリア", color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }

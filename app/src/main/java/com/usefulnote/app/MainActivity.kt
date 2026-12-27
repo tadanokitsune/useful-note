@@ -132,6 +132,21 @@ class MainActivity : ComponentActivity() {
                         },
                         onRestoreBackupClick = {
                             backupRestoreLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                        },
+                        updateCheckResult = state.updateCheckResult,
+                        isDownloadingUpdate = state.isDownloadingUpdate,
+                        updateDownloadProgress = state.updateDownloadProgress,
+                        onDownloadAndInstallUpdate = {
+                            viewModel.downloadAndInstallUpdate { res ->
+                                when (res) {
+                                    is com.usefulnote.app.data.InstallIntentResult.LaunchInstaller -> startActivity(res.intent)
+                                    is com.usefulnote.app.data.InstallIntentResult.RequestInstallPermission -> {
+                                        viewModel.showBanner("「この提供元のアプリを許可」をONにして戻ってから、もう一度更新をタップしてください")
+                                        startActivity(res.intent)
+                                    }
+                                    is com.usefulnote.app.data.InstallIntentResult.Error -> viewModel.showBanner(res.message)
+                                }
+                            }
                         }
                     )
                 } else {
@@ -240,6 +255,11 @@ class MainActivity : ComponentActivity() {
                     GlobalSettingsDialog(
                         preferences = state.preferences,
                         isSyncing = state.isCloudSyncing,
+                        currentVersionName = viewModel.updateManager.currentVersionName(),
+                        isCheckingUpdate = state.isCheckingUpdate,
+                        isDownloadingUpdate = state.isDownloadingUpdate,
+                        updateDownloadProgress = state.updateDownloadProgress,
+                        updateCheckResult = state.updateCheckResult,
                         initialTab = globalSettingsTab,
                         onDismiss = { showGlobalSettings = false },
                         onToggleDarkMode = { viewModel.toggleDarkMode() },
@@ -262,6 +282,23 @@ class MainActivity : ComponentActivity() {
                         },
                         onRestoreBackupClick = {
                             backupRestoreLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                        },
+                        onSaveGithubToken = { token -> viewModel.setGithubUpdateToken(token) },
+                        onCheckForUpdate = { viewModel.checkForAppUpdate(silentIfUpToDate = false) },
+                        onDownloadAndInstallUpdate = {
+                            viewModel.downloadAndInstallUpdate { res ->
+                                when (res) {
+                                    is com.usefulnote.app.data.InstallIntentResult.LaunchInstaller -> startActivity(res.intent)
+                                    is com.usefulnote.app.data.InstallIntentResult.RequestInstallPermission -> {
+                                        viewModel.showBanner("「この提供元のアプリを許可」をONにして戻ってから、もう一度更新をタップしてください")
+                                        startActivity(res.intent)
+                                    }
+                                    is com.usefulnote.app.data.InstallIntentResult.Error -> viewModel.showBanner(res.message)
+                                }
+                            }
+                        },
+                        onOpenReleasesInBrowser = {
+                            startActivity(viewModel.updateManager.openReleasesInBrowserIntent())
                         }
                     )
                 }

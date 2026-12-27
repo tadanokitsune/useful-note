@@ -44,11 +44,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          NOTES="UsefulNote v1.0.${{ github.run_number }} (VERSION_CODE:${{ github.run_number }}) / コミット: ${{ github.sha }}"
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest UsefulNote-debug.apk --clobber
-            gh release edit latest --notes "最新の自動ビルド版 APK（コミット: ${{ github.sha }}）"
+            gh release edit latest --title "UsefulNote v1.0.${{ github.run_number }}" --notes "$NOTES"
           else
             gh release create latest UsefulNote-debug.apk \
-              --title "UsefulNote 最新ビルド (APK)" \
-              --notes "スマホからそのままダウンロードしてインストールできる最新ビルド APK です。"
+              --title "UsefulNote v1.0.${{ github.run_number }}" \
+              --notes "$NOTES"
           fi

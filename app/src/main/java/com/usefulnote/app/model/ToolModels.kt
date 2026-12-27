@@ -131,6 +131,7 @@ data class AppPreferences(
     val defaultPaperTemplate: PaperTemplate = PaperTemplate.GRID_5MM,
     val defaultPaperBg: PaperBackgroundColor = PaperBackgroundColor.WHITE,
     val cloudSync: CloudSyncConfig = CloudSyncConfig(),
+    val githubUpdateToken: String = "",
     val customColors: List<Int> = DefaultPalettes.initialCustomColors,
     val penBarConfigs: Map<PenType, PenQuickBarConfig> = DefaultPalettes.defaultPenBarConfigs()
 ) {

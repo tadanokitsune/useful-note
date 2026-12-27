@@ -110,7 +110,11 @@ fun HomeScreen(
     onOpenGlobalSettings: (Int) -> Unit,
     onSyncCloudNow: () -> Unit,
     onExportBackupClick: () -> Unit,
-    onRestoreBackupClick: () -> Unit
+    onRestoreBackupClick: () -> Unit,
+    updateCheckResult: com.usefulnote.app.data.UpdateCheckResult? = null,
+    isDownloadingUpdate: Boolean = false,
+    updateDownloadProgress: Float = 0f,
+    onDownloadAndInstallUpdate: () -> Unit = {}
 ) {
     var showNewDialog by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
@@ -244,6 +248,14 @@ fun HomeScreen(
                                     onRestoreBackupClick()
                                 }
                             )
+                            DropdownMenuItem(
+                                text = { Text("アプリ更新を確認") },
+                                leadingIcon = { Icon(Icons.Default.CloudSync, contentDescription = null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onOpenGlobalSettings(3)
+                                }
+                            )
                         }
                     }
                 }
@@ -273,6 +285,45 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            // Update available banner
+            if (updateCheckResult?.hasUpdate == true || isDownloadingUpdate) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isDownloadingUpdate) {
+                                    "更新をダウンロード中... ${(updateDownloadProgress * 100).toInt()}%"
+                                } else {
+                                    "新しいバージョン v${updateCheckResult?.latestVersionName} があります"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        if (!isDownloadingUpdate) {
+                            Button(
+                                onClick = onDownloadAndInstallUpdate,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                Text("今すぐ更新", style = MaterialTheme.typography.labelMedium)
+                            }
+                        } else {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                }
+            }
+
             // Search bar
             if (notebooks.isNotEmpty()) {
                 OutlinedTextField(

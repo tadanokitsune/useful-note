@@ -78,7 +78,13 @@ data class AppUiState(
     // Transient UI feedback
     val statusBanner: String? = null,
     val isExporting: Boolean = false,
-    val isCloudSyncing: Boolean = false
+    val isCloudSyncing: Boolean = false,
+
+    // In-app updater state
+    val isCheckingUpdate: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val updateDownloadProgress: Float = 0f,
+    val updateCheckResult: com.usefulnote.app.data.UpdateCheckResult? = null
 ) {
     val currentPage: PageData?
         get() = currentNotebook?.pages?.getOrNull(currentPageIndex)
@@ -99,6 +105,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     val exportManager = ExportManager(application, repository, pdfImporter)
     val backupManager = com.usefulnote.app.data.BackupManager(application)
     val cloudSyncManager = com.usefulnote.app.data.CloudSyncManager(application, repository)
+    val updateManager = com.usefulnote.app.data.AppUpdateManager(application)
 
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -114,6 +121,9 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(notebooks = list, preferences = prefs) }
             if (prefs.cloudSync.autoSyncEnabled && !prefs.cloudSync.folderUri.isNullOrBlank()) {
                 syncCloudNow(silentIfNotConfigured = true)
+            }
+            if (prefs.githubUpdateToken.isNotBlank()) {
+                checkForAppUpdate(silentIfUpToDate = true)
             }
         }
     }
@@ -1509,6 +1519,52 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             showBanner(result.message)
+        }
+    }
+
+    // ---- In-App Update (GitHub Releases) ----
+
+    fun setGithubUpdateToken(token: String) {
+        val updated = _uiState.value.preferences.copy(githubUpdateToken = token.trim())
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
+    fun checkForAppUpdate(silentIfUpToDate: Boolean = false) {
+        if (_uiState.value.isCheckingUpdate || _uiState.value.isDownloadingUpdate) return
+        val token = _uiState.value.preferences.githubUpdateToken
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingUpdate = true) }
+            val result = updateManager.checkForUpdate(token)
+            _uiState.update { it.copy(isCheckingUpdate = false, updateCheckResult = result) }
+            if (!silentIfUpToDate) {
+                when {
+                    result.errorMessage != null -> showBanner(result.errorMessage)
+                    result.hasUpdate -> showBanner("新しいバージョン v${result.latestVersionName} が利用可能です")
+                    else -> showBanner("お使いのアプリ (v${result.currentVersionName}) は最新です")
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(onInstallIntent: (com.usefulnote.app.data.InstallIntentResult) -> Unit) {
+        val state = _uiState.value
+        val info = state.updateCheckResult ?: return
+        if (state.isDownloadingUpdate) return
+        val token = state.preferences.githubUpdateToken
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDownloadingUpdate = true, updateDownloadProgress = 0f) }
+            val dl = updateManager.downloadApk(info, token) { progress ->
+                _uiState.update { it.copy(updateDownloadProgress = progress) }
+            }
+            _uiState.update { it.copy(isDownloadingUpdate = false) }
+            dl.onSuccess { apkFile ->
+                val intentRes = updateManager.buildInstallIntent(apkFile)
+                onInstallIntent(intentRes)
+            }.onFailure { err ->
+                showBanner(err.localizedMessage ?: "アップデートのダウンロードに失敗しました")
+            }
         }
     }
 
