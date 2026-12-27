@@ -11,6 +11,7 @@ import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.usefulnote.app.engine.LassoEngine
 import com.usefulnote.app.engine.LassoSelection
 import com.usefulnote.app.engine.StrokeRenderer
+import com.usefulnote.app.engine.captureSelectionBitmap
 import com.usefulnote.app.model.PageData
 import com.usefulnote.app.model.PaperTemplate
 import kotlinx.coroutines.Dispatchers

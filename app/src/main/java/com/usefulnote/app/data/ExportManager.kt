@@ -16,6 +16,7 @@ import androidx.core.content.FileProvider
 import com.usefulnote.app.engine.LassoEngine
 import com.usefulnote.app.engine.LassoSelection
 import com.usefulnote.app.engine.StrokeRenderer
+import com.usefulnote.app.engine.captureSelectionBitmap
 import com.usefulnote.app.model.Notebook
 import com.usefulnote.app.model.PageData
 import kotlinx.coroutines.Dispatchers

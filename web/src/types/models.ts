@@ -1,0 +1,352 @@
+// 100% JSON-compatible with Kotlin Multiplatform :shared models (Android <-> Web seamless sync)
+
+export type ActiveTool =
+  | 'PEN'
+  | 'HIGHLIGHTER'
+  | 'ERASER'
+  | 'LASSO'
+  | 'TEXT'
+  | 'TAPE'
+  | 'LASER'
+  | 'HAND';
+
+export type PenType = 'FOUNTAIN' | 'BALLPOINT' | 'BRUSH' | 'PENCIL' | 'HIGHLIGHTER';
+
+export type StrokeLineStyle = 'SOLID' | 'DASHED' | 'DOTTED';
+
+export type EraserMode = 'STROKE' | 'PARTIAL_ROUNDED' | 'PARTIAL_EXACT' | 'HIGHLIGHTER_ONLY';
+
+export type LassoMode = 'FREEHAND' | 'RECTANGLE';
+
+export type InputMode = 'AUTO' | 'FINGER' | 'STYLUS';
+
+export type FingerRole =
+  | 'SCROLL_ONLY'
+  | 'SCROLL_AND_LONG_PRESS_TEXT'
+  | 'LASSO_SELECT'
+  | 'DRAW';
+
+export type StabilizationLevel = 'OFF' | 'LOW' | 'MEDIUM' | 'HIGH' | 'MAX' | 'CUSTOM';
+
+export type WritingGuideStyle = 'NONE' | 'QUAD_BOX' | 'HORIZONTAL_LINE' | 'VERTICAL_LINE';
+
+export type PaperSize = 'A4' | 'B5' | 'A5' | 'LETTER' | 'SQUARE';
+export type PaperOrientation = 'PORTRAIT' | 'LANDSCAPE';
+export type PaperTemplate = 'BLANK' | 'RULED_7MM' | 'GRID_5MM' | 'DOT_5MM' | 'CORNELL';
+export type PaperBackgroundColor = 'WHITE' | 'CREAM' | 'DARK' | 'WARM_GRID';
+
+export interface StrokePoint {
+  x: number;
+  y: number;
+  pressure: number;
+  width: number;
+  timestampMs: number;
+}
+
+export interface RectBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface Stroke {
+  id: string;
+  penType: PenType;
+  colorArgb: number;
+  baseWidth: number;
+  alpha: number;
+  points: StrokePoint[];
+  isShapeSnapped?: boolean;
+  shapeLabel?: string | null;
+  groupId?: string | null;
+  lineStyle?: StrokeLineStyle;
+  fillAlpha?: number;
+}
+
+export interface PastedImage {
+  id: string;
+  fileName: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotationDeg?: number;
+  groupId?: string | null;
+  zIndex?: number;
+  dataUrl?: string; // Web convenience cache (stripped or kept alongside blob store)
+}
+
+export interface TextBoxItem {
+  id: string;
+  text: string;
+  x: number;
+  y: number;
+  fontSizePt: number;
+  colorArgb: number;
+  maxWidthPt?: number;
+  isVertical?: boolean;
+  linkUrl?: string | null;
+  groupId?: string | null;
+  zIndex?: number;
+}
+
+export interface MaskTapeItem {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  colorArgb?: number;
+  isRevealed?: boolean;
+}
+
+export interface PageData {
+  id: string;
+  widthPt: number;
+  heightPt: number;
+  template: PaperTemplate;
+  backgroundColor: PaperBackgroundColor;
+  pdfFileName?: string | null;
+  pdfPageIndex?: number | null;
+  strokes: Stroke[];
+  images: PastedImage[];
+  textBoxes: TextBoxItem[];
+  maskTapes: MaskTapeItem[];
+  bookmarkLabel?: string | null;
+  recognizedText?: string | null;
+}
+
+export interface Notebook {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  defaultPaperSize: PaperSize;
+  defaultOrientation: PaperOrientation;
+  defaultTemplate: PaperTemplate;
+  defaultBackgroundColor: PaperBackgroundColor;
+  folderName: string;
+  isPinned: boolean;
+  pages: PageData[];
+}
+
+export interface StickerItem {
+  id: string;
+  name: string;
+  category: string;
+  widthPt: number;
+  heightPt: number;
+  strokes: Stroke[];
+  textBoxes: TextBoxItem[];
+  createdAt: number;
+}
+
+export interface StabilizationConfig {
+  level: StabilizationLevel;
+  smoothingStrength: number;
+  jitterFilterStrength: number;
+  tailFlickCorrection: boolean;
+  tailFlickStrength: number;
+  cornerPreservation: number;
+  velocityWidthDynamics: number;
+}
+
+export interface PenQuickBarConfig {
+  widthPresets: number[];
+  selectedWidthIndex: number;
+  paletteColors: number[];
+  presetColors?: (number | null)[];
+  presetLineStyles?: StrokeLineStyle[];
+}
+
+export interface PenSettings {
+  penType: PenType;
+  colorArgb: number;
+  widthPt: number;
+  alpha: number;
+  lineStyle: StrokeLineStyle;
+}
+
+export interface HighlighterSettings {
+  colorArgb: number;
+  widthPt: number;
+  alpha: number;
+  straightLineMode: boolean;
+}
+
+export interface AppPreferences {
+  inputMode: InputMode;
+  fingerRole: FingerRole;
+  zoomLockEnabled: boolean;
+  stabilization: StabilizationConfig;
+  penStabilizations: Partial<Record<PenType, StabilizationConfig>>;
+  holdToSnapEnabled: boolean;
+  holdToSnapDelayMs: number;
+  autoFillClosedShapes: boolean;
+  darkMode: boolean;
+  bottomToolbarMode: boolean;
+  toolOrder: ActiveTool[];
+  customFolders: string[];
+  defaultPaperSize: PaperSize;
+  defaultPaperTemplate: PaperTemplate;
+  defaultPaperBg: PaperBackgroundColor;
+  customColors: number[];
+  penBarConfigs: Partial<Record<PenType, PenQuickBarConfig>>;
+}
+
+export interface RecognizedShapeDto {
+  kind: string;
+  labelJa: string;
+  isClosed: boolean;
+  points: StrokePoint[];
+  vertices: { x: number; y: number }[];
+  startX: number;
+  startY: number;
+  controlX: number;
+  controlY: number;
+  baseWidth: number;
+  originalEndX: number;
+  originalEndY: number;
+  basePoints: StrokePoint[];
+}
+
+export interface LassoSelectionDto {
+  strokeIds: string[];
+  imageIds: string[];
+  textBoxIds: string[];
+  bounds?: RectBounds | null;
+  regionBounds?: RectBounds | null;
+}
+
+export const PEN_META: Record<
+  PenType,
+  { labelJa: string; minW: number; maxW: number; defaultW: number; defaultAlpha: number }
+> = {
+  FOUNTAIN: { labelJa: '万年筆', minW: 0.5, maxW: 12, defaultW: 2.0, defaultAlpha: 1.0 },
+  BALLPOINT: { labelJa: 'ボールペン', minW: 0.5, maxW: 12, defaultW: 1.6, defaultAlpha: 1.0 },
+  BRUSH: { labelJa: '筆ペン', minW: 1.0, maxW: 20, defaultW: 4.5, defaultAlpha: 1.0 },
+  PENCIL: { labelJa: 'えんぴつ', minW: 0.5, maxW: 10, defaultW: 1.8, defaultAlpha: 0.78 },
+  HIGHLIGHTER: { labelJa: '蛍光マーカー', minW: 6, maxW: 36, defaultW: 15, defaultAlpha: 0.45 },
+};
+
+export const ERASER_META: Record<EraserMode, { labelJa: string; descJa: string }> = {
+  STROKE: { labelJa: 'スクロール消しゴム', descJa: '触れた線ごと一気に消去' },
+  PARTIAL_ROUNDED: { labelJa: '普通の消しゴム', descJa: '円の少し外側まで丸く自然に消去' },
+  PARTIAL_EXACT: { labelJa: '精密な消しゴム', descJa: '円の内部だけ正確に切り取り消去' },
+  HIGHLIGHTER_ONLY: { labelJa: 'マーカーのみ', descJa: '蛍光マーカーだけを消去' },
+};
+
+export const STAB_PRESETS: Record<
+  Exclude<StabilizationLevel, 'CUSTOM'>,
+  { labelJa: string; cfg: StabilizationConfig }
+> = {
+  OFF: {
+    labelJa: 'OFF',
+    cfg: {
+      level: 'OFF',
+      smoothingStrength: 0,
+      jitterFilterStrength: 0,
+      tailFlickCorrection: false,
+      tailFlickStrength: 0,
+      cornerPreservation: 1,
+      velocityWidthDynamics: 0.65,
+    },
+  },
+  LOW: {
+    labelJa: '弱',
+    cfg: {
+      level: 'LOW',
+      smoothingStrength: 0.25,
+      jitterFilterStrength: 0.22,
+      tailFlickCorrection: false,
+      tailFlickStrength: 0.2,
+      cornerPreservation: 0.88,
+      velocityWidthDynamics: 0.65,
+    },
+  },
+  MEDIUM: {
+    labelJa: '中',
+    cfg: {
+      level: 'MEDIUM',
+      smoothingStrength: 0.5,
+      jitterFilterStrength: 0.45,
+      tailFlickCorrection: true,
+      tailFlickStrength: 0.5,
+      cornerPreservation: 0.78,
+      velocityWidthDynamics: 0.65,
+    },
+  },
+  HIGH: {
+    labelJa: '強',
+    cfg: {
+      level: 'HIGH',
+      smoothingStrength: 0.75,
+      jitterFilterStrength: 0.72,
+      tailFlickCorrection: true,
+      tailFlickStrength: 0.8,
+      cornerPreservation: 0.68,
+      velocityWidthDynamics: 0.65,
+    },
+  },
+  MAX: {
+    labelJa: 'MAX',
+    cfg: {
+      level: 'MAX',
+      smoothingStrength: 0.94,
+      jitterFilterStrength: 0.92,
+      tailFlickCorrection: true,
+      tailFlickStrength: 0.96,
+      cornerPreservation: 0.62,
+      velocityWidthDynamics: 0.65,
+    },
+  },
+};
+
+export const PAPER_SIZES: Record<PaperSize, { labelJa: string; w: number; h: number }> = {
+  A4: { labelJa: 'A4', w: 595, h: 842 },
+  B5: { labelJa: 'B5', w: 516, h: 729 },
+  A5: { labelJa: 'A5', w: 420, h: 595 },
+  LETTER: { labelJa: 'Letter', w: 612, h: 792 },
+  SQUARE: { labelJa: '正方形', w: 640, h: 640 },
+};
+
+export const PAPER_TEMPLATES: Record<PaperTemplate, string> = {
+  BLANK: '白紙',
+  RULED_7MM: '横罫 (7mm)',
+  GRID_5MM: '方眼 (5mm)',
+  DOT_5MM: 'ドット方眼',
+  CORNELL: 'コーネル式',
+};
+
+export const PAPER_BG_COLORS: Record<PaperBackgroundColor, { labelJa: string; hex: string; lineHex: string; dark?: boolean }> = {
+  WHITE: { labelJa: '白紙', hex: '#ffffff', lineHex: '#d7e0ec' },
+  CREAM: { labelJa: 'クリーム', hex: '#fbf7ec', lineHex: '#dfd4bc' },
+  WARM_GRID: { labelJa: 'アイボリー', hex: '#f7f4eb', lineHex: '#cfd7e3' },
+  DARK: { labelJa: 'ダーク紙', hex: '#1a1e26', lineHex: '#2f3746', dark: true },
+};
+
+export function argbToRgba(argb: number, overrideAlpha?: number): string {
+  const u = argb >>> 0;
+  const a = overrideAlpha !== undefined ? overrideAlpha : ((u >>> 24) & 0xff) / 255;
+  const r = (u >>> 16) & 0xff;
+  const g = (u >>> 8) & 0xff;
+  const b = u & 0xff;
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
+export function argbToHex(argb: number): string {
+  const u = argb >>> 0;
+  return '#' + (u & 0xffffff).toString(16).padStart(6, '0').toUpperCase();
+}
+
+export function hexToArgb(hex: string): number {
+  const clean = hex.replace('#', '');
+  const rgb = parseInt(clean.length === 6 ? clean : '1A1C20', 16);
+  return (0xff000000 | rgb) | 0;
+}
+
+export function uid(): string {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+  return 'id-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+}

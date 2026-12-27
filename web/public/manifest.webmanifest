@@ -1,0 +1,18 @@
+{
+  "name": "UsefulNote — 手書きノート & PDF注釈",
+  "short_name": "UsefulNote",
+  "description": "Android版と完全互換の超高精細手書きノート・PDF注釈Webアプリ",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f5f7fb",
+  "theme_color": "#1e3a5f",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

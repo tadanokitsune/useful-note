@@ -711,7 +711,7 @@ object ShapeRecognizer {
         val angle = atan2(y1 - y0, x1 - x0)
         val len = hypot(x1 - x0, y1 - y0)
         val headLen = (len * 0.18f).coerceIn(11f, 24f)
-        val wingAngle = Math.toRadians(150.0).toFloat()
+        val wingAngle = com.usefulnote.app.model.degToRad(150.0).toFloat()
 
         val w1x = x1 + headLen * cos(angle + wingAngle)
         val w1y = y1 + headLen * sin(angle + wingAngle)
@@ -744,10 +744,10 @@ object ShapeRecognizer {
         val dy = y1 - y0
         val dist = hypot(dx, dy)
         if (dist < 1f) return x1 to y1
-        val deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble()))
+        val deg = com.usefulnote.app.model.radToDeg(atan2(dy.toDouble(), dx.toDouble()))
         val nearest45 = (deg / 45.0).roundToInt() * 45.0
         if (abs(deg - nearest45) <= 6.0) {
-            val rad = Math.toRadians(nearest45)
+            val rad = com.usefulnote.app.model.degToRad(nearest45)
             return (x0 + dist * cos(rad).toFloat()) to (y0 + dist * sin(rad).toFloat())
         }
         return x1 to y1

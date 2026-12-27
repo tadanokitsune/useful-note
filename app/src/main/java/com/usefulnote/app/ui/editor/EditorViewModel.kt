@@ -16,6 +16,7 @@ import com.usefulnote.app.data.NotebookRepository
 import com.usefulnote.app.data.PdfImporter
 import com.usefulnote.app.engine.LassoEngine
 import com.usefulnote.app.engine.LassoSelection
+import com.usefulnote.app.engine.captureSelectionBitmap
 import com.usefulnote.app.model.ActiveTool
 import com.usefulnote.app.model.AppPreferences
 import com.usefulnote.app.model.EraserMode

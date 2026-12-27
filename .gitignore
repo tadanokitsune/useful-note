@@ -12,3 +12,7 @@
 *.jks
 *.keystore
 !app/debug.keystore
+/shared/build
+/web/node_modules
+/web/dist
+/kotlin-js-store

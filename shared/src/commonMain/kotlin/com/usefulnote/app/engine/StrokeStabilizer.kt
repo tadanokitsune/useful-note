@@ -611,7 +611,7 @@ class StrokeStabilizer(
             val m2 = hypot(v2x, v2y)
             if (m1 < 1e-4f || m2 < 1e-4f) return 0f
             val dot = ((v1x * v2x + v1y * v2y) / (m1 * m2)).coerceIn(-1f, 1f)
-            return Math.toDegrees(kotlin.math.acos(dot.toDouble())).toFloat()
+            return com.usefulnote.app.model.radToDeg(kotlin.math.acos(dot.toDouble())).toFloat()
         }
     }
 }

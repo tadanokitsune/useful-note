@@ -14,7 +14,7 @@ pluginManagement {
 }
 
 dependencyResolutionManagement {
-    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
         google()
         maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "UsefulNote"
 include(":app")
+include(":shared")

@@ -1,7 +1,6 @@
 package com.usefulnote.app.model
 
 import kotlinx.serialization.Serializable
-import java.util.UUID
 
 @Serializable
 enum class PenType(
@@ -38,7 +37,7 @@ enum class StrokeLineStyle(val labelJa: String) {
 
 @Serializable
 data class Stroke(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = platformRandomUuid(),
     val penType: PenType,
     val colorArgb: Int,
     val baseWidth: Float,
@@ -116,7 +115,7 @@ data class Stroke(
     }
 
     fun rotated(cx: Float, cy: Float, angleDeg: Float): Stroke {
-        val rad = Math.toRadians(angleDeg.toDouble())
+        val rad = degToRad(angleDeg.toDouble())
         val cosA = kotlin.math.cos(rad).toFloat()
         val sinA = kotlin.math.sin(rad).toFloat()
         return copy(
@@ -159,7 +158,7 @@ data class RectBounds(
 
 @Serializable
 data class PastedImage(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = platformRandomUuid(),
     val fileName: String,
     val x: Float,
     val y: Float,
@@ -185,7 +184,7 @@ data class PastedImage(
     }
 
     fun rotated(cx: Float, cy: Float, angleDeg: Float): PastedImage {
-        val rad = Math.toRadians(angleDeg.toDouble())
+        val rad = degToRad(angleDeg.toDouble())
         val cosA = kotlin.math.cos(rad).toFloat()
         val sinA = kotlin.math.sin(rad).toFloat()
         val icx = x + width * 0.5f
@@ -204,7 +203,7 @@ data class PastedImage(
 
 @Serializable
 data class TextBoxItem(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = platformRandomUuid(),
     val text: String,
     val x: Float,
     val y: Float,
@@ -300,7 +299,7 @@ data class TextBoxItem(
 
     fun rotated(cx: Float, cy: Float, angleDeg: Float): TextBoxItem {
         val b = bounds()
-        val rad = Math.toRadians(angleDeg.toDouble())
+        val rad = degToRad(angleDeg.toDouble())
         val cosA = kotlin.math.cos(rad).toFloat()
         val sinA = kotlin.math.sin(rad).toFloat()
         val dx = b.centerX - cx
@@ -321,7 +320,7 @@ data class TextBoxItem(
 
 @Serializable
 data class MaskTapeItem(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = platformRandomUuid(),
     val x: Float,
     val y: Float,
     val width: Float,
@@ -334,7 +333,7 @@ data class MaskTapeItem(
 
 @Serializable
 data class PageData(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = platformRandomUuid(),
     val widthPt: Float = PaperSize.A4.widthPt,
     val heightPt: Float = PaperSize.A4.heightPt,
     val template: PaperTemplate = PaperTemplate.GRID_5MM,
@@ -446,10 +445,10 @@ data class PageData(
 
 @Serializable
 data class Notebook(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = platformRandomUuid(),
     val title: String,
-    val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis(),
+    val createdAt: Long = platformCurrentTimeMillis(),
+    val updatedAt: Long = platformCurrentTimeMillis(),
     val defaultPaperSize: PaperSize = PaperSize.A4,
     val defaultOrientation: PaperOrientation = PaperOrientation.PORTRAIT,
     val defaultTemplate: PaperTemplate = PaperTemplate.GRID_5MM,
@@ -469,14 +468,14 @@ enum class LayerOrderAction(val labelJa: String) {
 
 @Serializable
 data class StickerItem(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = platformRandomUuid(),
     val name: String,
     val category: String = "マイステッカー",
     val widthPt: Float = 80f,
     val heightPt: Float = 40f,
     val strokes: List<Stroke> = emptyList(),
     val textBoxes: List<TextBoxItem> = emptyList(),
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = platformCurrentTimeMillis()
 )
 
 object DefaultStickers {

@@ -1,0 +1,1188 @@
+import React, { useEffect, useRef, useCallback } from 'react';
+import type {
+  ActiveTool,
+  EraserMode,
+  FingerRole,
+  HighlighterSettings,
+  InputMode,
+  LassoMode,
+  LassoSelectionDto,
+  PageData,
+  PenSettings,
+  RecognizedShapeDto,
+  RectBounds,
+  StabilizationConfig,
+  Stroke,
+  TextBoxItem,
+  WritingGuideStyle,
+} from '../types/models';
+import { uid } from '../types/models';
+import { SharedEngine } from '../engine/SharedBridge';
+import { drawStroke, renderPageVector } from '../engine/CanvasRenderer';
+import { renderPdfPageHiDpi } from '../engine/PdfEngine';
+
+interface NoteCanvasProps {
+  page: PageData;
+  imageMap: Map<string, HTMLImageElement>;
+  activeTool: ActiveTool;
+  lassoMode: LassoMode;
+  penSettings: PenSettings;
+  highlighterSettings: HighlighterSettings;
+  eraserMode: EraserMode;
+  eraserRadiusPt: number;
+  inputMode: InputMode;
+  fingerRole: FingerRole;
+  zoomLockEnabled: boolean;
+  stabilizationConfig: StabilizationConfig;
+  holdToSnapEnabled: boolean;
+  holdToSnapDelayMs: number;
+  autoFillClosedShapes: boolean;
+  writingGuideStyle: WritingGuideStyle;
+  lassoSelection: LassoSelectionDto | null;
+  zoomBoxTargetRect: RectBounds | null;
+  rulerVisible: boolean;
+  isDarkTheme: boolean;
+  isReadOnlyMode: boolean;
+  isEyedropperMode: boolean;
+  fitTrigger: number;
+  onStrokeCompleted: (stroke: Stroke) => void;
+  onStrokeUpdated: (stroke: Stroke) => void;
+  onScratchEraseStrokes: (bounds: RectBounds) => void;
+  onEraseAt: (x: number, y: number, radiusPt: number, mode: EraserMode) => void;
+  onEraseFinished: () => void;
+  onLassoPolygonCompleted: (poly: { x: number; y: number }[]) => void;
+  onLassoRectCompleted: (rect: RectBounds) => void;
+  onSelectionMoved: (dx: number, dy: number) => void;
+  onSelectionCleared: () => void;
+  onTextTap: (x: number, y: number, existing?: TextBoxItem) => void;
+  onHyperlinkTap: (url: string) => void;
+  onMaskTapeCreated: (rect: RectBounds) => void;
+  onMaskTapeToggle: (id: string) => void;
+  onZoomTargetMoved: (rect: RectBounds) => void;
+  onEyedropperPicked: (argb: number) => void;
+  onPdfRegionSelected?: (rect: RectBounds) => void;
+  onStatusFeedback: (msg: string) => void;
+  onZoomPercentChanged?: (pct: number) => void;
+  onTwoFingerUndo?: () => void;
+  onThreeFingerRedo?: () => void;
+}
+
+export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const propsRef = useRef(props);
+  propsRef.current = props;
+
+  // Viewport transform state (in CSS px)
+  const viewRef = useRef({
+    scale: 1,
+    panX: 20,
+    panY: 20,
+    fitScale: 1,
+    initializedPageId: '',
+  });
+
+  // High-DPI PDF cache for current page
+  const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pdfRenderKeyRef = useRef('');
+
+  // Active gesture & palm rejection state
+  const stateRef = useRef({
+    stylusSeenRecently: false,
+    lastStylusUpMs: 0,
+    activeStylusId: -1,
+    activePointers: new Map<number, { x: number; y: number; type: string }>(),
+    pinchStartDist: 0,
+    pinchStartScale: 1,
+    pinchLastMidX: 0,
+    pinchLastMidY: 0,
+    isMultiTouch: false,
+    multiTouchStartMs: 0,
+    multiTouchMaxCount: 0,
+    multiTouchMoved: 0,
+    isSinglePanning: false,
+    panLastX: 0,
+    panLastY: 0,
+
+    // Drawing & Hold-to-Snap
+    isDrawing: false,
+    stabSessionId: -1,
+    activeStroke: null as Stroke | null,
+    snappedShape: null as RecognizedShapeDto | null,
+    holdTimer: null as number | null,
+    holdAnchorX: 0,
+    holdAnchorY: 0,
+    straightStartX: 0,
+    straightStartY: 0,
+    isSnappingRuler: false,
+
+    // Post-snap vertex editing
+    postSnapStroke: null as Stroke | null,
+    postSnapKind: '' as string,
+    postSnapVertices: [] as { x: number; y: number }[],
+    draggingVertexIdx: -1,
+
+    // Eraser
+    isErasing: false,
+    eraserX: 0,
+    eraserY: 0,
+
+    // Lasso
+    isDraggingLassoPoly: false,
+    lassoPoly: [] as { x: number; y: number }[],
+    isDraggingLassoRect: false,
+    lassoRectStart: { x: 0, y: 0 },
+    lassoRectEnd: { x: 0, y: 0 },
+    isMovingSelection: false,
+    selMoveStart: { x: 0, y: 0 },
+    selMoveOffset: { x: 0, y: 0 },
+
+    // Mask Tape
+    isDraggingTape: false,
+    tapeStart: { x: 0, y: 0 },
+    tapeEnd: { x: 0, y: 0 },
+
+    // Laser
+    isLaser: false,
+    laserTrail: [] as { x: number; y: number; t: number }[],
+
+    // Ruler (in page pt)
+    rulerX: 280,
+    rulerY: 220,
+    rulerAngleDeg: 0,
+    isDraggingRuler: false,
+    isRotatingRuler: false,
+    rulerLastX: 0,
+    rulerLastY: 0,
+
+    // Zoom target box drag
+    isDraggingZoomTarget: false,
+    zoomDragLastX: 0,
+    zoomDragLastY: 0,
+  });
+
+  const viewToPage = useCallback((cssX: number, cssY: number): [number, number] => {
+    const v = viewRef.current;
+    return [(cssX - v.panX) / v.scale, (cssY - v.panY) / v.scale];
+  }, []);
+
+  const fitPageToView = useCallback((lockWidthOnly = false) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const p = propsRef.current.page;
+    const padX = lockWidthOnly ? 12 : 24;
+    const padY = 24;
+    const scaleX = (rect.width - padX * 2) / p.widthPt;
+    const scaleY = (rect.height - padY * 2) / p.heightPt;
+    const s = lockWidthOnly ? scaleX : Math.min(scaleX, scaleY);
+    viewRef.current.scale = Math.max(0.25, Math.min(6, s));
+    viewRef.current.fitScale = viewRef.current.scale;
+    viewRef.current.panX = (rect.width - p.widthPt * viewRef.current.scale) * 0.5;
+    viewRef.current.panY = lockWidthOnly
+      ? 14
+      : Math.max(14, (rect.height - p.heightPt * viewRef.current.scale) * 0.5);
+    viewRef.current.initializedPageId = p.id;
+    propsRef.current.onZoomPercentChanged?.(Math.round((viewRef.current.scale / viewRef.current.fitScale) * 100));
+  }, []);
+
+  const ensurePdfRendered = useCallback(() => {
+    const p = propsRef.current.page;
+    if (!p.pdfFileName || p.pdfPageIndex == null) {
+      pdfCanvasRef.current = null;
+      pdfRenderKeyRef.current = '';
+      return;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const targetScale = viewRef.current.scale * dpr;
+    const bucket = Math.min(4.5, Math.max(1.5, Math.ceil(targetScale * 2) / 2));
+    const key = `${p.pdfFileName}#${p.pdfPageIndex}@${bucket.toFixed(1)}`;
+    if (pdfRenderKeyRef.current === key && pdfCanvasRef.current) return;
+    pdfRenderKeyRef.current = key;
+    renderPdfPageHiDpi(p.pdfFileName, p.pdfPageIndex, targetScale).then((bmp) => {
+      if (bmp && pdfRenderKeyRef.current === key) {
+        pdfCanvasRef.current = bmp;
+        redraw();
+      }
+    });
+  }, []);
+
+  const redraw = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(rect.width * dpr);
+    const targetH = Math.round(rect.height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const p = propsRef.current;
+    const v = viewRef.current;
+    const st = stateRef.current;
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    // Desk background
+    ctx.fillStyle = p.isDarkTheme ? '#0f172a' : '#e2e8f0';
+    ctx.fillRect(0, 0, rect.width, rect.height);
+
+    // Page transform
+    ctx.save();
+    ctx.translate(v.panX, v.panY);
+    ctx.scale(v.scale, v.scale);
+
+    // Subtle page drop shadow
+    ctx.save();
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
+    ctx.shadowBlur = 16 / v.scale;
+    ctx.shadowOffsetY = 4 / v.scale;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, p.page.widthPt, p.page.heightPt);
+    ctx.restore();
+
+    const highlightSet = p.lassoSelection ? new Set(p.lassoSelection.strokeIds) : undefined;
+    renderPageVector(ctx, p.page, {
+      pdfCanvas: pdfCanvasRef.current,
+      imageMap: p.imageMap,
+      guideStyle: p.writingGuideStyle,
+      includePaperBackground: true,
+      includeMaskTapes: true,
+      highlightStrokeIds: highlightSet,
+    });
+
+    // Live active stroke
+    if (st.activeStroke) {
+      drawStroke(ctx, st.activeStroke, false);
+    }
+
+    // Post-snap shape vertex handles
+    if (st.postSnapStroke && st.postSnapVertices.length > 0) {
+      const rOuter = 8.5 / v.scale;
+      const rInner = 5.2 / v.scale;
+      for (const pt of st.postSnapVertices) {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, rOuter, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = 1.6 / v.scale;
+        ctx.strokeStyle = '#2563eb';
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, rInner, 0, Math.PI * 2);
+        ctx.fillStyle = '#2563eb';
+        ctx.fill();
+      }
+    }
+
+    // Eraser circle cursor
+    if (st.isErasing) {
+      const r = p.eraserRadiusPt / Math.max(0.5, v.scale);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(st.eraserX, st.eraserY, r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
+      ctx.fill();
+      ctx.lineWidth = 1.4 / v.scale;
+      ctx.strokeStyle = '#ef4444';
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Lasso polygon / rect
+    if (st.isDraggingLassoPoly && st.lassoPoly.length > 1) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(st.lassoPoly[0].x, st.lassoPoly[0].y);
+      for (let i = 1; i < st.lassoPoly.length; i++) ctx.lineTo(st.lassoPoly[i].x, st.lassoPoly[i].y);
+      ctx.strokeStyle = '#2563eb';
+      ctx.lineWidth = 1.6 / v.scale;
+      ctx.setLineDash([5 / v.scale, 4 / v.scale]);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(37, 99, 235, 0.08)';
+      ctx.fill();
+      ctx.restore();
+    }
+    if (st.isDraggingLassoRect) {
+      const l = Math.min(st.lassoRectStart.x, st.lassoRectEnd.x);
+      const t = Math.min(st.lassoRectStart.y, st.lassoRectEnd.y);
+      const w = Math.abs(st.lassoRectEnd.x - st.lassoRectStart.x);
+      const h = Math.abs(st.lassoRectEnd.y - st.lassoRectStart.y);
+      ctx.save();
+      ctx.strokeStyle = '#2563eb';
+      ctx.fillStyle = 'rgba(37, 99, 235, 0.1)';
+      ctx.lineWidth = 1.6 / v.scale;
+      ctx.setLineDash([5 / v.scale, 4 / v.scale]);
+      ctx.fillRect(l, t, w, h);
+      ctx.strokeRect(l, t, w, h);
+      ctx.restore();
+    }
+
+    // Active Lasso selection bounds
+    const selBounds = p.lassoSelection?.bounds || p.lassoSelection?.regionBounds;
+    if (selBounds) {
+      const ox = st.isMovingSelection ? st.selMoveOffset.x : 0;
+      const oy = st.isMovingSelection ? st.selMoveOffset.y : 0;
+      ctx.save();
+      ctx.strokeStyle = '#2563eb';
+      ctx.lineWidth = 1.6 / v.scale;
+      ctx.setLineDash([6 / v.scale, 4 / v.scale]);
+      ctx.strokeRect(
+        selBounds.left + ox,
+        selBounds.top + oy,
+        selBounds.right - selBounds.left,
+        selBounds.bottom - selBounds.top
+      );
+      ctx.restore();
+    }
+
+    // Active Mask Tape drag preview
+    if (st.isDraggingTape) {
+      const l = Math.min(st.tapeStart.x, st.tapeEnd.x);
+      const r = Math.max(st.tapeStart.x, st.tapeEnd.x);
+      const midY = (st.tapeStart.y + st.tapeEnd.y) * 0.5;
+      const h = Math.max(18, Math.abs(st.tapeEnd.y - st.tapeStart.y));
+      ctx.save();
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.65)';
+      ctx.fillRect(l, midY - h * 0.5, r - l, h);
+      ctx.restore();
+    }
+
+    // Zoom Box Target Frame
+    if (p.zoomBoxTargetRect) {
+      const zr = p.zoomBoxTargetRect;
+      ctx.save();
+      ctx.strokeStyle = '#0284c7';
+      ctx.fillStyle = 'rgba(2, 132, 199, 0.08)';
+      ctx.lineWidth = 2 / v.scale;
+      ctx.fillRect(zr.left, zr.top, zr.right - zr.left, zr.bottom - zr.top);
+      ctx.strokeRect(zr.left, zr.top, zr.right - zr.left, zr.bottom - zr.top);
+      ctx.restore();
+    }
+
+    // Ruler overlay
+    if (p.rulerVisible && !p.isReadOnlyMode) {
+      ctx.save();
+      ctx.translate(st.rulerX, st.rulerY);
+      ctx.rotate((st.rulerAngleDeg * Math.PI) / 180);
+      const halfL = 150;
+      const halfT = 18;
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.78)';
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(-halfL, -halfT, halfL * 2, halfT * 2, 4);
+      ctx.fill();
+      ctx.stroke();
+      // Tick marks
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.beginPath();
+      for (let x = -halfL + 10; x <= halfL - 10; x += 10) {
+        const len = x % 50 === 0 ? 10 : 5;
+        ctx.moveTo(x, -halfT);
+        ctx.lineTo(x, -halfT + len);
+      }
+      ctx.stroke();
+      // Rotate knob on right
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(halfL - 14, 2, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Laser pointer trail
+    if (st.laserTrail.length > 1) {
+      const now = performance.now();
+      st.laserTrail = st.laserTrail.filter((pt) => now - pt.t < 900);
+      if (st.laserTrail.length > 1) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let i = 1; i < st.laserTrail.length; i++) {
+          const age = (now - st.laserTrail[i].t) / 900;
+          const a = Math.max(0, 1 - age);
+          ctx.strokeStyle = `rgba(239, 68, 68, ${a})`;
+          ctx.lineWidth = (5 * a + 1.5) / v.scale;
+          ctx.beginPath();
+          ctx.moveTo(st.laserTrail[i - 1].x, st.laserTrail[i - 1].y);
+          ctx.lineTo(st.laserTrail[i].x, st.laserTrail[i].y);
+          ctx.stroke();
+        }
+        ctx.restore();
+        requestAnimationFrame(redraw);
+      }
+    }
+
+    ctx.restore();
+    ctx.restore();
+  }, []);
+
+  // Re-fit when page changes or fitTrigger increments or zoomLock toggles ON
+  useEffect(() => {
+    if (viewRef.current.initializedPageId !== props.page.id) {
+      fitPageToView(props.zoomLockEnabled);
+    }
+    ensurePdfRendered();
+    redraw();
+  }, [props.page, props.lassoSelection, props.zoomBoxTargetRect, props.rulerVisible, props.isDarkTheme, props.writingGuideStyle, fitPageToView, ensurePdfRendered, redraw]);
+
+  useEffect(() => {
+    if (props.fitTrigger > 0) {
+      fitPageToView(props.zoomLockEnabled);
+      ensurePdfRendered();
+      redraw();
+    }
+  }, [props.fitTrigger, props.zoomLockEnabled, fitPageToView, ensurePdfRendered, redraw]);
+
+  useEffect(() => {
+    if (props.zoomLockEnabled) {
+      fitPageToView(true);
+      ensurePdfRendered();
+      redraw();
+    }
+  }, [props.zoomLockEnabled, fitPageToView, ensurePdfRendered, redraw]);
+
+  // Resize observer
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      if (propsRef.current.zoomLockEnabled) fitPageToView(true);
+      ensurePdfRendered();
+      redraw();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fitPageToView, ensurePdfRendered, redraw]);
+
+  const cancelActiveStroke = useCallback(() => {
+    const st = stateRef.current;
+    if (st.holdTimer !== null) {
+      window.clearTimeout(st.holdTimer);
+      st.holdTimer = null;
+    }
+    if (st.stabSessionId >= 0) {
+      SharedEngine.cancelStabilizer(st.stabSessionId);
+      st.stabSessionId = -1;
+    }
+    st.isDrawing = false;
+    st.activeStroke = null;
+    st.snappedShape = null;
+    st.isErasing = false;
+    st.isDraggingLassoPoly = false;
+    st.isDraggingLassoRect = false;
+    st.isDraggingTape = false;
+    redraw();
+  }, [redraw]);
+
+  const triggerHoldSnap = useCallback(() => {
+    const st = stateRef.current;
+    const p = propsRef.current;
+    if (!st.isDrawing || !st.activeStroke || st.snappedShape) return;
+    const recognized = SharedEngine.recognizeShape(
+      st.activeStroke.points,
+      st.activeStroke.baseWidth,
+      p.page.strokes
+    );
+    if (!recognized) return;
+    st.snappedShape = recognized;
+    const fillAlpha = p.autoFillClosedShapes && recognized.isClosed ? 0.22 : 0;
+    st.activeStroke = {
+      ...st.activeStroke,
+      points: recognized.points,
+      isShapeSnapped: true,
+      shapeLabel: recognized.labelJa,
+      fillAlpha,
+    };
+    p.onStatusFeedback(`${recognized.labelJa}に補正しました`);
+    redraw();
+  }, [redraw]);
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      canvas.setPointerCapture(e.pointerId);
+      const rect = canvas.getBoundingClientRect();
+      const cssX = e.clientX - rect.left;
+      const cssY = e.clientY - rect.top;
+      const p = propsRef.current;
+      const st = stateRef.current;
+      const v = viewRef.current;
+
+      const isPen = e.pointerType === 'pen';
+      const isTouch = e.pointerType === 'touch';
+
+      // Enhanced Palm Rejection: large touch area or post-stylus cooldown
+      if (isTouch) {
+        if (st.activeStylusId >= 0) return; // Stylus is currently writing -> ignore palm completely!
+        if (st.stylusSeenRecently && performance.now() - st.lastStylusUpMs < 320) return;
+        if (e.width > 44 || e.height > 44) return;
+      }
+
+      if (isPen) {
+        st.stylusSeenRecently = true;
+        st.activeStylusId = e.pointerId;
+        st.isMultiTouch = false;
+        st.isSinglePanning = false;
+      } else {
+        st.activePointers.set(e.pointerId, { x: cssX, y: cssY, type: e.pointerType });
+        if (st.activePointers.size >= 2) {
+          cancelActiveStroke();
+          st.isSinglePanning = false;
+          const pts = Array.from(st.activePointers.values());
+          st.isMultiTouch = true;
+          st.multiTouchStartMs = performance.now();
+          st.multiTouchMaxCount = Math.max(st.multiTouchMaxCount, st.activePointers.size);
+          st.multiTouchMoved = 0;
+          st.pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          st.pinchStartScale = v.scale;
+          st.pinchLastMidX = (pts[0].x + pts[1].x) * 0.5;
+          st.pinchLastMidY = (pts[0].y + pts[1].y) * 0.5;
+          return;
+        }
+      }
+
+      // Eyedropper one-shot sampling
+      if (p.isEyedropperMode) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const dpr = window.devicePixelRatio || 1;
+          const pxData = ctx.getImageData(Math.round(cssX * dpr), Math.round(cssY * dpr), 1, 1).data;
+          const argb = ((0xff << 24) | (pxData[0] << 16) | (pxData[1] << 8) | pxData[2]) | 0;
+          p.onEyedropperPicked(argb);
+        }
+        return;
+      }
+
+      const [px, py] = viewToPage(cssX, cssY);
+
+      // Read-only mode: tap mask tapes or hyperlinks, else pan
+      if (p.isReadOnlyMode) {
+        const hitTape = [...p.page.maskTapes].reverse().find(
+          (t) => px >= t.x - 4 && px <= t.x + t.width + 4 && py >= t.y - 4 && py <= t.y + t.height + 4
+        );
+        if (hitTape) {
+          p.onMaskTapeToggle(hitTape.id);
+          return;
+        }
+        const hitLink = p.page.textBoxes.find(
+          (tb) => tb.linkUrl && px >= tb.x - 6 && px <= tb.x + 180 && py >= tb.y - 6 && py <= tb.y + tb.fontSizePt * 2
+        );
+        if (hitLink?.linkUrl) {
+          p.onHyperlinkTap(hitLink.linkUrl);
+          return;
+        }
+        st.isSinglePanning = true;
+        st.panLastX = cssX;
+        st.panLastY = cssY;
+        return;
+      }
+
+      // Palm rejection finger role separation
+      const palmRejectActive =
+        isTouch && (p.inputMode === 'STYLUS' || (p.inputMode === 'AUTO' && st.stylusSeenRecently));
+      if (
+        p.activeTool === 'HAND' ||
+        (palmRejectActive && (p.fingerRole === 'SCROLL_ONLY' || p.fingerRole === 'SCROLL_AND_LONG_PRESS_TEXT'))
+      ) {
+        st.isSinglePanning = true;
+        st.panLastX = cssX;
+        st.panLastY = cssY;
+        return;
+      }
+
+      // Check post-snap vertex handles first
+      if (st.postSnapStroke && st.postSnapVertices.length > 0) {
+        const hitR = Math.max(10, Math.min(34, 22 / v.scale));
+        const idx = st.postSnapVertices.findIndex((vt) => Math.hypot(px - vt.x, py - vt.y) <= hitR);
+        if (idx >= 0) {
+          st.draggingVertexIdx = idx;
+          return;
+        } else {
+          st.postSnapStroke = null;
+          st.postSnapKind = '';
+          st.postSnapVertices = [];
+          redraw();
+        }
+      }
+
+      // Finger dedicated Lasso role
+      if (palmRejectActive && p.fingerRole === 'LASSO_SELECT') {
+        p.onSelectionCleared();
+        st.isDraggingLassoPoly = true;
+        st.lassoPoly = [{ x: px, y: py }];
+        redraw();
+        return;
+      }
+
+      // Ruler interaction
+      if (p.rulerVisible) {
+        const rad = (-st.rulerAngleDeg * Math.PI) / 180;
+        const dx = px - st.rulerX;
+        const dy = py - st.rulerY;
+        const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
+        const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
+        if (Math.hypot(lx - 136, ly - 2) <= 22 / v.scale) {
+          st.isRotatingRuler = true;
+          return;
+        }
+        if (Math.abs(lx) <= 150 && ly >= -13 && ly <= 18) {
+          st.isDraggingRuler = true;
+          st.rulerLastX = px;
+          st.rulerLastY = py;
+          return;
+        }
+      }
+
+      // Zoom Box Target Frame drag
+      if (p.zoomBoxTargetRect) {
+        const zr = p.zoomBoxTargetRect;
+        if (px >= zr.left && px <= zr.right && py >= zr.top && py <= zr.bottom) {
+          st.isDraggingZoomTarget = true;
+          st.zoomDragLastX = px;
+          st.zoomDragLastY = py;
+          return;
+        }
+      }
+
+      // Tool dispatch
+      if (p.activeTool === 'PEN' || p.activeTool === 'HIGHLIGHTER') {
+        st.isDrawing = true;
+        st.snappedShape = null;
+        const isHl = p.activeTool === 'HIGHLIGHTER';
+        const penType = isHl ? 'HIGHLIGHTER' : p.penSettings.penType;
+        const colorArgb = isHl ? p.highlighterSettings.colorArgb : p.penSettings.colorArgb;
+        const width = isHl ? p.highlighterSettings.widthPt : p.penSettings.widthPt;
+        const alpha = isHl ? p.highlighterSettings.alpha : p.penSettings.alpha;
+        const lineStyle = isHl ? 'SOLID' : p.penSettings.lineStyle;
+
+        // Ruler edge snap check
+        let startX = px;
+        let startY = py;
+        st.isSnappingRuler = false;
+        if (p.rulerVisible) {
+          const rad = (-st.rulerAngleDeg * Math.PI) / 180;
+          const dx = px - st.rulerX;
+          const dy = py - st.rulerY;
+          const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
+          const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
+          if (Math.abs(lx) <= 160 && Math.abs(ly - -18) <= 16) {
+            st.isSnappingRuler = true;
+            const fwd = (st.rulerAngleDeg * Math.PI) / 180;
+            const sy = -18 - width * 0.5;
+            startX = st.rulerX + lx * Math.cos(fwd) - sy * Math.sin(fwd);
+            startY = st.rulerY + lx * Math.sin(fwd) + sy * Math.cos(fwd);
+          }
+        }
+
+        st.straightStartX = startX;
+        st.straightStartY = startY;
+        st.holdAnchorX = startX;
+        st.holdAnchorY = startY;
+
+        st.stabSessionId = SharedEngine.startStabilizer(
+          p.stabilizationConfig,
+          penType,
+          width,
+          isPen && p.inputMode !== 'FINGER'
+        );
+        const pressure = e.pressure > 0 ? e.pressure : 0.5;
+        const pts = SharedEngine.addStabilizerPoint(
+          st.stabSessionId,
+          startX,
+          startY,
+          pressure,
+          performance.now()
+        );
+        st.activeStroke = {
+          id: uid(),
+          penType,
+          colorArgb,
+          baseWidth: width,
+          alpha,
+          points: pts,
+          lineStyle,
+          fillAlpha: 0,
+        };
+        redraw();
+      } else if (p.activeTool === 'ERASER') {
+        st.isErasing = true;
+        st.eraserX = px;
+        st.eraserY = py;
+        p.onEraseAt(px, py, p.eraserRadiusPt / Math.max(0.5, v.scale), p.eraserMode);
+        redraw();
+      } else if (p.activeTool === 'LASSO') {
+        const sb = p.lassoSelection?.bounds;
+        if (sb && px >= sb.left && px <= sb.right && py >= sb.top && py <= sb.bottom) {
+          st.isMovingSelection = true;
+          st.selMoveStart = { x: px, y: py };
+          st.selMoveOffset = { x: 0, y: 0 };
+        } else {
+          p.onSelectionCleared();
+          if (p.lassoMode === 'RECTANGLE') {
+            st.isDraggingLassoRect = true;
+            st.lassoRectStart = { x: px, y: py };
+            st.lassoRectEnd = { x: px, y: py };
+          } else {
+            st.isDraggingLassoPoly = true;
+            st.lassoPoly = [{ x: px, y: py }];
+          }
+        }
+        redraw();
+      } else if (p.activeTool === 'TEXT') {
+        const hitTb = [...p.page.textBoxes].reverse().find(
+          (tb) => px >= tb.x - 8 && px <= tb.x + 200 && py >= tb.y - 8 && py <= tb.y + tb.fontSizePt * 2.5
+        );
+        p.onTextTap(px, py, hitTb);
+      } else if (p.activeTool === 'TAPE') {
+        const hitTape = [...p.page.maskTapes].reverse().find(
+          (t) => px >= t.x - 4 && px <= t.x + t.width + 4 && py >= t.y - 4 && py <= t.y + t.height + 4
+        );
+        if (hitTape) {
+          p.onMaskTapeToggle(hitTape.id);
+        } else {
+          st.isDraggingTape = true;
+          st.tapeStart = { x: px, y: py };
+          st.tapeEnd = { x: px, y: py };
+        }
+        redraw();
+      } else if (p.activeTool === 'LASER') {
+        st.isLaser = true;
+        st.laserTrail.push({ x: px, y: py, t: performance.now() });
+        redraw();
+      }
+    },
+    [viewToPage, cancelActiveStroke, redraw]
+  );
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const cssX = e.clientX - rect.left;
+      const cssY = e.clientY - rect.top;
+      const p = propsRef.current;
+      const st = stateRef.current;
+      const v = viewRef.current;
+
+      if (e.pointerType === 'touch' && st.activeStylusId >= 0) return;
+
+      if (st.activePointers.has(e.pointerId)) {
+        st.activePointers.set(e.pointerId, { x: cssX, y: cssY, type: e.pointerType });
+      }
+
+      if (st.isMultiTouch && st.activePointers.size >= 2) {
+        const pts = Array.from(st.activePointers.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const midX = (pts[0].x + pts[1].x) * 0.5;
+        const midY = (pts[0].y + pts[1].y) * 0.5;
+        const dx = midX - st.pinchLastMidX;
+        const dy = midY - st.pinchLastMidY;
+        st.multiTouchMoved += Math.hypot(dx, dy);
+
+        if (!p.zoomLockEnabled && st.pinchStartDist > 10) {
+          const newScale = Math.max(0.35, Math.min(8.0, st.pinchStartScale * (dist / st.pinchStartDist)));
+          const ratio = newScale / v.scale;
+          v.panX = midX - (midX - v.panX) * ratio + dx;
+          v.panY = midY - (midY - v.panY) * ratio + dy;
+          v.scale = newScale;
+          p.onZoomPercentChanged?.(Math.round((v.scale / v.fitScale) * 100));
+        } else {
+          v.panY += dy;
+        }
+        st.pinchLastMidX = midX;
+        st.pinchLastMidY = midY;
+        ensurePdfRendered();
+        redraw();
+        return;
+      }
+
+      if (st.isSinglePanning) {
+        const dx = cssX - st.panLastX;
+        const dy = cssY - st.panLastY;
+        if (!p.zoomLockEnabled) v.panX += dx;
+        v.panY += dy;
+        st.panLastX = cssX;
+        st.panLastY = cssY;
+        redraw();
+        return;
+      }
+
+      const [px, py] = viewToPage(cssX, cssY);
+
+      if (st.draggingVertexIdx >= 0 && st.postSnapStroke && st.postSnapKind) {
+        const rebuilt = SharedEngine.rebuildShapeFromVertexDrag(
+          st.postSnapKind,
+          st.postSnapVertices,
+          st.draggingVertexIdx,
+          px,
+          py,
+          st.postSnapStroke.baseWidth
+        );
+        if (rebuilt && rebuilt.points.length >= 2) {
+          st.postSnapVertices = rebuilt.vertices;
+          st.postSnapStroke = { ...st.postSnapStroke, points: rebuilt.points };
+          p.onStrokeUpdated(st.postSnapStroke);
+          redraw();
+        }
+        return;
+      }
+
+      if (st.isRotatingRuler) {
+        let deg = (Math.atan2(py - st.rulerY, px - st.rulerX) * 180) / Math.PI;
+        const near15 = Math.round(deg / 15) * 15;
+        if (Math.abs(deg - near15) <= 3.5) deg = near15;
+        st.rulerAngleDeg = deg;
+        redraw();
+        return;
+      }
+      if (st.isDraggingRuler) {
+        st.rulerX += px - st.rulerLastX;
+        st.rulerY += py - st.rulerLastY;
+        st.rulerLastX = px;
+        st.rulerLastY = py;
+        redraw();
+        return;
+      }
+      if (st.isDraggingZoomTarget && p.zoomBoxTargetRect) {
+        const zr = p.zoomBoxTargetRect;
+        const dx = px - st.zoomDragLastX;
+        const dy = py - st.zoomDragLastY;
+        st.zoomDragLastX = px;
+        st.zoomDragLastY = py;
+        const w = zr.right - zr.left;
+        const h = zr.bottom - zr.top;
+        const nl = Math.max(0, Math.min(p.page.widthPt - w, zr.left + dx));
+        const nt = Math.max(0, Math.min(p.page.heightPt - h, zr.top + dy));
+        p.onZoomTargetMoved({ left: nl, top: nt, right: nl + w, bottom: nt + h });
+        return;
+      }
+
+      if (st.isDrawing && st.activeStroke) {
+        // Ruler edge snapping
+        if (st.isSnappingRuler && p.rulerVisible) {
+          const rad = (-st.rulerAngleDeg * Math.PI) / 180;
+          const lx = (px - st.rulerX) * Math.cos(rad) - (py - st.rulerY) * Math.sin(rad);
+          const fwd = (st.rulerAngleDeg * Math.PI) / 180;
+          const sy = -18 - st.activeStroke.baseWidth * 0.5;
+          const ex = st.rulerX + lx * Math.cos(fwd) - sy * Math.sin(fwd);
+          const ey = st.rulerY + lx * Math.sin(fwd) + sy * Math.cos(fwd);
+          st.activeStroke = {
+            ...st.activeStroke,
+            points: SharedEngine.generateLinePoints(
+              st.straightStartX,
+              st.straightStartY,
+              ex,
+              ey,
+              st.activeStroke.baseWidth
+            ),
+            isShapeSnapped: true,
+          };
+          redraw();
+          return;
+        }
+
+        // Highlighter straight-line lock
+        if (p.activeTool === 'HIGHLIGHTER' && p.highlighterSettings.straightLineMode) {
+          const dx = px - st.straightStartX;
+          const dy = py - st.straightStartY;
+          const dist = Math.hypot(dx, dy);
+          let ex = px;
+          let ey = py;
+          if (dist > 6) {
+            const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+            const near45 = Math.round(deg / 45) * 45;
+            if (Math.abs(deg - near45) <= 8) {
+              const rad = (near45 * Math.PI) / 180;
+              ex = st.straightStartX + dist * Math.cos(rad);
+              ey = st.straightStartY + dist * Math.sin(rad);
+            }
+          }
+          st.activeStroke = {
+            ...st.activeStroke,
+            points: SharedEngine.generateLinePoints(
+              st.straightStartX,
+              st.straightStartY,
+              ex,
+              ey,
+              st.activeStroke.baseWidth
+            ),
+            isShapeSnapped: true,
+          };
+          redraw();
+          return;
+        }
+
+        // Live endpoint drag after shape snap
+        if (st.snappedShape) {
+          const adjusted = SharedEngine.adjustSnappedShape(
+            st.snappedShape,
+            px,
+            py,
+            p.page.strokes,
+            st.activeStroke.baseWidth
+          );
+          if (adjusted) {
+            st.snappedShape = adjusted;
+            st.activeStroke = {
+              ...st.activeStroke,
+              points: adjusted.points,
+              isShapeSnapped: true,
+              shapeLabel: adjusted.labelJa,
+            };
+            redraw();
+          }
+          return;
+        }
+
+        // Feed high-frequency coalesced events (120Hz Apple Pencil / Stylus support!)
+        const nativeEvt = e.nativeEvent as PointerEvent;
+        const coalesced = typeof nativeEvt.getCoalescedEvents === 'function' ? nativeEvt.getCoalescedEvents() : [nativeEvt];
+        const samples = coalesced.length > 0 ? coalesced : [nativeEvt];
+        let latestPts = st.activeStroke.points;
+        for (const s of samples) {
+          const [sx, sy] = viewToPage(s.clientX - rect.left, s.clientY - rect.top);
+          const pr = s.pressure > 0 ? s.pressure : 0.5;
+          latestPts = SharedEngine.addStabilizerPoint(st.stabSessionId, sx, sy, pr, s.timeStamp || performance.now());
+        }
+        st.activeStroke = { ...st.activeStroke, points: latestPts };
+
+        if (p.holdToSnapEnabled) {
+          if (Math.hypot(px - st.holdAnchorX, py - st.holdAnchorY) > 4.5) {
+            st.holdAnchorX = px;
+            st.holdAnchorY = py;
+            if (st.holdTimer !== null) window.clearTimeout(st.holdTimer);
+            st.holdTimer = window.setTimeout(triggerHoldSnap, p.holdToSnapDelayMs || 450);
+          }
+        }
+        redraw();
+      } else if (st.isErasing) {
+        st.eraserX = px;
+        st.eraserY = py;
+        p.onEraseAt(px, py, p.eraserRadiusPt / Math.max(0.5, v.scale), p.eraserMode);
+        redraw();
+      } else if (st.isMovingSelection) {
+        st.selMoveOffset = { x: px - st.selMoveStart.x, y: py - st.selMoveStart.y };
+        redraw();
+      } else if (st.isDraggingLassoRect) {
+        st.lassoRectEnd = { x: px, y: py };
+        redraw();
+      } else if (st.isDraggingLassoPoly) {
+        const last = st.lassoPoly[st.lassoPoly.length - 1];
+        if (!last || Math.hypot(px - last.x, py - last.y) > 3) {
+          st.lassoPoly.push({ x: px, y: py });
+          redraw();
+        }
+      } else if (st.isDraggingTape) {
+        st.tapeEnd = { x: px, y: py };
+        redraw();
+      } else if (st.isLaser) {
+        st.laserTrail.push({ x: px, y: py, t: performance.now() });
+        redraw();
+      }
+    },
+    [viewToPage, ensurePdfRendered, redraw, triggerHoldSnap]
+  );
+
+  const handlePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const p = propsRef.current;
+      const st = stateRef.current;
+
+      if (e.pointerId === st.activeStylusId) {
+        st.activeStylusId = -1;
+        st.lastStylusUpMs = performance.now();
+      }
+      st.activePointers.delete(e.pointerId);
+
+      if (st.isMultiTouch) {
+        if (st.activePointers.size === 0) {
+          const dur = performance.now() - st.multiTouchStartMs;
+          if (dur <= 280 && st.multiTouchMoved < 28) {
+            if (st.multiTouchMaxCount === 2) p.onTwoFingerUndo?.();
+            else if (st.multiTouchMaxCount >= 3) p.onThreeFingerRedo?.();
+          }
+          st.isMultiTouch = false;
+          st.multiTouchMaxCount = 0;
+          st.multiTouchMoved = 0;
+        }
+        return;
+      }
+
+      st.isSinglePanning = false;
+      st.isDraggingRuler = false;
+      st.isRotatingRuler = false;
+      st.isDraggingZoomTarget = false;
+      st.draggingVertexIdx = -1;
+
+      if (st.holdTimer !== null) {
+        window.clearTimeout(st.holdTimer);
+        st.holdTimer = null;
+      }
+
+      if (st.isDrawing && st.activeStroke) {
+        st.isDrawing = false;
+        let finalStroke = st.activeStroke;
+        if (!finalStroke.isShapeSnapped && st.stabSessionId >= 0) {
+          const finalPts = SharedEngine.finishStabilizer(st.stabSessionId);
+          st.stabSessionId = -1;
+          if (finalPts.length > 0) {
+            finalStroke = { ...finalStroke, points: finalPts };
+          }
+        } else if (st.stabSessionId >= 0) {
+          SharedEngine.cancelStabilizer(st.stabSessionId);
+          st.stabSessionId = -1;
+        }
+
+        // Scratch-out erase check!
+        if (
+          !finalStroke.isShapeSnapped &&
+          finalStroke.penType !== 'HIGHLIGHTER' &&
+          SharedEngine.isScratchOut(finalStroke.points)
+        ) {
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          for (const pt of finalStroke.points) {
+            if (pt.x < minX) minX = pt.x;
+            if (pt.y < minY) minY = pt.y;
+            if (pt.x > maxX) maxX = pt.x;
+            if (pt.y > maxY) maxY = pt.y;
+          }
+          p.onScratchEraseStrokes({ left: minX, top: minY, right: maxX, bottom: maxY });
+          st.activeStroke = null;
+          st.snappedShape = null;
+          redraw();
+          return;
+        }
+
+        if (st.snappedShape && st.snappedShape.vertices.length >= 2) {
+          st.postSnapStroke = finalStroke;
+          st.postSnapKind = st.snappedShape.kind;
+          st.postSnapVertices = st.snappedShape.vertices;
+        } else {
+          st.postSnapStroke = null;
+          st.postSnapKind = '';
+          st.postSnapVertices = [];
+        }
+
+        st.activeStroke = null;
+        st.snappedShape = null;
+        p.onStrokeCompleted(finalStroke);
+        redraw();
+      }
+
+      if (st.isErasing) {
+        st.isErasing = false;
+        p.onEraseFinished();
+        redraw();
+      }
+
+      if (st.isMovingSelection) {
+        st.isMovingSelection = false;
+        if (Math.hypot(st.selMoveOffset.x, st.selMoveOffset.y) > 1) {
+          p.onSelectionMoved(st.selMoveOffset.x, st.selMoveOffset.y);
+        }
+        st.selMoveOffset = { x: 0, y: 0 };
+        redraw();
+      }
+
+      if (st.isDraggingLassoPoly) {
+        st.isDraggingLassoPoly = false;
+        if (st.lassoPoly.length >= 3) p.onLassoPolygonCompleted(st.lassoPoly);
+        st.lassoPoly = [];
+        redraw();
+      }
+
+      if (st.isDraggingLassoRect) {
+        st.isDraggingLassoRect = false;
+        const l = Math.min(st.lassoRectStart.x, st.lassoRectEnd.x);
+        const t = Math.min(st.lassoRectStart.y, st.lassoRectEnd.y);
+        const r = Math.max(st.lassoRectStart.x, st.lassoRectEnd.x);
+        const b = Math.max(st.lassoRectStart.y, st.lassoRectEnd.y);
+        if (r - l > 6 && b - t > 6) {
+          p.onLassoRectCompleted({ left: l, top: t, right: r, bottom: b });
+        }
+        redraw();
+      }
+
+      if (st.isDraggingTape) {
+        st.isDraggingTape = false;
+        const l = Math.min(st.tapeStart.x, st.tapeEnd.x);
+        const r = Math.max(st.tapeStart.x, st.tapeEnd.x);
+        const midY = (st.tapeStart.y + st.tapeEnd.y) * 0.5;
+        const h = Math.max(18, Math.abs(st.tapeEnd.y - st.tapeStart.y));
+        if (r - l >= 12) {
+          p.onMaskTapeCreated({ left: l, top: midY - h * 0.5, right: r, bottom: midY + h * 0.5 });
+        }
+        redraw();
+      }
+
+      if (st.isLaser) {
+        st.isLaser = false;
+        redraw();
+      }
+    },
+    [redraw]
+  );
+
+  const handleWheel = useCallback(
+    (e: React.WheelEvent<HTMLCanvasElement>) => {
+      e.preventDefault();
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const cssX = e.clientX - rect.left;
+      const cssY = e.clientY - rect.top;
+      const v = viewRef.current;
+      const p = propsRef.current;
+
+      if (e.ctrlKey || e.metaKey) {
+        if (p.zoomLockEnabled) return;
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        const newScale = Math.max(0.35, Math.min(8.0, v.scale * factor));
+        const ratio = newScale / v.scale;
+        v.panX = cssX - (cssX - v.panX) * ratio;
+        v.panY = cssY - (cssY - v.panY) * ratio;
+        v.scale = newScale;
+        p.onZoomPercentChanged?.(Math.round((v.scale / v.fitScale) * 100));
+        ensurePdfRendered();
+      } else {
+        if (!p.zoomLockEnabled) v.panX -= e.deltaX;
+        v.panY -= e.deltaY;
+      }
+      redraw();
+    },
+    [ensurePdfRendered, redraw]
+  );
+
+  return (
+    <canvas
+      ref={canvasRef}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onWheel={handleWheel}
+      style={{
+        width: '100%',
+        height: '100%',
+        display: 'block',
+        touchAction: 'none',
+        cursor: props.isEyedropperMode
+          ? 'crosshair'
+          : props.activeTool === 'HAND' || props.isReadOnlyMode
+          ? 'grab'
+          : 'crosshair',
+      }}
+    />
+  );
+};
