@@ -879,12 +879,17 @@ private fun ToolChipButton(
         modifier = Modifier.clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            modifier = Modifier.padding(
+                horizontal = if (selected) 10.dp else 8.dp,
+                vertical = 7.dp
+            ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(icon, contentDescription = label, modifier = Modifier.size(16.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall)
+            Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp))
+            if (selected) {
+                Text(label, style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }
