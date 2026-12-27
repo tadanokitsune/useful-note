@@ -126,8 +126,9 @@ class StrokeStabilizer(
      * corner-preserving smoothing, Catmull-Rom resampling, and calligraphic width shaping.
      */
     fun finishStroke(): List<StrokePoint> {
+        val haraiStrength = detectHaraiStrength(rawPoints)
         if (livePoints.size <= 2) {
-            return applyFinalWidths(livePoints.toList())
+            return applyFinalWidths(livePoints.toList(), haraiStrength = 0f)
         }
 
         var pts = livePoints.toList()
@@ -151,8 +152,48 @@ class StrokeStabilizer(
             pts = resampleCatmullRom(pts, maxSegmentLength = if (effectiveSmoothing > 0.7f) 1.6f else 2.4f)
         }
 
-        // 4. Compute final clean widths with entry/exit tapers
-        return applyFinalWidths(pts)
+        // 4. Compute final clean widths with natural entry ("トンっ") and Tome vs Harai endings
+        return applyFinalWidths(pts, haraiStrength)
+    }
+
+    /**
+     * Distinguishes a deliberate sweeping exit ("はらい") from a grounded stop ("止め")
+     * using the true raw touch velocities at lift-off.
+     * Returns 0f for a crisp rounded stop ("止め") and up to 1f for a fast sweep ("はらい").
+     */
+    private fun detectHaraiStrength(raw: List<StrokePoint>): Float {
+        if (raw.size < 5) return 0f
+        val totalLen = polylineLength(raw)
+        if (totalLen < baseWidth * 3.5f) return 0f
+
+        // Compute segment speeds (pt/ms)
+        val segCount = raw.size - 1
+        val speeds = FloatArray(segCount) { i ->
+            val dt = max(1L, raw[i + 1].timestamp - raw[i].timestamp).toFloat()
+            hypot(raw[i + 1].x - raw[i].x, raw[i + 1].y - raw[i].y) / dt
+        }
+
+        // If user paused right before lifting finger/pen, it's definitely a "止め"
+        val finalDt = raw.last().timestamp - raw[raw.lastIndex - 1].timestamp
+        if (finalDt > 45L && speeds.last() < 0.14f) return 0f
+
+        val midStart = (segCount * 0.20f).toInt().coerceIn(0, segCount - 1)
+        val midEnd = (segCount * 0.75f).toInt().coerceIn(midStart + 1, segCount)
+        var midSum = 0f
+        for (i in midStart until midEnd) midSum += speeds[i]
+        val midVel = (midSum / max(1, midEnd - midStart)).coerceAtLeast(0.05f)
+
+        val tailCount = min(5, max(2, (segCount * 0.22f).toInt()))
+        var tailSum = 0f
+        for (i in (segCount - tailCount) until segCount) tailSum += speeds[i]
+        val tailVel = tailSum / tailCount
+
+        // Slow lift-off or clear deceleration -> "止め" (grounded rounded stop)
+        if (tailVel < 0.22f || tailVel < midVel * 0.70f) return 0f
+
+        val speedScore = ((tailVel - 0.22f) / 0.36f).coerceIn(0f, 1f)
+        val ratioScore = ((tailVel / midVel - 0.70f) / 0.45f).coerceIn(0f, 1f)
+        return (speedScore * (0.45f + 0.55f * ratioScore)).coerceIn(0f, 1f)
     }
 
     private fun oneEuroFilter(x: Float, y: Float, timestampMs: Long): Pair<Float, Float> {
@@ -195,9 +236,10 @@ class StrokeStabilizer(
     private fun computeInitialWidth(point: StrokePoint): Float {
         return when (penType) {
             PenType.BALLPOINT, PenType.HIGHLIGHTER -> baseWidth
-            PenType.FOUNTAIN -> baseWidth * 0.85f
-            PenType.BRUSH -> baseWidth * 0.55f
-            PenType.PENCIL -> baseWidth * 0.9f
+            // Natural touch-down ("トンっ") instead of pinched sharp tip
+            PenType.FOUNTAIN -> baseWidth * 1.04f
+            PenType.BRUSH -> baseWidth * 1.12f
+            PenType.PENCIL -> baseWidth * 0.95f
         }
     }
 
@@ -219,13 +261,13 @@ class StrokeStabilizer(
             PenType.FOUNTAIN -> {
                 // Classic 35° calligraphy nib modulation + velocity feel
                 val nibAngle = (35.0 * PI / 180.0).toFloat()
-                val nibFactor = 0.62f + 0.52f * abs(sin(angle - nibAngle))
-                val speedMod = 0.82f + 0.36f * pressFactor
+                val nibFactor = 0.66f + 0.48f * abs(sin(angle - nibAngle))
+                val speedMod = 0.84f + 0.32f * pressFactor
                 baseWidth * (1f - dyn + dyn * nibFactor * speedMod)
             }
             PenType.BRUSH -> {
                 // Expressive calligraphy brush: slow/heavy = thick, fast/light = thin
-                val brushScale = 0.32f + 1.18f * pressFactor.pow(1.15f)
+                val brushScale = 0.42f + 1.06f * pressFactor.pow(1.1f)
                 baseWidth * (1f - dyn + dyn * brushScale)
             }
             PenType.PENCIL -> {
@@ -236,11 +278,11 @@ class StrokeStabilizer(
         }
 
         // Smooth width transitions to avoid abrupt bulges
-        val clamped = targetWidth.coerceIn(baseWidth * 0.22f, baseWidth * 1.65f)
+        val clamped = targetWidth.coerceIn(baseWidth * 0.30f, baseWidth * 1.65f)
         return prevWidth * 0.65f + clamped * 0.35f
     }
 
-    private fun applyFinalWidths(points: List<StrokePoint>): List<StrokePoint> {
+    private fun applyFinalWidths(points: List<StrokePoint>, haraiStrength: Float = 0f): List<StrokePoint> {
         if (points.size <= 1) return points
         if (!penType.usesPressureAndVelocity) {
             return points.map { it.copy(width = baseWidth) }
@@ -265,27 +307,51 @@ class StrokeStabilizer(
 
             var w = computePointWidth(p.pressure, vel, angle, prevW, progress)
 
-            // Entry & exit calligraphic tapering (入り・抜き)
-            val entryTaperRatio = when (penType) {
-                PenType.BRUSH -> 0.12f
-                PenType.FOUNTAIN -> 0.06f
-                else -> 0.04f
+            // 1. Entry ("トンっ" uchi-komi): full, slightly bold touch-down that settles smoothly
+            val entrySpan = when (penType) {
+                PenType.BRUSH -> 0.09f
+                PenType.FOUNTAIN -> 0.05f
+                else -> 0.03f
             }
-            val exitTaperRatio = when (penType) {
-                PenType.BRUSH -> 0.18f
-                PenType.FOUNTAIN -> 0.10f
-                else -> 0.05f
+            if (progress < entrySpan) {
+                val t = (progress / entrySpan).coerceIn(0f, 1f)
+                val ease = 0.5f * (1f + cos(t * PI.toFloat())) // 1 at start -> 0 at entrySpan
+                val boost = when (penType) {
+                    PenType.BRUSH -> 0.14f
+                    PenType.FOUNTAIN -> 0.06f
+                    else -> 0.0f
+                }
+                w *= (1f + boost * ease)
             }
 
-            if (progress < entryTaperRatio) {
-                val t = progress / entryTaperRatio
-                val minStart = if (penType == PenType.BRUSH) 0.45f else 0.72f
-                w *= (minStart + (1f - minStart) * t)
-            }
-            if (progress > 1f - exitTaperRatio) {
-                val t = (1f - progress) / exitTaperRatio
-                val minEnd = if (penType == PenType.BRUSH) 0.18f else 0.48f
-                w *= (minEnd + (1f - minEnd) * t)
+            // 2. Exit: "はらい" (sweep -> graceful taper) vs "止め" (stop -> grounded rounded "トンっ")
+            if (haraiStrength > 0.12f) {
+                val exitSpan = when (penType) {
+                    PenType.BRUSH -> 0.14f + 0.10f * haraiStrength
+                    PenType.FOUNTAIN -> 0.10f + 0.06f * haraiStrength
+                    else -> 0.06f
+                }
+                if (progress > 1f - exitSpan) {
+                    val t = ((1f - progress) / exitSpan).coerceIn(0f, 1f) // 1 at span start -> 0 at tip
+                    val targetMinEnd = when (penType) {
+                        PenType.BRUSH -> 1f - (1f - 0.18f) * haraiStrength
+                        PenType.FOUNTAIN -> 1f - (1f - 0.36f) * haraiStrength
+                        else -> 0.75f
+                    }
+                    w *= (targetMinEnd + (1f - targetMinEnd) * t.pow(0.85f))
+                }
+            } else {
+                // Grounded "止め": keep full rounded width with a subtle brush rest swell
+                val tomeSpan = if (penType == PenType.BRUSH) 0.07f else 0.04f
+                if (progress > 1f - tomeSpan) {
+                    val t = ((progress - (1f - tomeSpan)) / tomeSpan).coerceIn(0f, 1f) // 0 -> 1 at tip
+                    val swell = when (penType) {
+                        PenType.BRUSH -> 0.07f * sin(t * PI.toFloat() * 0.7f)
+                        PenType.FOUNTAIN -> 0.03f * sin(t * PI.toFloat() * 0.7f)
+                        else -> 0f
+                    }
+                    w *= (1f + swell)
+                }
             }
 
             prevW = w

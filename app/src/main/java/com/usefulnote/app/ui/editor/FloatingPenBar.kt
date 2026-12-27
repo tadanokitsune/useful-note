@@ -95,7 +95,7 @@ fun FloatingPenBar(
     onRemovePaletteColor: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var offsetX by remember { mutableFloatStateOf(16f) }
+    var offsetX by remember { mutableFloatStateOf(156f) }
     var offsetY by remember { mutableFloatStateOf(14f) }
     var barSize by remember { mutableStateOf(IntSize.Zero) }
     var isVertical by remember { mutableStateOf(false) }

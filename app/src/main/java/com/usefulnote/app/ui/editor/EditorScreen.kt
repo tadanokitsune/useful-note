@@ -770,12 +770,41 @@ fun EditorScreen(
                     )
                 }
 
+                // Circular iOS-style Sidebar toggle button at top-left right below the menu bar
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !showPageSidebar && !isFullscreen,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 10.dp, top = 10.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .border(
+                                0.6.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                CircleShape
+                            )
+                            .clickable { showPageSidebar = true }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            IosSidebarIcon(
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+
                 // Floating Read-Only Mode pill (tap to resume editing)
                 androidx.compose.animation.AnimatedVisibility(
                     visible = isReadOnlyMode,
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(10.dp)
+                        .padding(start = if (!showPageSidebar && !isFullscreen) 56.dp else 10.dp, top = 10.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -1492,6 +1521,50 @@ private fun StudyTimerPill(
             IconButton(onClick = onClose, modifier = Modifier.size(26.dp)) {
                 Icon(Icons.Default.Close, contentDescription = "閉じる", modifier = Modifier.size(15.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun IosSidebarIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val sw = 1.6.dp.toPx()
+        val inset = sw * 0.6f
+        val rectW = size.width - inset * 2f
+        val rectH = size.height - inset * 2f
+        val corner = 3.2.dp.toPx()
+        // Outer rounded frame
+        drawRoundRect(
+            color = tint,
+            topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
+            size = androidx.compose.ui.geometry.Size(rectW, rectH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner, corner),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = sw)
+        )
+        // Left sidebar vertical divider (at ~36% width)
+        val dividerX = inset + rectW * 0.36f
+        drawLine(
+            color = tint,
+            start = androidx.compose.ui.geometry.Offset(dividerX, inset),
+            end = androidx.compose.ui.geometry.Offset(dividerX, inset + rectH),
+            strokeWidth = sw
+        )
+        // 3 subtle horizontal lines inside the left sidebar pane (SF Symbol sidebar.left style)
+        val barLeft = inset + rectW * 0.11f
+        val barRight = dividerX - rectW * 0.09f
+        val barStroke = 1.25.dp.toPx()
+        listOf(0.30f, 0.50f, 0.70f).forEach { frac ->
+            val y = inset + rectH * frac
+            drawLine(
+                color = tint,
+                start = androidx.compose.ui.geometry.Offset(barLeft, y),
+                end = androidx.compose.ui.geometry.Offset(barRight, y),
+                strokeWidth = barStroke,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round
+            )
         }
     }
 }
