@@ -182,6 +182,8 @@ fun EditorScreen(
     onSelectionRotated: (Float, Float, Float) -> Unit,
     onQuickScaleSelection: (Float) -> Unit,
     onRecolorSelection: (Int) -> Unit,
+    onRestyleSelectionWidth: (Float) -> Unit = {},
+    onSmartPaste: () -> Unit = {},
     onCropAndPasteSelection: () -> Unit,
     onSelectionCleared: () -> Unit,
     onDuplicateSelection: () -> Unit,
@@ -364,7 +366,7 @@ fun EditorScreen(
                     }
                     ActiveTool.ERASER -> {
                         ToolChipButton(
-                            icon = Icons.Default.CleaningServices,
+                            icon = com.usefulnote.app.ui.theme.EraserVectorIcon,
                             label = "消しゴム",
                             selected = state.activeTool == ActiveTool.ERASER,
                             onClick = {
@@ -566,6 +568,14 @@ fun EditorScreen(
                     onClick = { showPasteMenu = true }
                 )
                 DropdownMenu(expanded = showPasteMenu, onDismissRequest = { showPasteMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("スマートペースト (URLカード / リンク / テキスト)") },
+                        leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
+                        onClick = {
+                            showPasteMenu = false
+                            onSmartPaste()
+                        }
+                    )
                     DropdownMenuItem(
                         text = { Text("アルバムから画像を挿入") },
                         leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null) },
@@ -1297,11 +1307,18 @@ fun EditorScreen(
                                     Text("解除", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
+                            if (state.lassoSelection.textBoxIds.isNotEmpty()) {
+                                TextButton(onClick = onSmartPaste) {
+                                    Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("URL貼付", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                             if (state.lassoSelection.strokeIds.isNotEmpty() || state.lassoSelection.textBoxIds.isNotEmpty()) {
                                 TextButton(onClick = { showRecolorDialog = true }) {
                                     Icon(Icons.Default.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(3.dp))
-                                    Text("色", style = MaterialTheme.typography.labelMedium)
+                                    Text("色・太さ", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                             if (state.lassoSelection.hasElements) {
@@ -1539,26 +1556,55 @@ fun EditorScreen(
     }
 
     if (showRecolorDialog) {
+        val selectedStrokes = remember(page.strokes, state.lassoSelection.strokeIds) {
+            page.strokes.filter { it.id in state.lassoSelection.strokeIds }
+        }
+        val initialW = remember(selectedStrokes) {
+            selectedStrokes.firstOrNull()?.baseWidth?.coerceIn(0.5f, 24f) ?: 2.5f
+        }
+        var widthSlider by remember(initialW) { mutableFloatStateOf(initialW) }
+
         AlertDialog(
             onDismissRequest = { showRecolorDialog = false },
-            title = { Text("選択中の色を変更") },
+            title = { Text("色・線の太さを変更") },
             text = {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    (DefaultPalettes.penColors + state.preferences.customColors).distinct().forEach { argb ->
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color(argb))
-                                .border(1.dp, Color(0x44000000), CircleShape)
-                                .clickable {
-                                    onRecolorSelection(argb)
-                                    showRecolorDialog = false
-                                }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("色を選択（タップで即適用）", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        (DefaultPalettes.penColors + state.preferences.customColors).distinct().forEach { argb ->
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(argb))
+                                    .border(1.dp, Color(0x44000000), CircleShape)
+                                    .clickable {
+                                        onRecolorSelection(argb)
+                                        showRecolorDialog = false
+                                    }
+                            )
+                        }
+                    }
+                    if (selectedStrokes.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text("線の太さ: ${"%.1f".format(widthSlider)} pt", style = MaterialTheme.typography.labelMedium)
+                        Slider(
+                            value = widthSlider,
+                            onValueChange = { widthSlider = it },
+                            valueRange = 0.5f..24f
                         )
+                        Button(
+                            onClick = {
+                                onRestyleSelectionWidth(widthSlider)
+                                showRecolorDialog = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("線の太さを適用")
+                        }
                     }
                 }
             },
@@ -1722,7 +1768,16 @@ fun EditorScreen(
                     }
                     OutlinedTextField(
                         value = textInput,
-                        onValueChange = { textInput = it },
+                        onValueChange = { newVal ->
+                            val trimmedNew = newVal.trim()
+                            val isPastedUrl = Regex("""^https?://[^\s]+$""", RegexOption.IGNORE_CASE).matches(trimmedNew)
+                            if (isPastedUrl && textInput.isNotBlank() && !Regex("""^https?://[^\s]+$""", RegexOption.IGNORE_CASE).matches(textInput.trim())) {
+                                // Smart paste: keep existing text and attach pasted URL as hyperlink!
+                                linkInput = trimmedNew
+                            } else {
+                                textInput = newVal
+                            }
+                        },
                         label = { Text("本文") },
                         minLines = 2,
                         maxLines = 5,

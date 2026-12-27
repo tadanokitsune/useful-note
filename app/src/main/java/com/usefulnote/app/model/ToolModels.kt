@@ -35,9 +35,9 @@ data class CloudSyncConfig(
 )
 
 enum class EraserMode(val labelJa: String) {
-    STROKE("線ごと消す"),
-    PARTIAL_EXACT("円内を正確に消す"),
-    PARTIAL_ROUNDED("少し外も消し角を丸く"),
+    STROKE("スクロール消しゴム"),
+    PARTIAL_ROUNDED("普通の消しゴム"),
+    PARTIAL_EXACT("精密な消しゴム"),
     HIGHLIGHTER_ONLY("マーカーのみ")
 }
 

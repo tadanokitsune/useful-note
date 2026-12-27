@@ -213,6 +213,8 @@ data class TextBoxItem(
     val rotationDeg: Float = 0f,
     val isVertical: Boolean = false,
     val linkUrl: String? = null,
+    val isLinkCard: Boolean = false,
+    val linkSubtitle: String? = null,
     val groupId: String? = null,
     val zIndex: Int = 0
 ) {
@@ -238,6 +240,7 @@ data class TextBoxItem(
     }
 
     fun estimatedHeight(): Float {
+        if (isLinkCard) return (fontSizePt * 3.1f + 16f).coerceAtLeast(48f)
         if (isVertical) return verticalSize().second
         val lines = text.split("\n").sumOf { line ->
             val charsPerLine = ((width / (fontSizePt * 0.85f)).toInt()).coerceAtLeast(4)
@@ -247,6 +250,9 @@ data class TextBoxItem(
     }
 
     fun bounds(): RectBounds {
+        if (isLinkCard) {
+            return RectBounds(x, y, x + width.coerceAtLeast(140f), y + estimatedHeight())
+        }
         if (isVertical) {
             val (vw, vh) = verticalSize()
             return RectBounds(x, y, x + vw, y + vh)
@@ -259,7 +265,7 @@ data class TextBoxItem(
      * used for convenient tap-to-edit without accidentally intercepting nearby handwriting.
      */
     fun tightTextBounds(): RectBounds {
-        if (isVertical) {
+        if (isLinkCard || isVertical) {
             return bounds()
         }
         val lines = text.split("\n").ifEmpty { listOf("") }

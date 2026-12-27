@@ -248,6 +248,8 @@ class MainActivity : ComponentActivity() {
                         onSelectionRotated = { px, py, a -> viewModel.rotateLassoSelection(px, py, a) },
                         onQuickScaleSelection = { factor -> viewModel.scaleLassoSelectionByFactor(factor) },
                         onRecolorSelection = { color -> viewModel.recolorLassoSelection(color) },
+                        onRestyleSelectionWidth = { widthPt -> viewModel.restyleLassoSelectionWidth(widthPt) },
+                        onSmartPaste = { viewModel.smartPasteFromClipboard() },
                         onCropAndPasteSelection = { viewModel.cropSelectionAndPasteAsImage() },
                         onSelectionCleared = { viewModel.clearLassoSelection() },
                         onDuplicateSelection = { viewModel.duplicateLassoSelection() },

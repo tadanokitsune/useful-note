@@ -175,6 +175,58 @@ object StrokeRenderer {
         }
         canvas.translate(tb.x, tb.y)
 
+        if (tb.isLinkCard) {
+            val cardRect = RectF(0f, 0f, b.width, b.height)
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFF8FAFC.toInt()
+                style = Paint.Style.FILL
+            }
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFCBD5E1.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 1.0f
+            }
+            val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF2563EB.toInt()
+                style = Paint.Style.FILL
+            }
+            canvas.drawRoundRect(cardRect, 7f, 7f, bgPaint)
+            canvas.drawRoundRect(cardRect, 7f, 7f, borderPaint)
+            canvas.drawRoundRect(RectF(0f, 0f, 4.5f, b.height), 4f, 4f, accentPaint)
+
+            val titlePaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF0F172A.toInt()
+                textSize = tb.fontSizePt.coerceIn(10f, 18f)
+                isFakeBoldText = true
+            }
+            val subPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF2563EB.toInt()
+                textSize = (tb.fontSizePt * 0.76f).coerceIn(8f, 13f)
+            }
+            val innerW = (b.width - 20f).toInt().coerceAtLeast(48)
+            val titleLayout = android.text.StaticLayout.Builder
+                .obtain(tb.text, 0, tb.text.length, titlePaint, innerW)
+                .setMaxLines(2)
+                .setEllipsize(android.text.TextUtils.TruncateAt.END)
+                .build()
+            canvas.save()
+            canvas.translate(12f, 8f)
+            titleLayout.draw(canvas)
+            val subText = tb.linkSubtitle?.takeIf { it.isNotBlank() } ?: tb.linkUrl.orEmpty()
+            if (subText.isNotBlank()) {
+                val subY = (titleLayout.height + subPaint.textSize + 4f).coerceAtMost(b.height - 14f)
+                canvas.drawText(
+                    android.text.TextUtils.ellipsize(subText, subPaint, innerW.toFloat(), android.text.TextUtils.TruncateAt.END).toString(),
+                    0f,
+                    subY,
+                    subPaint
+                )
+            }
+            canvas.restore()
+            canvas.restore()
+            return
+        }
+
         if (tb.isVertical) {
             val lines = tb.text.split("\n").ifEmpty { listOf("") }
             val colStep = tb.fontSizePt * 1.38f

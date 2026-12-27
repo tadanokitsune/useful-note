@@ -729,7 +729,7 @@ private fun SettingSwitchRow(
 private fun toolIconFor(tool: ActiveTool): ImageVector = when (tool) {
     ActiveTool.PEN -> Icons.Default.Edit
     ActiveTool.HIGHLIGHTER -> Icons.Default.Highlight
-    ActiveTool.ERASER -> Icons.Default.CleaningServices
+    ActiveTool.ERASER -> com.usefulnote.app.ui.theme.EraserVectorIcon
     ActiveTool.LASSO -> Icons.Default.Crop
     ActiveTool.TEXT -> Icons.Default.TextFields
     ActiveTool.TAPE -> Icons.Default.VisibilityOff

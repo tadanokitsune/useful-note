@@ -1581,10 +1581,14 @@ class NoteCanvasView(context: Context) : View(context) {
             return
         }
 
-        // If already snapped to a line/curve/arrow, let user live-drag the endpoint!
+        // If already snapped to a line/curve/arrow, let user live-drag the endpoint (with magnetic endpoint snap)!
         val snapped = snappedShape
         if (snapped != null) {
-            val adjusted = ShapeRecognizer.adjustSnappedShape(snapped, px, py)
+            val adjusted = ShapeRecognizer.snapLineToExistingEndpoints(
+                ShapeRecognizer.adjustSnappedShape(snapped, px, py),
+                page.strokes,
+                stroke.baseWidth
+            )
             snappedShape = adjusted
             activeStroke = stroke.copy(points = adjusted.points, isShapeSnapped = true, shapeLabel = adjusted.kind.labelJa)
             invalidate()
@@ -1621,7 +1625,8 @@ class NoteCanvasView(context: Context) : View(context) {
     private fun triggerHoldToSnap() {
         if (!isDrawing || snappedShape != null) return
         val stroke = activeStroke ?: return
-        val recognized = ShapeRecognizer.recognize(stroke.points, stroke.baseWidth) ?: return
+        val rawRecognized = ShapeRecognizer.recognize(stroke.points, stroke.baseWidth) ?: return
+        val recognized = ShapeRecognizer.snapLineToExistingEndpoints(rawRecognized, page.strokes, stroke.baseWidth)
         snappedShape = recognized
         activeStroke = stroke.copy(
             points = recognized.points,

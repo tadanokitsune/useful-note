@@ -693,6 +693,31 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     // ---- Drawing, Erasing, TextBox, MaskTape, Undo / Redo ----
 
     fun addStroke(stroke: Stroke) {
+        val curPage = _uiState.value.currentPage
+        if (curPage != null &&
+            !stroke.isShapeSnapped &&
+            stroke.penType != PenType.HIGHLIGHTER &&
+            com.usefulnote.app.engine.ShapeRecognizer.isScratchOutGesture(stroke.points)
+        ) {
+            val scribbleBounds = stroke.bounds()?.expanded(4f)
+            if (scribbleBounds != null) {
+                val hitIds = curPage.strokes.filter { existing ->
+                    val eb = existing.bounds() ?: return@filter false
+                    val overlapsBox = eb.left <= scribbleBounds.right && eb.right >= scribbleBounds.left &&
+                        eb.top <= scribbleBounds.bottom && eb.bottom >= scribbleBounds.top
+                    if (!overlapsBox) return@filter false
+                    existing.points.any { pt -> scribbleBounds.contains(pt.x, pt.y) }
+                }.mapTo(HashSet()) { it.id }
+
+                if (hitIds.isNotEmpty()) {
+                    mutateCurrentPage("スクラッチ消し") { page ->
+                        page.copy(strokes = page.strokes.filterNot { it.id in hitIds })
+                    }
+                    showBanner("スクラッチ消しで${hitIds.size}本の線を消去しました")
+                    return
+                }
+            }
+        }
         mutateCurrentPage("ストローク追加") { page ->
             page.copy(strokes = page.strokes + stroke)
         }
@@ -1023,6 +1048,30 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         showBanner("選択中の色を変更しました")
+    }
+
+    fun restyleLassoSelectionWidth(newWidthPt: Float) {
+        val sel = _uiState.value.lassoSelection
+        if (sel.strokeIds.isEmpty()) return
+        val targetW = newWidthPt.coerceIn(0.5f, 36f)
+        mutateCurrentPage("線の太さ変更") { page ->
+            page.copy(
+                strokes = page.strokes.map { s ->
+                    if (s.id in sel.strokeIds) {
+                        val ratio = targetW / s.baseWidth.coerceAtLeast(0.5f)
+                        s.copy(
+                            baseWidth = targetW,
+                            points = s.points.map { p ->
+                                p.copy(width = (p.width * ratio).coerceIn(0.4f, 48f))
+                            }
+                        )
+                    } else {
+                        s
+                    }
+                }
+            )
+        }
+        showBanner("線の太さを ${"%.1f".format(targetW)} pt に変更しました")
     }
 
     /**
@@ -1384,6 +1433,121 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         }
         showBanner("ステッカー「${sticker.name}」を配置しました")
     }
+
+    // ---- Smart Paste (Auto-link selected text & URL Title Card) ----
+
+    fun smartPasteFromClipboard() {
+        val clipboard = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = clipboard.primaryClip
+        if (clip == null || clip.itemCount == 0) {
+            showBanner("クリップボードが空です")
+            return
+        }
+        val rawText = clip.getItemAt(0).coerceToText(getApplication())?.toString()?.trim().orEmpty()
+        if (rawText.isEmpty()) {
+            if (!pasteImageFromClipboard()) {
+                showBanner("クリップボードに貼り付け可能なデータがありません")
+            }
+            return
+        }
+
+        val urlMatch = Regex("""^https?://[^\s]+$""", RegexOption.IGNORE_CASE).matches(rawText)
+        val sel = _uiState.value.lassoSelection
+
+        if (urlMatch && sel.textBoxIds.isNotEmpty()) {
+            // Smart Auto-Link: attach URL as hyperlink without overwriting the selected text!
+            mutateCurrentPage("自動ハイパーリンク化") { page ->
+                page.copy(
+                    textBoxes = page.textBoxes.map { tb ->
+                        if (tb.id in sel.textBoxIds) tb.copy(linkUrl = rawText) else tb
+                    }
+                )
+            }
+            showBanner("選択中のテキストにURLリンクを設定しました")
+            return
+        }
+
+        val page = _uiState.value.currentPage ?: return
+        if (urlMatch) {
+            // Standalone URL: fetch web page title asynchronously and create a Link Card!
+            showBanner("ページタイトルを取得中...")
+            viewModelScope.launch {
+                val (title, host) = fetchUrlTitleAndHost(rawText)
+                val cardW = min(240f, (page.widthPt - 32f).coerceAtLeast(160f))
+                val cx = ((page.widthPt - cardW) * 0.5f).coerceAtLeast(16f)
+                val cy = (page.heightPt * 0.35f).coerceAtLeast(32f)
+                val card = com.usefulnote.app.model.TextBoxItem(
+                    text = title,
+                    x = cx,
+                    y = cy,
+                    width = cardW,
+                    fontSizePt = 13f,
+                    colorArgb = 0xFF0F172A.toInt(),
+                    linkUrl = rawText,
+                    isLinkCard = true,
+                    linkSubtitle = host
+                )
+                mutateCurrentPage("URLカード貼り付け") { p ->
+                    p.copy(textBoxes = p.textBoxes + card)
+                }
+                _uiState.update {
+                    it.copy(
+                        activeTool = ActiveTool.LASSO,
+                        lassoSelection = LassoSelection(
+                            textBoxIds = setOf(card.id),
+                            bounds = card.bounds().expanded(6f)
+                        )
+                    )
+                }
+                showBanner("リンクカード「$title」を貼り付けました")
+            }
+        } else {
+            // Regular plain text paste
+            val cx = (page.widthPt * 0.2f).coerceAtLeast(24f)
+            val cy = (page.heightPt * 0.3f).coerceAtLeast(36f)
+            addTextBox(rawText, cx, cy, 14f, _uiState.value.penSettings.colorArgb)
+            showBanner("テキストを貼り付けました")
+        }
+    }
+
+    private suspend fun fetchUrlTitleAndHost(urlStr: String): Pair<String, String> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val host = runCatching { Uri.parse(urlStr).host.orEmpty().removePrefix("www.") }.getOrDefault("")
+            val fallbackTitle = host.ifBlank { urlStr.take(40) }
+            val fetched = runCatching {
+                val conn = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 3000
+                    readTimeout = 3000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Mozilla/5.0 UsefulNote")
+                }
+                try {
+                    val stream = conn.inputStream
+                    val buf = ByteArray(32768)
+                    var total = 0
+                    while (total < buf.size) {
+                        val n = stream.read(buf, total, buf.size - total)
+                        if (n <= 0) break
+                        total += n
+                    }
+                    val html = String(buf, 0, total, Charsets.UTF_8)
+                    val m = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                        .find(html)
+                    m?.groupValues?.getOrNull(1)
+                        ?.replace(Regex("""\s+"""), " ")
+                        ?.replace("&amp;", "&")
+                        ?.replace("&lt;", "<")
+                        ?.replace("&gt;", ">")
+                        ?.replace("&quot;", "\"")
+                        ?.replace("&#39;", "'")
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+            (fetched ?: fallbackTitle) to host.ifBlank { urlStr }
+        }
 
     fun deleteLassoSelection() {
         val sel = _uiState.value.lassoSelection

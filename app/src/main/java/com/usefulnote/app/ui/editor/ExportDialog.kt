@@ -107,7 +107,21 @@ fun ExportDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("用紙・PDF背景を含める", style = MaterialTheme.typography.bodyMedium)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (format == ExportFormat.PDF) "背景の罫線・方眼を含める" else "用紙・PDF背景を含める",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            if (format == ExportFormat.PDF) {
+                                if (includePaperBg) "ON: 罫線・方眼・用紙色そのまま出力" else "OFF: 白紙背景にして出力"
+                            } else {
+                                if (includePaperBg) "ON: 背景を含めて出力" else "OFF: 透過（PNG）または白紙で出力"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Switch(checked = includePaperBg, onCheckedChange = { includePaperBg = it })
                 }
 

@@ -834,4 +834,128 @@ object ShapeRecognizer {
         }
         return out
     }
+
+    /**
+     * Magnetically snaps the start and/or end point of a recognized straight line (or arrow)
+     * to nearby endpoints of existing lines/shapes on the page so axes, triangles, and polygons
+     * connect cleanly without gaps.
+     */
+    fun snapLineToExistingEndpoints(
+        shape: RecognizedShape,
+        existingStrokes: List<com.usefulnote.app.model.Stroke>,
+        baseWidth: Float,
+        snapRadiusPt: Float = 16f
+    ): RecognizedShape {
+        if (shape.kind != RecognizedShapeKind.LINE || shape.points.size < 2) return shape
+        val start = shape.points.first()
+        val end = shape.points.last()
+
+        val candidateEndpoints = mutableListOf<Pair<Float, Float>>()
+        for (s in existingStrokes) {
+            if (s.points.size < 2) continue
+            if (s.isShapeSnapped || s.points.size <= 30) {
+                candidateEndpoints.add(s.points.first().x to s.points.first().y)
+                candidateEndpoints.add(s.points.last().x to s.points.last().y)
+            }
+        }
+        if (candidateEndpoints.isEmpty()) return shape
+
+        fun findNearest(x: Float, y: Float): Pair<Float, Float>? {
+            var best: Pair<Float, Float>? = null
+            var bestDist = snapRadiusPt
+            for (pt in candidateEndpoints) {
+                val d = hypot(pt.first - x, pt.second - y)
+                if (d < bestDist) {
+                    bestDist = d
+                    best = pt
+                }
+            }
+            return best
+        }
+
+        val snappedStart = findNearest(start.x, start.y)
+        val snappedEnd = findNearest(end.x, end.y)
+        if (snappedStart == null && snappedEnd == null) return shape
+
+        val sx = snappedStart?.first ?: start.x
+        val sy = snappedStart?.second ?: start.y
+        val ex = snappedEnd?.first ?: end.x
+        val ey = snappedEnd?.second ?: end.y
+        if (hypot(ex - sx, ey - sy) < 4f) return shape
+
+        return shape.copy(
+            startX = sx,
+            startY = sy,
+            points = generateLinePoints(sx, sy, ex, ey, baseWidth)
+        )
+    }
+
+    /**
+     * Detects a rapid back-and-forth scribble ("スクラッチ消し") gesture over existing handwriting.
+     * Requires at least 3 sharp direction reversals (>125°) within a compact area so normal
+     * Japanese/English writing never false-triggers.
+     */
+    fun isScratchOutGesture(points: List<StrokePoint>): Boolean {
+        if (points.size < 14) return false
+
+        // Subsample points with minimum spacing of 3.5pt to ignore finger micro-jitter
+        val verts = mutableListOf<StrokePoint>()
+        verts.add(points.first())
+        for (i in 1 until points.size) {
+            val prev = verts.last()
+            val cur = points[i]
+            if (hypot(cur.x - prev.x, cur.y - prev.y) >= 3.5f) {
+                verts.add(cur)
+            }
+        }
+        if (verts.size < 6) return false
+
+        var minX = Float.POSITIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        var totalLen = 0f
+
+        for (i in verts.indices) {
+            val p = verts[i]
+            if (p.x < minX) minX = p.x
+            if (p.y < minY) minY = p.y
+            if (p.x > maxX) maxX = p.x
+            if (p.y > maxY) maxY = p.y
+            if (i > 0) {
+                totalLen += hypot(p.x - verts[i - 1].x, p.y - verts[i - 1].y)
+            }
+        }
+
+        val diag = hypot(maxX - minX, maxY - minY)
+        if (diag < 12f || totalLen < 52f) return false
+        if (totalLen / diag < 2.5f) return false
+
+        // Count sharp direction reversals (angle > ~122 degrees, cos < -0.53)
+        var reversals = 0
+        var prevUx = 0f
+        var prevUy = 0f
+        var hasPrevDir = false
+        for (i in 1 until verts.size) {
+            val dx = verts[i].x - verts[i - 1].x
+            val dy = verts[i].y - verts[i - 1].y
+            val segLen = hypot(dx, dy)
+            if (segLen < 4.5f) continue
+            val ux = dx / segLen
+            val uy = dy / segLen
+            if (hasPrevDir) {
+                val dot = prevUx * ux + prevUy * uy
+                if (dot < -0.53f) {
+                    reversals++
+                    prevUx = ux
+                    prevUy = uy
+                }
+            } else {
+                prevUx = ux
+                prevUy = uy
+                hasPrevDir = true
+            }
+        }
+        return reversals >= 3
+    }
 }

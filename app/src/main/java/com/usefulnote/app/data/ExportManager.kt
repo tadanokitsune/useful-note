@@ -202,15 +202,27 @@ class ExportManager(
                     idx + 1
                 ).create()
                 val pdfPage = document.startPage(pageInfo)
-                val pdfBg = page.pdfFileName?.let { fn ->
-                    page.pdfPageIndex?.let { pIdx -> pdfImporter.renderPdfPage(notebookId, fn, pIdx, 3.0f) }
+                val pdfBg = if (includePaperBackground) {
+                    page.pdfFileName?.let { fn ->
+                        page.pdfPageIndex?.let { pIdx -> pdfImporter.renderPdfPage(notebookId, fn, pIdx, 3.0f) }
+                    }
+                } else {
+                    null
+                }
+                val pageToRender = if (includePaperBackground) {
+                    page
+                } else {
+                    page.copy(
+                        template = com.usefulnote.app.model.PaperTemplate.BLANK,
+                        backgroundColor = com.usefulnote.app.model.PaperBackgroundColor.WHITE
+                    )
                 }
                 StrokeRenderer.renderPage(
                     canvas = pdfPage.canvas,
-                    page = page,
+                    page = pageToRender,
                     pdfBackground = pdfBg,
                     imageProvider = { repository.getImageBitmapSync(notebookId, it) },
-                    includePaperBackground = includePaperBackground
+                    includePaperBackground = true
                 )
                 document.finishPage(pdfPage)
             }
