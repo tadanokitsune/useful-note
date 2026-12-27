@@ -65,6 +65,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
@@ -72,6 +73,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -190,6 +192,11 @@ fun EditorScreen(
     onPasteImageFromClipboard: () -> Unit,
     onShapeSnappedFeedback: (String) -> Unit,
     onDismissBanner: () -> Unit,
+    onRecognizeNotebookText: () -> Unit = {},
+    onRecognizeLassoToText: () -> Unit = {},
+    onApplyOcrText: (String, Boolean) -> Unit = { _, _ -> },
+    onDismissOcrDialog: () -> Unit = {},
+    onCopyOcrText: (String) -> Unit = {},
     onExport: (ExportFormat, ExportScope, ExportAction, Boolean, Set<Int>) -> Unit
 ) {
     val notebook = state.currentNotebook ?: return
@@ -1005,6 +1012,17 @@ fun EditorScreen(
                                 Spacer(Modifier.width(3.dp))
                                 Text("貼付", style = MaterialTheme.typography.labelMedium)
                             }
+                            TextButton(
+                                onClick = onRecognizeLassoToText,
+                                enabled = !state.isRecognizingText
+                            ) {
+                                Icon(Icons.Default.TextFields, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    if (state.isRecognizingText) "認識中" else "テキスト化",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
                             if (state.lassoSelection.strokeIds.isNotEmpty() || state.lassoSelection.textBoxIds.isNotEmpty()) {
                                 TextButton(onClick = { showRecolorDialog = true }) {
                                     Icon(Icons.Default.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1322,6 +1340,9 @@ fun EditorScreen(
     if (showNotebookSearch) {
         var query by remember { mutableStateOf("") }
         var jumpPage by remember(state.currentPageIndex) { mutableFloatStateOf((state.currentPageIndex + 1).toFloat()) }
+        val indexedPageCount = remember(notebook.pages) {
+            notebook.pages.count { it.recognizedText.isNotBlank() }
+        }
 
         val searchMatches = remember(notebook.pages, query) {
             val q = query.trim()
@@ -1336,6 +1357,17 @@ fun EditorScreen(
                         p.textBoxes.forEach { tb ->
                             if (tb.text.contains(q, ignoreCase = true)) {
                                 add(idx to tb.text.replace('\n', ' '))
+                            }
+                        }
+                        if (p.recognizedText.isNotBlank()) {
+                            val matchPos = p.recognizedText.indexOf(q, ignoreCase = true)
+                            if (matchPos >= 0) {
+                                val flat = p.recognizedText.replace('\n', ' ')
+                                val start = (matchPos - 14).coerceAtLeast(0)
+                                val end = (matchPos + q.length + 22).coerceAtMost(flat.length)
+                                val prefix = if (start > 0) "…" else ""
+                                val suffix = if (end < flat.length) "…" else ""
+                                add(idx to "文字認識: $prefix${flat.substring(start, end)}$suffix")
                             }
                         }
                     }
@@ -1373,22 +1405,48 @@ fun EditorScreen(
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
-                        label = { Text("テキスト・しおりを検索") },
+                        label = { Text("PDF・手書き・テキスト・しおりを検索") },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
 
+                    // On-device OCR indexing button for PDF & handwriting
+                    OutlinedButton(
+                        onClick = onRecognizeNotebookText,
+                        enabled = !state.isRecognizingText,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (state.isRecognizingText) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(state.ocrProgressLabel ?: "文字認識中...")
+                        } else {
+                            Icon(Icons.Default.TextFields, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (indexedPageCount > 0) {
+                                    "PDF・手書きを再認識 (済: $indexedPageCount/${notebook.pages.size}P)"
+                                } else {
+                                    "全ページ文字認識 (PDF・手書き)"
+                                }
+                            )
+                        }
+                    }
+
                     if (query.isNotBlank()) {
                         if (searchMatches.isEmpty()) {
                             Text(
-                                "一致するテキスト・しおりが見つかりませんでした",
+                                "一致する文字が見つかりませんでした（未認識のPDF・手書きは上のボタンで認識できます）",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                searchMatches.take(8).forEach { (pageIdx, snippet) ->
+                                searchMatches.take(10).forEach { (pageIdx, snippet) ->
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1425,6 +1483,76 @@ fun EditorScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showNotebookSearch = false }) { Text("閉じる") }
+            }
+        )
+    }
+
+    val pendingOcrText = state.pendingOcrConvertText
+    if (pendingOcrText != null) {
+        var editableText by remember(pendingOcrText) { mutableStateOf(pendingOcrText) }
+        val hasStrokes = state.lassoSelection.strokeIds.isNotEmpty()
+        AlertDialog(
+            onDismissRequest = onDismissOcrDialog,
+            title = { Text("手書き・PDFの文字認識結果") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "認識結果を編集してテキストとして配置・置換、またはコピーできます。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = editableText,
+                        onValueChange = { editableText = it },
+                        label = { Text("認識テキスト") },
+                        minLines = 3,
+                        maxLines = 8,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                onCopyOcrText(editableText)
+                                onDismissOcrDialog()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("コピー")
+                        }
+                        OutlinedButton(
+                            onClick = { onApplyOcrText(editableText, false) },
+                            enabled = editableText.isNotBlank(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("追加配置")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (hasStrokes) {
+                    Button(
+                        onClick = { onApplyOcrText(editableText, true) },
+                        enabled = editableText.isNotBlank()
+                    ) {
+                        Text("手書きをテキストに置換")
+                    }
+                } else {
+                    Button(
+                        onClick = { onApplyOcrText(editableText, false) },
+                        enabled = editableText.isNotBlank()
+                    ) {
+                        Text("テキスト配置")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissOcrDialog) { Text("閉じる") }
             }
         )
     }

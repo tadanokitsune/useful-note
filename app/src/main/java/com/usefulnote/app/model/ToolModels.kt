@@ -30,7 +30,8 @@ data class CloudSyncConfig(
     val folderDisplayName: String = "",
     val autoSyncEnabled: Boolean = false,
     val lastSyncEpochMs: Long = 0L,
-    val lastSyncSummary: String = ""
+    val lastSyncSummary: String = "",
+    val lastSyncedAtMap: Map<String, Long> = emptyMap()
 )
 
 enum class EraserMode(val labelJa: String) {

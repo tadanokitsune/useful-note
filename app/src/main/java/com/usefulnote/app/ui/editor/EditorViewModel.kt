@@ -84,7 +84,12 @@ data class AppUiState(
     val isCheckingUpdate: Boolean = false,
     val isDownloadingUpdate: Boolean = false,
     val updateDownloadProgress: Float = 0f,
-    val updateCheckResult: com.usefulnote.app.data.UpdateCheckResult? = null
+    val updateCheckResult: com.usefulnote.app.data.UpdateCheckResult? = null,
+
+    // On-device OCR / Handwriting-to-Text state
+    val isRecognizingText: Boolean = false,
+    val ocrProgressLabel: String? = null,
+    val pendingOcrConvertText: String? = null
 ) {
     val currentPage: PageData?
         get() = currentNotebook?.pages?.getOrNull(currentPageIndex)
@@ -106,6 +111,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     val backupManager = com.usefulnote.app.data.BackupManager(application)
     val cloudSyncManager = com.usefulnote.app.data.CloudSyncManager(application, repository)
     val updateManager = com.usefulnote.app.data.AppUpdateManager(application)
+    val textRecognizer = com.usefulnote.app.data.TextRecognitionManager(application)
 
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -216,12 +222,13 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun openNotebook(notebook: Notebook) {
+    fun openNotebook(notebook: Notebook, initialPageIndex: Int = 0) {
         undoHistory.clear()
-        val firstPage = notebook.pages.firstOrNull()
+        val safePageIndex = initialPageIndex.coerceIn(0, (notebook.pages.size - 1).coerceAtLeast(0))
+        val targetPage = notebook.pages.getOrNull(safePageIndex)
         val defaultZoomRect = computeZoomRectForPreset(
-            pageWidth = firstPage?.widthPt ?: PaperSize.A4.widthPt,
-            pageHeight = firstPage?.heightPt ?: PaperSize.A4.heightPt,
+            pageWidth = targetPage?.widthPt ?: PaperSize.A4.widthPt,
+            pageHeight = targetPage?.heightPt ?: PaperSize.A4.heightPt,
             preset = 1,
             left = 24f,
             top = 48f
@@ -229,7 +236,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 currentNotebook = notebook,
-                currentPageIndex = 0,
+                currentPageIndex = safePageIndex,
                 currentPdfBitmap = null,
                 lassoSelection = LassoSelection(),
                 canUndo = false,
@@ -1493,7 +1500,8 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(isCloudSyncing = true) }
             val result = cloudSyncManager.syncWithTreeUri(
                 treeUri = Uri.parse(uriStr),
-                localFolders = _uiState.value.preferences.customFolders
+                localFolders = _uiState.value.preferences.customFolders,
+                lastSyncedAtMap = _uiState.value.preferences.cloudSync.lastSyncedAtMap
             )
             val latestPrefs = _uiState.value.preferences
             val updatedPrefs = if (result.success) {
@@ -1501,7 +1509,8 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
                     customFolders = result.mergedFolders,
                     cloudSync = latestPrefs.cloudSync.copy(
                         lastSyncEpochMs = System.currentTimeMillis(),
-                        lastSyncSummary = result.message.removePrefix("同期完了: ")
+                        lastSyncSummary = result.message.removePrefix("同期完了: "),
+                        lastSyncedAtMap = result.updatedSyncedAtMap
                     )
                 )
             } else {
@@ -1511,15 +1520,187 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
                 repository.savePreferences(updatedPrefs)
             }
             val notebooks = repository.listNotebooks()
+            val refreshedCurrent = _uiState.value.currentNotebook?.let { cur ->
+                notebooks.firstOrNull { it.id == cur.id } ?: cur
+            }
             _uiState.update {
                 it.copy(
                     notebooks = notebooks,
+                    currentNotebook = refreshedCurrent,
                     preferences = updatedPrefs,
                     isCloudSyncing = false
                 )
             }
             showBanner(result.message)
         }
+    }
+
+    // ---- On-Device OCR (PDF + Handwriting Search Indexing & Lasso Handwriting-to-Text) ----
+
+    fun recognizeCurrentNotebookAllPages() {
+        val nb = _uiState.value.currentNotebook ?: return
+        if (_uiState.value.isRecognizingText) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRecognizingText = true, ocrProgressLabel = "文字認識を準備中...") }
+            val updatedPages = nb.pages.toMutableList()
+            var recognizedCount = 0
+            for (idx in updatedPages.indices) {
+                _uiState.update {
+                    it.copy(ocrProgressLabel = "${idx + 1} / ${updatedPages.size} ページ文字認識中...")
+                }
+                val page = updatedPages[idx]
+                val text = textRecognizer.recognizePage(
+                    notebookId = nb.id,
+                    page = page,
+                    pdfImporter = pdfImporter,
+                    repository = repository
+                )
+                if (text.isNotBlank()) recognizedCount++
+                updatedPages[idx] = page.copy(recognizedText = text)
+            }
+            val latestNb = _uiState.value.currentNotebook?.takeIf { it.id == nb.id } ?: nb
+            val finalPages = latestNb.pages.mapIndexed { idx, p ->
+                val ocrText = updatedPages.getOrNull(idx)?.recognizedText ?: p.recognizedText
+                p.copy(recognizedText = ocrText)
+            }
+            val updatedNb = latestNb.copy(pages = finalPages, updatedAt = System.currentTimeMillis())
+            repository.saveNotebook(updatedNb)
+            val allNotebooks = repository.listNotebooks()
+            _uiState.update {
+                it.copy(
+                    currentNotebook = if (it.currentNotebook?.id == updatedNb.id) updatedNb else it.currentNotebook,
+                    notebooks = allNotebooks,
+                    isRecognizingText = false,
+                    ocrProgressLabel = null
+                )
+            }
+            showBanner("文字認識完了（${recognizedCount}/${finalPages.size}ページから文字を検出）")
+        }
+    }
+
+    fun recognizeAllNotebooksForSearch() {
+        if (_uiState.value.isRecognizingText) return
+        viewModelScope.launch {
+            val list = repository.listNotebooks()
+            val totalPages = list.sumOf { it.pages.size }
+            if (totalPages == 0) {
+                showBanner("文字認識対象のノートがありません")
+                return@launch
+            }
+            _uiState.update { it.copy(isRecognizingText = true, ocrProgressLabel = "全ノート文字認識を開始...") }
+            var processedPages = 0
+            var detectedPages = 0
+            for (nb in list) {
+                val newPages = nb.pages.toMutableList()
+                var changed = false
+                for (i in newPages.indices) {
+                    processedPages++
+                    _uiState.update {
+                        it.copy(ocrProgressLabel = "一括文字認識中 ($processedPages / $totalPages ページ)...")
+                    }
+                    val page = newPages[i]
+                    val text = textRecognizer.recognizePage(
+                        notebookId = nb.id,
+                        page = page,
+                        pdfImporter = pdfImporter,
+                        repository = repository
+                    )
+                    if (text.isNotBlank()) detectedPages++
+                    if (text != page.recognizedText) {
+                        newPages[i] = page.copy(recognizedText = text)
+                        changed = true
+                    }
+                }
+                if (changed) {
+                    repository.saveNotebook(nb.copy(pages = newPages, updatedAt = System.currentTimeMillis()))
+                }
+            }
+            val refreshed = repository.listNotebooks()
+            _uiState.update {
+                it.copy(
+                    notebooks = refreshed,
+                    isRecognizingText = false,
+                    ocrProgressLabel = null
+                )
+            }
+            showBanner("全ノートの文字認識完了（${detectedPages}ページから文字を検出）")
+        }
+    }
+
+    fun recognizeLassoToText() {
+        val state = _uiState.value
+        val nb = state.currentNotebook ?: return
+        val page = state.currentPage ?: return
+        val sel = state.lassoSelection
+        if (sel.isEmpty || state.isRecognizingText) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRecognizingText = true, ocrProgressLabel = "選択範囲を文字認識中...") }
+            val text = textRecognizer.recognizeLassoSelection(
+                notebookId = nb.id,
+                page = page,
+                selection = sel,
+                pdfImporter = pdfImporter,
+                repository = repository
+            )
+            _uiState.update { it.copy(isRecognizingText = false, ocrProgressLabel = null) }
+            if (text.isBlank()) {
+                showBanner("選択範囲から文字を認識できませんでした")
+            } else {
+                _uiState.update { it.copy(pendingOcrConvertText = text) }
+            }
+        }
+    }
+
+    fun dismissOcrConvertDialog() {
+        _uiState.update { it.copy(pendingOcrConvertText = null) }
+    }
+
+    fun applyOcrTextToPage(text: String, replaceSelection: Boolean) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            dismissOcrConvertDialog()
+            return
+        }
+        val state = _uiState.value
+        val page = state.currentPage ?: return
+        val sel = state.lassoSelection
+        val bounds = sel.bounds ?: sel.screenshotBounds ?: RectBounds(40f, 80f, 260f, 120f)
+
+        val lineCount = trimmed.lines().size.coerceAtLeast(1)
+        val estimatedFontPt = (bounds.height / (lineCount * 1.45f)).coerceIn(11f, 24f)
+        val boxWidth = max(bounds.width, 140f).coerceAtMost((page.widthPt - bounds.left - 12f).coerceAtLeast(100f))
+        val textColor = if (page.backgroundColor == PaperBackgroundColor.DARK) 0xFFF8FAFC.toInt() else 0xFF1E293B.toInt()
+        val tb = com.usefulnote.app.model.TextBoxItem(
+            text = trimmed,
+            x = bounds.left.coerceIn(12f, (page.widthPt - 80f).coerceAtLeast(12f)),
+            y = bounds.top.coerceIn(12f, (page.heightPt - 32f).coerceAtLeast(12f)),
+            width = boxWidth,
+            fontSizePt = estimatedFontPt,
+            colorArgb = textColor
+        )
+        mutateCurrentPage(if (replaceSelection) "手書きをテキストに置換" else "認識テキストを配置") { p ->
+            val nextStrokes = if (replaceSelection && sel.strokeIds.isNotEmpty()) {
+                p.strokes.filterNot { it.id in sel.strokeIds }
+            } else {
+                p.strokes
+            }
+            p.copy(
+                strokes = nextStrokes,
+                textBoxes = p.textBoxes + tb
+            )
+        }
+        _uiState.update {
+            it.copy(
+                pendingOcrConvertText = null,
+                activeTool = ActiveTool.LASSO,
+                lassoSelection = LassoSelection(
+                    textBoxIds = setOf(tb.id),
+                    bounds = tb.bounds().expanded(6f)
+                )
+            )
+        }
+        showBanner(if (replaceSelection) "手書きをテキストに置換しました" else "認識テキストをページに配置しました")
     }
 
     // ---- In-App Update (GitHub Releases) ----
@@ -1574,5 +1755,10 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
 
     fun dismissBanner() {
         _uiState.update { it.copy(statusBanner = null) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        textRecognizer.close()
     }
 }

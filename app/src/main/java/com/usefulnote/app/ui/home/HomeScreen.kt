@@ -96,7 +96,7 @@ fun HomeScreen(
     statusBanner: String?,
     imageProvider: (String, String) -> Bitmap?,
     pdfThumbnailLoader: suspend (String, String, Int) -> Bitmap?,
-    onOpenNotebook: (Notebook) -> Unit,
+    onOpenNotebook: (Notebook, Int) -> Unit,
     onCreateNotebook: (String, PaperSize, PaperOrientation, PaperTemplate, PaperBackgroundColor, String) -> Unit,
     onImportPdfClick: () -> Unit,
     onRenameNotebook: (String, String) -> Unit,
@@ -111,6 +111,9 @@ fun HomeScreen(
     onSyncCloudNow: () -> Unit,
     onExportBackupClick: () -> Unit,
     onRestoreBackupClick: () -> Unit,
+    isRecognizingText: Boolean = false,
+    ocrProgressLabel: String? = null,
+    onRecognizeAllNotebooks: () -> Unit = {},
     updateCheckResult: com.usefulnote.app.data.UpdateCheckResult? = null,
     isDownloadingUpdate: Boolean = false,
     updateDownloadProgress: Float = 0f,
@@ -141,7 +144,23 @@ fun HomeScreen(
             .sorted()
     }
 
-    val filteredNotebooks = remember(notebooks, searchQuery, selectedFilter, sortMode) {
+    val contentMatchesByNbId = remember(notebooks, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            emptyMap()
+        } else {
+            buildMap {
+                for (nb in notebooks) {
+                    val match = findNotebookContentMatch(nb, q)
+                    if (match != null) {
+                        put(nb.id, match)
+                    }
+                }
+            }
+        }
+    }
+
+    val filteredNotebooks = remember(notebooks, searchQuery, selectedFilter, sortMode, contentMatchesByNbId) {
         val base = notebooks.filter { nb ->
             val matchesFilter = when (selectedFilter) {
                 "ALL" -> true
@@ -151,7 +170,8 @@ fun HomeScreen(
             val q = searchQuery.trim()
             val matchesQuery = q.isEmpty() ||
                 nb.title.contains(q, ignoreCase = true) ||
-                nb.folderName.contains(q, ignoreCase = true)
+                nb.folderName.contains(q, ignoreCase = true) ||
+                contentMatchesByNbId.containsKey(nb.id)
             matchesFilter && matchesQuery
         }
         when (sortMode) {
@@ -329,7 +349,7 @@ fun HomeScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("ノート名・フォルダで検索") },
+                    placeholder = { Text("ノート名・フォルダ・PDF/手書き文字で検索") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -344,6 +364,29 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                 )
+            }
+
+            if (isRecognizingText) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text(
+                            ocrProgressLabel ?: "文字認識中...",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
             }
 
             // Folder filter chips (always shown when notebooks or folders exist, with +フォルダ button)
@@ -398,6 +441,14 @@ fun HomeScreen(
                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text(sortLabel) }
                 )
+                if (notebooks.isNotEmpty()) {
+                    AssistChip(
+                        onClick = onRecognizeAllNotebooks,
+                        enabled = !isRecognizingText,
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(if (isRecognizingText) "認識中..." else "全ノート文字認識") }
+                    )
+                }
             }
 
             if (filteredNotebooks.isEmpty()) {
@@ -451,11 +502,13 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(filteredNotebooks, key = { it.id }) { nb ->
+                        val matchInfo = contentMatchesByNbId[nb.id]
                         NotebookCard(
                             notebook = nb,
+                            matchedSnippet = matchInfo,
                             imageProvider = imageProvider,
                             pdfThumbnailLoader = pdfThumbnailLoader,
-                            onClick = { onOpenNotebook(nb) },
+                            onClick = { onOpenNotebook(nb, matchInfo?.first ?: 0) },
                             onTogglePin = { onTogglePinNotebook(nb.id) },
                             onSetFolder = { folderTarget = nb },
                             onDuplicate = { onDuplicateNotebook(nb.id) },
@@ -622,9 +675,36 @@ fun HomeScreen(
     }
 }
 
+private fun findNotebookContentMatch(nb: Notebook, query: String): Pair<Int, String>? {
+    if (query.isBlank()) return null
+    nb.pages.forEachIndexed { idx, p ->
+        if (p.isBookmarked && p.bookmarkTitle.contains(query, ignoreCase = true)) {
+            return idx to "しおり: ${p.bookmarkTitle}"
+        }
+        p.textBoxes.forEach { tb ->
+            if (tb.text.contains(query, ignoreCase = true)) {
+                return idx to tb.text.replace('\n', ' ')
+            }
+        }
+        if (p.recognizedText.isNotBlank()) {
+            val pos = p.recognizedText.indexOf(query, ignoreCase = true)
+            if (pos >= 0) {
+                val flat = p.recognizedText.replace('\n', ' ')
+                val start = (pos - 10).coerceAtLeast(0)
+                val end = (pos + query.length + 18).coerceAtMost(flat.length)
+                val prefix = if (start > 0) "…" else ""
+                val suffix = if (end < flat.length) "…" else ""
+                return idx to "$prefix${flat.substring(start, end)}$suffix"
+            }
+        }
+    }
+    return null
+}
+
 @Composable
 private fun NotebookCard(
     notebook: Notebook,
+    matchedSnippet: Pair<Int, String>? = null,
     imageProvider: (String, String) -> Bitmap?,
     pdfThumbnailLoader: suspend (String, String, Int) -> Bitmap?,
     onClick: () -> Unit,
@@ -745,6 +825,22 @@ private fun NotebookCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (matchedSnippet != null) {
+                        Spacer(Modifier.height(3.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                        ) {
+                            Text(
+                                text = "P.${matchedSnippet.first + 1}: ${matchedSnippet.second}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
                 Box {
                     IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(32.dp)) {

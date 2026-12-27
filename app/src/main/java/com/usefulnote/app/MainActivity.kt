@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
                         pdfThumbnailLoader = { nbId, pdfName, pageIdx ->
                             viewModel.pdfImporter.renderPdfPage(nbId, pdfName, pageIdx, scale = 0.45f)
                         },
-                        onOpenNotebook = { viewModel.openNotebook(it) },
+                        onOpenNotebook = { nb, pageIdx -> viewModel.openNotebook(nb, pageIdx) },
                         onCreateNotebook = { title, size, ori, tmpl, bg, folder ->
                             viewModel.createNotebook(title, size, ori, tmpl, bg, folder)
                         },
@@ -133,6 +133,9 @@ class MainActivity : ComponentActivity() {
                         onRestoreBackupClick = {
                             backupRestoreLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
                         },
+                        isRecognizingText = state.isRecognizingText,
+                        ocrProgressLabel = state.ocrProgressLabel,
+                        onRecognizeAllNotebooks = { viewModel.recognizeAllNotebooksForSearch() },
                         updateCheckResult = state.updateCheckResult,
                         isDownloadingUpdate = state.isDownloadingUpdate,
                         updateDownloadProgress = state.updateDownloadProgress,
@@ -243,6 +246,15 @@ class MainActivity : ComponentActivity() {
                         },
                         onShapeSnappedFeedback = { viewModel.showBanner(it) },
                         onDismissBanner = { viewModel.dismissBanner() },
+                        onRecognizeNotebookText = { viewModel.recognizeCurrentNotebookAllPages() },
+                        onRecognizeLassoToText = { viewModel.recognizeLassoToText() },
+                        onApplyOcrText = { txt, replace -> viewModel.applyOcrTextToPage(txt, replace) },
+                        onDismissOcrDialog = { viewModel.dismissOcrConvertDialog() },
+                        onCopyOcrText = { txt ->
+                            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("UsefulNote OCR", txt))
+                            viewModel.showBanner("認識テキストをコピーしました")
+                        },
                         onExport = { fmt, scope, action, includeBg, selectedPages ->
                             viewModel.exportNote(fmt, scope, action, includeBg, selectedPages) { result ->
                                 result.shareIntent?.let { startActivity(it) }

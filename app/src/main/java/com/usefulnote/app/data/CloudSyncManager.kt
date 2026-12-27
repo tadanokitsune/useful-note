@@ -13,6 +13,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 
+import com.usefulnote.app.model.PageData
+
 @Serializable
 data class CloudSyncManifest(
     val formatVersion: Int = 1,
@@ -24,7 +26,9 @@ data class CloudSyncResult(
     val success: Boolean,
     val uploadedCount: Int = 0,
     val downloadedCount: Int = 0,
+    val mergedCount: Int = 0,
     val mergedFolders: List<String> = emptyList(),
+    val updatedSyncedAtMap: Map<String, Long> = emptyMap(),
     val message: String
 )
 
@@ -35,6 +39,9 @@ data class CloudSyncResult(
  * or synced local folder (without requiring central servers or OAuth secrets), and uses
  * a portable open directory layout (`UsefulNoteSync/notebooks/<id>/...`) designed to be
  * directly compatible with a future Web / iCloud Drive client.
+ *
+ * Supports conflict detection via per-notebook [lastSyncedAtMap] and automatic page/element-level
+ * smart merging when two devices edit the same notebook offline before syncing.
  */
 class CloudSyncManager(
     private val context: Context,
@@ -82,7 +89,8 @@ class CloudSyncManager(
 
     suspend fun syncWithTreeUri(
         treeUri: Uri,
-        localFolders: List<String>
+        localFolders: List<String>,
+        lastSyncedAtMap: Map<String, Long> = emptyMap()
     ): CloudSyncResult = withContext(Dispatchers.IO) {
         runCatching {
             val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -118,8 +126,10 @@ class CloudSyncManager(
                 .associateBy { it.name }
 
             val allIds = (localNotebooks.keys + remoteNotebookDirs.keys).toSortedSet()
+            val updatedSyncedAt = lastSyncedAtMap.toMutableMap()
             var uploaded = 0
             var downloaded = 0
+            var merged = 0
 
             for (nbId in allIds) {
                 val localNb = localNotebooks[nbId]
@@ -134,7 +144,22 @@ class CloudSyncManager(
                     }
                 }
 
+                val lastSync = lastSyncedAtMap[nbId] ?: 0L
+                val localChanged = localNb != null && localNb.updatedAt > lastSync + 1000L
+                val remoteChanged = remoteNb != null && remoteNb.updatedAt > lastSync + 1000L
+                val bothModified = localNb != null && remoteNb != null && localChanged && remoteChanged &&
+                    (lastSync > 0L || kotlin.math.abs(localNb.updatedAt - remoteNb.updatedAt) > 1000L)
+
                 when {
+                    bothModified && localNb != null && remoteNb != null && remoteDir != null -> {
+                        // True concurrent edit on two devices: smart-merge pages & strokes so neither side is lost
+                        downloadNotebookAssetsOnly(treeUri, remoteDir.docId, nbId)
+                        val mergedNb = mergeNotebooks(localNb, remoteNb)
+                        repository.saveNotebook(mergedNb)
+                        uploadNotebookDir(treeUri, remoteDir.docId, nbId)
+                        merged++
+                        updatedSyncedAt[nbId] = mergedNb.updatedAt
+                    }
                     localNb != null && (remoteNb == null || localNb.updatedAt > remoteNb.updatedAt + 1000L) -> {
                         // Upload local -> cloud
                         val targetDirId = remoteDir?.docId
@@ -142,12 +167,20 @@ class CloudSyncManager(
                             ?: continue
                         uploadNotebookDir(treeUri, targetDirId, nbId)
                         uploaded++
+                        updatedSyncedAt[nbId] = localNb.updatedAt
                     }
                     remoteNb != null && (localNb == null || remoteNb.updatedAt > localNb.updatedAt + 1000L) -> {
                         // Download cloud -> local
                         remoteDir?.let { dir ->
                             downloadNotebookDir(treeUri, dir.docId, nbId)
                             downloaded++
+                            updatedSyncedAt[nbId] = remoteNb.updatedAt
+                        }
+                    }
+                    else -> {
+                        val latest = maxOf(localNb?.updatedAt ?: 0L, remoteNb?.updatedAt ?: 0L)
+                        if (latest > 0L) {
+                            updatedSyncedAt[nbId] = latest
                         }
                     }
                 }
@@ -168,15 +201,19 @@ class CloudSyncManager(
                 content = json.encodeToString(newManifest)
             )
 
-            val summary = when {
-                uploaded == 0 && downloaded == 0 -> "最新の状態です（変更なし）"
-                else -> "↑${uploaded}件アップロード / ↓${downloaded}件ダウンロード"
+            val parts = buildList {
+                if (uploaded > 0) add("↑${uploaded}件アップロード")
+                if (downloaded > 0) add("↓${downloaded}件ダウンロード")
+                if (merged > 0) add("⇄${merged}件自動マージ")
             }
+            val summary = if (parts.isEmpty()) "最新の状態です（変更なし）" else parts.joinToString(" / ")
             CloudSyncResult(
                 success = true,
                 uploadedCount = uploaded,
                 downloadedCount = downloaded,
+                mergedCount = merged,
                 mergedFolders = mergedFolders,
+                updatedSyncedAtMap = updatedSyncedAt,
                 message = "同期完了: $summary"
             )
         }.getOrElse { err ->
@@ -260,6 +297,93 @@ class CloudSyncManager(
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Downloads missing PDFs and image assets from cloud without overwriting local notebook.json.
+     * Used right before saving a conflict-merged notebook.
+     */
+    private fun downloadNotebookAssetsOnly(treeUri: Uri, remoteNotebookDirId: String, notebookId: String) {
+        val localDir = repository.notebookDir(notebookId)
+        val remoteEntries = listChildren(treeUri, remoteNotebookDirId)
+        remoteEntries.forEach { entry ->
+            if (!entry.isDirectory && entry.name != "notebook.json") {
+                val outFile = File(localDir, entry.name)
+                if (!outFile.exists() || outFile.length() != entry.size) {
+                    downloadBinaryFile(treeUri, entry.docId, outFile)
+                }
+            } else if (entry.isDirectory && entry.name == "assets") {
+                val localAssetsDir = repository.assetsDir(notebookId)
+                val remoteAssets = listChildren(treeUri, entry.docId)
+                remoteAssets.filter { !it.isDirectory }.forEach { assetEntry ->
+                    val outFile = File(localAssetsDir, assetEntry.name)
+                    if (!outFile.exists() || outFile.length() != assetEntry.size) {
+                        downloadBinaryFile(treeUri, assetEntry.docId, outFile)
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        /**
+         * Conflict-safe page & element-level merge when two devices edited the same notebook
+         * before syncing. Unions pages, strokes, images, text boxes, and mask tapes by ID so
+         * neither device's handwriting or newly added pages are overwritten.
+         */
+        fun mergeNotebooks(local: Notebook, remote: Notebook): Notebook {
+            val primary = if (local.updatedAt >= remote.updatedAt) local else remote
+            val secondary = if (local.updatedAt >= remote.updatedAt) remote else local
+
+            val secondaryPagesById = secondary.pages.associateBy { it.id }
+            val mergedPages = mutableListOf<PageData>()
+            val seenPageIds = HashSet<String>()
+
+            for (p in primary.pages) {
+                seenPageIds.add(p.id)
+                val other = secondaryPagesById[p.id]
+                mergedPages.add(if (other != null) mergePage(p, other) else p)
+            }
+            for (p in secondary.pages) {
+                if (seenPageIds.add(p.id)) {
+                    mergedPages.add(p)
+                }
+            }
+
+            val mergedTimestamp = System.currentTimeMillis()
+                .coerceAtLeast(maxOf(local.updatedAt, remote.updatedAt) + 1L)
+
+            return primary.copy(
+                folderName = primary.folderName.ifBlank { secondary.folderName },
+                isPinned = local.isPinned || remote.isPinned,
+                pages = mergedPages,
+                updatedAt = mergedTimestamp
+            )
+        }
+
+        private fun mergePage(primary: PageData, secondary: PageData): PageData {
+            val strokeIds = primary.strokes.mapTo(HashSet()) { it.id }
+            val mergedStrokes = primary.strokes + secondary.strokes.filter { it.id !in strokeIds }
+
+            val imageIds = primary.images.mapTo(HashSet()) { it.id }
+            val mergedImages = primary.images + secondary.images.filter { it.id !in imageIds }
+
+            val textIds = primary.textBoxes.mapTo(HashSet()) { it.id }
+            val mergedTextBoxes = primary.textBoxes + secondary.textBoxes.filter { it.id !in textIds }
+
+            val tapeIds = primary.maskTapes.mapTo(HashSet()) { it.id }
+            val mergedTapes = primary.maskTapes + secondary.maskTapes.filter { it.id !in tapeIds }
+
+            return primary.copy(
+                strokes = mergedStrokes,
+                images = mergedImages,
+                textBoxes = mergedTextBoxes,
+                maskTapes = mergedTapes,
+                isBookmarked = primary.isBookmarked || secondary.isBookmarked,
+                bookmarkTitle = primary.bookmarkTitle.ifBlank { secondary.bookmarkTitle },
+                recognizedText = primary.recognizedText.ifBlank { secondary.recognizedText }
+            )
         }
     }
 

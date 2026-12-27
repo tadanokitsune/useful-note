@@ -290,7 +290,8 @@ data class PageData(
     val textBoxes: List<TextBoxItem> = emptyList(),
     val maskTapes: List<MaskTapeItem> = emptyList(),
     val isBookmarked: Boolean = false,
-    val bookmarkTitle: String = ""
+    val bookmarkTitle: String = "",
+    val recognizedText: String = ""
 ) {
     /**
      * Rotates the entire page 90° clockwise: swaps widthPt/heightPt and maps (x, y) -> (oldH - y, x).
