@@ -77,7 +77,8 @@ data class AppUiState(
 
     // Transient UI feedback
     val statusBanner: String? = null,
-    val isExporting: Boolean = false
+    val isExporting: Boolean = false,
+    val isCloudSyncing: Boolean = false
 ) {
     val currentPage: PageData?
         get() = currentNotebook?.pages?.getOrNull(currentPageIndex)
@@ -97,6 +98,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     val pdfImporter = PdfImporter(application, repository)
     val exportManager = ExportManager(application, repository, pdfImporter)
     val backupManager = com.usefulnote.app.data.BackupManager(application)
+    val cloudSyncManager = com.usefulnote.app.data.CloudSyncManager(application, repository)
 
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -110,6 +112,9 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             val prefs = repository.loadPreferences()
             val list = repository.listNotebooks()
             _uiState.update { it.copy(notebooks = list, preferences = prefs) }
+            if (prefs.cloudSync.autoSyncEnabled && !prefs.cloudSync.folderUri.isNullOrBlank()) {
+                syncCloudNow(silentIfNotConfigured = true)
+            }
         }
     }
 
@@ -125,10 +130,11 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         size: PaperSize,
         orientation: PaperOrientation,
         template: PaperTemplate,
-        bgColor: PaperBackgroundColor
+        bgColor: PaperBackgroundColor,
+        folderName: String = ""
     ) {
         viewModelScope.launch {
-            val nb = repository.createNotebook(title, size, orientation, template, bgColor)
+            val nb = repository.createNotebook(title, size, orientation, template, bgColor, folderName)
             val list = repository.listNotebooks()
             _uiState.update { it.copy(notebooks = list) }
             openNotebook(nb)
@@ -238,6 +244,10 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         refreshNotebooks()
+        val cloud = _uiState.value.preferences.cloudSync
+        if (cloud.autoSyncEnabled && !cloud.folderUri.isNullOrBlank()) {
+            syncCloudNow(silentIfNotConfigured = true)
+        }
     }
 
     fun selectPage(index: Int) {
@@ -1149,6 +1159,172 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(isExporting = false) }
             showBanner(result.message)
             onResult(result)
+        }
+    }
+
+    // ---- Folders ----
+
+    fun addFolder(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val prefs = _uiState.value.preferences
+        if (trimmed in prefs.customFolders) {
+            showBanner("フォルダ「$trimmed」は既に存在します")
+            return
+        }
+        val updated = prefs.copy(customFolders = (prefs.customFolders + trimmed).distinct().sorted())
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+        showBanner("フォルダ「$trimmed」を作成しました")
+    }
+
+    fun deleteFolder(name: String) {
+        val prefs = _uiState.value.preferences
+        val updatedPrefs = prefs.copy(customFolders = prefs.customFolders.filterNot { it == name })
+        _uiState.update { it.copy(preferences = updatedPrefs) }
+        viewModelScope.launch {
+            repository.savePreferences(updatedPrefs)
+            // Clear folderName from any notebooks that were inside this folder
+            val all = repository.listNotebooks()
+            all.filter { it.folderName == name }.forEach { nb ->
+                repository.setNotebookFolder(nb.id, "")
+            }
+            refreshNotebooks()
+        }
+        showBanner("フォルダ「$name」を削除しました")
+    }
+
+    // ---- Global Settings & Tool Order ----
+
+    fun setHoldToSnapDelay(delayMs: Long) {
+        val clamped = delayMs.coerceIn(250L, 900L)
+        val updated = _uiState.value.preferences.copy(holdToSnapDelayMs = clamped)
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
+    fun updateDefaultPaper(size: PaperSize, template: PaperTemplate, bg: PaperBackgroundColor) {
+        val updated = _uiState.value.preferences.copy(
+            defaultPaperSize = size,
+            defaultPaperTemplate = template,
+            defaultPaperBg = bg
+        )
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
+    fun moveToolInOrder(fromIndex: Int, toIndex: Int) {
+        val order = _uiState.value.preferences.normalizedToolOrder().toMutableList()
+        if (fromIndex !in order.indices || toIndex !in order.indices || fromIndex == toIndex) return
+        val item = order.removeAt(fromIndex)
+        order.add(toIndex, item)
+        val updated = _uiState.value.preferences.copy(toolOrder = order)
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
+    fun resetToolOrder() {
+        val updated = _uiState.value.preferences.copy(toolOrder = ActiveTool.entries)
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+        showBanner("ツールの順番を初期設定に戻しました")
+    }
+
+    // ---- Cloud Sync (Google Drive / OneDrive / SAF / future Web & iCloud) ----
+
+    fun selectCloudProvider(provider: com.usefulnote.app.model.CloudSyncProvider) {
+        val prefs = _uiState.value.preferences
+        val updated = prefs.copy(cloudSync = prefs.cloudSync.copy(provider = provider))
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
+    fun connectCloudFolder(treeUri: Uri) {
+        val contentResolver = getApplication<Application>().contentResolver
+        runCatching {
+            val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            contentResolver.takePersistableUriPermission(treeUri, flags)
+        }
+        val displayName = cloudSyncManager.resolveFolderDisplayName(treeUri)
+        val prefs = _uiState.value.preferences
+        val currentProvider = if (prefs.cloudSync.provider == com.usefulnote.app.model.CloudSyncProvider.NONE ||
+            prefs.cloudSync.provider == com.usefulnote.app.model.CloudSyncProvider.ICLOUD_WEB
+        ) {
+            com.usefulnote.app.model.CloudSyncProvider.GOOGLE_DRIVE
+        } else {
+            prefs.cloudSync.provider
+        }
+        val updated = prefs.copy(
+            cloudSync = prefs.cloudSync.copy(
+                provider = currentProvider,
+                folderUri = treeUri.toString(),
+                folderDisplayName = displayName
+            )
+        )
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch {
+            repository.savePreferences(updated)
+            syncCloudNow(silentIfNotConfigured = false)
+        }
+    }
+
+    fun setCloudAutoSync(enabled: Boolean) {
+        val prefs = _uiState.value.preferences
+        val updated = prefs.copy(cloudSync = prefs.cloudSync.copy(autoSyncEnabled = enabled))
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
+    fun disconnectCloudSync() {
+        val prefs = _uiState.value.preferences
+        val updated = prefs.copy(
+            cloudSync = com.usefulnote.app.model.CloudSyncConfig()
+        )
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+        showBanner("クラウド同期の連携を解除しました")
+    }
+
+    fun syncCloudNow(silentIfNotConfigured: Boolean = false) {
+        val state = _uiState.value
+        val uriStr = state.preferences.cloudSync.folderUri
+        if (uriStr.isNullOrBlank()) {
+            if (!silentIfNotConfigured) showBanner("先に同期先クラウドフォルダを選択してください")
+            return
+        }
+        if (state.isCloudSyncing) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCloudSyncing = true) }
+            val result = cloudSyncManager.syncWithTreeUri(
+                treeUri = Uri.parse(uriStr),
+                localFolders = _uiState.value.preferences.customFolders
+            )
+            val latestPrefs = _uiState.value.preferences
+            val updatedPrefs = if (result.success) {
+                latestPrefs.copy(
+                    customFolders = result.mergedFolders,
+                    cloudSync = latestPrefs.cloudSync.copy(
+                        lastSyncEpochMs = System.currentTimeMillis(),
+                        lastSyncSummary = result.message.removePrefix("同期完了: ")
+                    )
+                )
+            } else {
+                latestPrefs
+            }
+            if (result.success) {
+                repository.savePreferences(updatedPrefs)
+            }
+            val notebooks = repository.listNotebooks()
+            _uiState.update {
+                it.copy(
+                    notebooks = notebooks,
+                    preferences = updatedPrefs,
+                    isCloudSyncing = false
+                )
+            }
+            showBanner(result.message)
         }
     }
 

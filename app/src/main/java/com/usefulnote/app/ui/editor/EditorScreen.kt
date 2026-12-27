@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Screenshot
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -110,6 +111,8 @@ import kotlin.math.roundToInt
 fun EditorScreen(
     state: AppUiState,
     imageProvider: (String) -> android.graphics.Bitmap?,
+    pdfThumbnailLoader: (suspend (String, Int) -> android.graphics.Bitmap?)? = null,
+    onOpenGlobalSettings: () -> Unit = {},
     onBack: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -231,125 +234,143 @@ fun EditorScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            ToolChipButton(
-                icon = Icons.Default.Edit,
-                label = state.penSettings.penType.labelJa,
-                selected = state.activeTool == ActiveTool.PEN,
-                accentDotColor = state.penSettings.colorArgb,
-                onClick = {
-                    if (state.activeTool == ActiveTool.PEN) {
-                        penSheetInitialTab = 0
-                        showPenSheet = true
-                    } else {
-                        onSetActiveTool(ActiveTool.PEN)
+            state.preferences.normalizedToolOrder().forEach { tool ->
+                when (tool) {
+                    ActiveTool.PEN -> {
+                        ToolChipButton(
+                            icon = Icons.Default.Edit,
+                            label = state.penSettings.penType.labelJa,
+                            selected = state.activeTool == ActiveTool.PEN,
+                            accentDotColor = state.penSettings.colorArgb,
+                            onClick = {
+                                if (state.activeTool == ActiveTool.PEN) {
+                                    penSheetInitialTab = 0
+                                    showPenSheet = true
+                                } else {
+                                    onSetActiveTool(ActiveTool.PEN)
+                                }
+                            }
+                        )
                     }
-                }
-            )
-            ToolChipButton(
-                icon = Icons.Default.Highlight,
-                label = "マーカー",
-                selected = state.activeTool == ActiveTool.HIGHLIGHTER,
-                accentDotColor = state.highlighterSettings.colorArgb,
-                onClick = {
-                    if (state.activeTool == ActiveTool.HIGHLIGHTER) {
-                        penSheetInitialTab = 0
-                        showPenSheet = true
-                    } else {
-                        onSetActiveTool(ActiveTool.HIGHLIGHTER)
+                    ActiveTool.HIGHLIGHTER -> {
+                        ToolChipButton(
+                            icon = Icons.Default.Highlight,
+                            label = "マーカー",
+                            selected = state.activeTool == ActiveTool.HIGHLIGHTER,
+                            accentDotColor = state.highlighterSettings.colorArgb,
+                            onClick = {
+                                if (state.activeTool == ActiveTool.HIGHLIGHTER) {
+                                    penSheetInitialTab = 0
+                                    showPenSheet = true
+                                } else {
+                                    onSetActiveTool(ActiveTool.HIGHLIGHTER)
+                                }
+                            }
+                        )
+                        if (state.activeTool == ActiveTool.HIGHLIGHTER) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (state.highlighterSettings.straightLineMode) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                modifier = Modifier.clickable(onClick = onToggleHighlighterStraightLine)
+                            ) {
+                                Text(
+                                    text = if (state.highlighterSettings.straightLineMode) "直線:ON" else "直線:OFF",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
                     }
-                }
-            )
-            if (state.activeTool == ActiveTool.HIGHLIGHTER) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (state.highlighterSettings.straightLineMode) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    modifier = Modifier.clickable(onClick = onToggleHighlighterStraightLine)
-                ) {
-                    Text(
-                        text = if (state.highlighterSettings.straightLineMode) "直線:ON" else "直線:OFF",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
+                    ActiveTool.ERASER -> {
+                        ToolChipButton(
+                            icon = Icons.Default.CleaningServices,
+                            label = "消しゴム",
+                            selected = state.activeTool == ActiveTool.ERASER,
+                            onClick = {
+                                if (state.activeTool == ActiveTool.ERASER) {
+                                    penSheetInitialTab = 0
+                                    showPenSheet = true
+                                } else {
+                                    onSetActiveTool(ActiveTool.ERASER)
+                                }
+                            }
+                        )
+                    }
+                    ActiveTool.LASSO -> {
+                        ToolChipButton(
+                            icon = Icons.Default.Crop,
+                            label = state.lassoMode.labelJa,
+                            selected = state.activeTool == ActiveTool.LASSO,
+                            onClick = {
+                                if (state.activeTool == ActiveTool.LASSO) {
+                                    val next = if (state.lassoMode == LassoMode.FREEHAND) LassoMode.RECTANGLE else LassoMode.FREEHAND
+                                    onSelectLassoMode(next)
+                                } else {
+                                    onSetActiveTool(ActiveTool.LASSO)
+                                }
+                            }
+                        )
+                        if (state.activeTool == ActiveTool.LASSO) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.clickable {
+                                    val next = if (state.lassoMode == LassoMode.FREEHAND) LassoMode.RECTANGLE else LassoMode.FREEHAND
+                                    onSelectLassoMode(next)
+                                }
+                            ) {
+                                Text(
+                                    text = if (state.lassoMode == LassoMode.FREEHAND) "→四角" else "→自由",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                    ActiveTool.TEXT -> {
+                        ToolChipButton(
+                            icon = Icons.Default.TextFields,
+                            label = "テキスト",
+                            selected = state.activeTool == ActiveTool.TEXT,
+                            onClick = { onSetActiveTool(ActiveTool.TEXT) }
+                        )
+                    }
+                    ActiveTool.TAPE -> {
+                        ToolChipButton(
+                            icon = Icons.Default.VisibilityOff,
+                            label = "暗記テープ",
+                            selected = state.activeTool == ActiveTool.TAPE,
+                            onClick = { onSetActiveTool(ActiveTool.TAPE) }
+                        )
+                        if (state.activeTool == ActiveTool.TAPE && page.maskTapes.isNotEmpty()) {
+                            val allRevealed = page.maskTapes.all { it.isRevealed }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.clickable { onSetAllMaskTapesRevealed(!allRevealed) }
+                            ) {
+                                Text(
+                                    text = if (allRevealed) "全隠し" else "全表示",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                    ActiveTool.HAND -> {
+                        ToolChipButton(
+                            icon = Icons.Default.PanTool,
+                            label = "移動",
+                            selected = state.activeTool == ActiveTool.HAND,
+                            onClick = { onSetActiveTool(ActiveTool.HAND) }
+                        )
+                    }
                 }
             }
-            ToolChipButton(
-                icon = Icons.Default.CleaningServices,
-                label = "消しゴム",
-                selected = state.activeTool == ActiveTool.ERASER,
-                onClick = {
-                    if (state.activeTool == ActiveTool.ERASER) {
-                        penSheetInitialTab = 0
-                        showPenSheet = true
-                    } else {
-                        onSetActiveTool(ActiveTool.ERASER)
-                    }
-                }
-            )
-            ToolChipButton(
-                icon = Icons.Default.Crop,
-                label = state.lassoMode.labelJa,
-                selected = state.activeTool == ActiveTool.LASSO,
-                onClick = {
-                    if (state.activeTool == ActiveTool.LASSO) {
-                        val next = if (state.lassoMode == LassoMode.FREEHAND) LassoMode.RECTANGLE else LassoMode.FREEHAND
-                        onSelectLassoMode(next)
-                    } else {
-                        onSetActiveTool(ActiveTool.LASSO)
-                    }
-                }
-            )
-            if (state.activeTool == ActiveTool.LASSO) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.clickable {
-                        val next = if (state.lassoMode == LassoMode.FREEHAND) LassoMode.RECTANGLE else LassoMode.FREEHAND
-                        onSelectLassoMode(next)
-                    }
-                ) {
-                    Text(
-                        text = if (state.lassoMode == LassoMode.FREEHAND) "→四角" else "→自由",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
-                }
-            }
-            ToolChipButton(
-                icon = Icons.Default.TextFields,
-                label = "テキスト",
-                selected = state.activeTool == ActiveTool.TEXT,
-                onClick = { onSetActiveTool(ActiveTool.TEXT) }
-            )
-            ToolChipButton(
-                icon = Icons.Default.VisibilityOff,
-                label = "暗記テープ",
-                selected = state.activeTool == ActiveTool.TAPE,
-                onClick = { onSetActiveTool(ActiveTool.TAPE) }
-            )
-            if (state.activeTool == ActiveTool.TAPE && page.maskTapes.isNotEmpty()) {
-                val allRevealed = page.maskTapes.all { it.isRevealed }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.clickable { onSetAllMaskTapesRevealed(!allRevealed) }
-                ) {
-                    Text(
-                        text = if (allRevealed) "全隠し" else "全表示",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
-                }
-            }
-            ToolChipButton(
-                icon = Icons.Default.PanTool,
-                label = "移動",
-                selected = state.activeTool == ActiveTool.HAND,
-                onClick = { onSetActiveTool(ActiveTool.HAND) }
-            )
 
             Spacer(Modifier.width(2.dp))
 
@@ -540,6 +561,13 @@ fun EditorScreen(
                             modifier = Modifier.size(34.dp)
                         ) {
                             Icon(Icons.Default.IosShare, contentDescription = "書き出し", modifier = Modifier.size(20.dp))
+                        }
+
+                        IconButton(
+                            onClick = onOpenGlobalSettings,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = "全体設定", modifier = Modifier.size(19.dp))
                         }
                     }
 
@@ -868,6 +896,8 @@ fun EditorScreen(
         PageManagerSheet(
             notebook = notebook,
             currentPageIndex = state.currentPageIndex,
+            imageProvider = imageProvider,
+            pdfThumbnailLoader = pdfThumbnailLoader,
             onDismiss = { showPageManager = false },
             onSelectPage = onSelectPage,
             onInsertPageAfter = onInsertPageAfter,

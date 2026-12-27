@@ -1,6 +1,8 @@
 package com.usefulnote.app.ui.home
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +33,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,30 +42,43 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.usefulnote.app.model.PaperBackgroundColor
 import com.usefulnote.app.model.PaperOrientation
 import com.usefulnote.app.model.PaperSize
 import com.usefulnote.app.model.PaperTemplate
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NewNotebookDialog(
+    availableFolders: List<String> = emptyList(),
+    initialFolder: String = "",
+    defaultSize: PaperSize = PaperSize.A4,
+    defaultTemplate: PaperTemplate = PaperTemplate.GRID_5MM,
+    defaultBgColor: PaperBackgroundColor = PaperBackgroundColor.WHITE,
     onDismiss: () -> Unit,
     onCreate: (
         title: String,
         size: PaperSize,
         orientation: PaperOrientation,
         template: PaperTemplate,
-        bgColor: PaperBackgroundColor
+        bgColor: PaperBackgroundColor,
+        folderName: String
     ) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
-    var selectedSize by remember { mutableStateOf(PaperSize.A4) }
+    var selectedSize by remember { mutableStateOf(defaultSize) }
     var selectedOrientation by remember { mutableStateOf(PaperOrientation.PORTRAIT) }
-    var selectedTemplate by remember { mutableStateOf(PaperTemplate.GRID_5MM) }
-    var selectedBgColor by remember { mutableStateOf(PaperBackgroundColor.WHITE) }
+    var selectedTemplate by remember { mutableStateOf(defaultTemplate) }
+    var selectedBgColor by remember { mutableStateOf(defaultBgColor) }
+    var selectedFolder by remember { mutableStateOf(initialFolder) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -82,6 +98,29 @@ fun NewNotebookDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (availableFolders.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("保存先フォルダ", style = MaterialTheme.typography.labelLarge)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedFolder.isEmpty(),
+                                onClick = { selectedFolder = "" },
+                                label = { Text("なし") }
+                            )
+                            availableFolders.forEach { folder ->
+                                FilterChip(
+                                    selected = selectedFolder == folder,
+                                    onClick = { selectedFolder = folder },
+                                    label = { Text(folder) }
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // Live paper preview
                 Row(
@@ -182,7 +221,7 @@ fun NewNotebookDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onCreate(title, selectedSize, selectedOrientation, selectedTemplate, selectedBgColor)
+                    onCreate(title, selectedSize, selectedOrientation, selectedTemplate, selectedBgColor, selectedFolder)
                 }
             ) {
                 Text("作成")
@@ -267,21 +306,63 @@ fun PaperMiniPreview(
 }
 
 /**
- * Lightweight Compose thumbnail rendering the paper template plus a scaled-down preview
- * of actual handwritten strokes on the page, used in HomeScreen & PageManagerSheet.
+ * Full-content page thumbnail rendering:
+ * - Paper template background
+ * - PDF page content (asynchronously loaded & cached)
+ * - Pasted images at exact scaled bounds
+ * - Mask tapes & subtle text blocks
+ * - Handwritten strokes
  */
 @Composable
 fun PageStrokeThumbnail(
+    notebookId: String = "",
     page: com.usefulnote.app.model.PageData,
+    imageProvider: ((String, String) -> Bitmap?)? = null,
+    pdfThumbnailLoader: (suspend (String, String, Int) -> Bitmap?)? = null,
     modifier: Modifier = Modifier
 ) {
+    var pdfBitmap by remember(notebookId, page.pdfFileName, page.pdfPageIndex) {
+        mutableStateOf<Bitmap?>(null)
+    }
+
+    LaunchedEffect(notebookId, page.pdfFileName, page.pdfPageIndex, pdfThumbnailLoader) {
+        val pdfName = page.pdfFileName
+        val pdfIdx = page.pdfPageIndex
+        if (pdfName != null && pdfIdx != null && pdfThumbnailLoader != null && notebookId.isNotEmpty()) {
+            pdfBitmap = pdfThumbnailLoader(notebookId, pdfName, pdfIdx)
+        } else {
+            pdfBitmap = null
+        }
+    }
+
+    val loadedImages = remember(notebookId, page.images, imageProvider) {
+        if (imageProvider == null || notebookId.isEmpty() || page.images.isEmpty()) {
+            emptyMap()
+        } else {
+            page.images.mapNotNull { img ->
+                imageProvider(notebookId, img.fileName)?.let { bmp -> img.id to bmp }
+            }.toMap()
+        }
+    }
+
     Box(modifier = modifier) {
         PaperMiniPreview(
             template = page.template,
             bgColor = page.backgroundColor,
             modifier = Modifier.fillMaxSize()
         )
-        if (page.strokes.isNotEmpty()) {
+
+        val currentPdf = pdfBitmap
+        if (currentPdf != null) {
+            Image(
+                bitmap = currentPdf.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        if (loadedImages.isNotEmpty() || page.strokes.isNotEmpty() || page.maskTapes.isNotEmpty() || page.textBoxes.isNotEmpty()) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val sx = size.width / page.widthPt.coerceAtLeast(1f)
                 val sy = size.height / page.heightPt.coerceAtLeast(1f)
@@ -289,30 +370,74 @@ fun PageStrokeThumbnail(
                 val offX = (size.width - page.widthPt * scale) * 0.5f
                 val offY = (size.height - page.heightPt * scale) * 0.5f
 
-                // Render up to 160 strokes smoothly for crisp instant grid thumbnails
-                val step = (page.strokes.size / 160).coerceAtLeast(1)
-                var idx = 0
-                while (idx < page.strokes.size) {
-                    val stroke = page.strokes[idx]
-                    idx += step
-                    val pts = stroke.points
-                    if (pts.size < 2) continue
-                    val path = androidx.compose.ui.graphics.Path()
-                    path.moveTo(offX + pts[0].x * scale, offY + pts[0].y * scale)
-                    val ptStep = (pts.size / 36).coerceAtLeast(1)
-                    var pi = ptStep
-                    while (pi < pts.size) {
-                        path.lineTo(offX + pts[pi].x * scale, offY + pts[pi].y * scale)
-                        pi += ptStep
+                // 1. Pasted images
+                page.images.forEach { img ->
+                    val bmp = loadedImages[img.id] ?: return@forEach
+                    val b = img.bounds()
+                    val dstX = (offX + b.left * scale).roundToInt()
+                    val dstY = (offY + b.top * scale).roundToInt()
+                    val dstW = (b.width * scale).roundToInt().coerceAtLeast(1)
+                    val dstH = (b.height * scale).roundToInt().coerceAtLeast(1)
+                    drawImage(
+                        image = bmp.asImageBitmap(),
+                        dstOffset = IntOffset(dstX, dstY),
+                        dstSize = IntSize(dstW, dstH)
+                    )
+                }
+
+                // 2. Text boxes (compact visual bars)
+                page.textBoxes.forEach { tb ->
+                    val tx = offX + tb.x * scale
+                    val ty = offY + tb.y * scale
+                    val tw = (tb.text.length.coerceIn(3, 18) * tb.fontSizePt * 0.55f * scale).coerceAtLeast(8f)
+                    val th = (tb.fontSizePt * 0.85f * scale).coerceIn(2f, 10f)
+                    drawRect(
+                        color = Color(tb.colorArgb).copy(alpha = 0.55f),
+                        topLeft = Offset(tx, ty),
+                        size = Size(tw.coerceAtMost(size.width - tx), th)
+                    )
+                }
+
+                // 3. Handwritten strokes (up to 160 strokes smoothly)
+                if (page.strokes.isNotEmpty()) {
+                    val step = (page.strokes.size / 160).coerceAtLeast(1)
+                    var idx = 0
+                    while (idx < page.strokes.size) {
+                        val stroke = page.strokes[idx]
+                        idx += step
+                        val pts = stroke.points
+                        if (pts.size < 2) continue
+                        val path = androidx.compose.ui.graphics.Path()
+                        path.moveTo(offX + pts[0].x * scale, offY + pts[0].y * scale)
+                        val ptStep = (pts.size / 36).coerceAtLeast(1)
+                        var pi = ptStep
+                        while (pi < pts.size) {
+                            path.lineTo(offX + pts[pi].x * scale, offY + pts[pi].y * scale)
+                            pi += ptStep
+                        }
+                        path.lineTo(offX + pts.last().x * scale, offY + pts.last().y * scale)
+                        drawPath(
+                            path = path,
+                            color = Color(stroke.colorArgb).copy(alpha = stroke.alpha.coerceIn(0.2f, 1f)),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = (stroke.baseWidth * scale).coerceIn(1.0f, 8f),
+                                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                join = androidx.compose.ui.graphics.StrokeJoin.Round
+                            )
+                        )
                     }
-                    path.lineTo(offX + pts.last().x * scale, offY + pts.last().y * scale)
-                    drawPath(
-                        path = path,
-                        color = Color(stroke.colorArgb).copy(alpha = stroke.alpha.coerceIn(0.2f, 1f)),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(
-                            width = (stroke.baseWidth * scale).coerceIn(1.0f, 8f),
-                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                            join = androidx.compose.ui.graphics.StrokeJoin.Round
+                }
+
+                // 4. Study mask tapes
+                page.maskTapes.forEach { tape ->
+                    val tb = tape.bounds()
+                    val alpha = if (tape.isRevealed) 0.2f else 0.85f
+                    drawRect(
+                        color = Color(tape.colorArgb).copy(alpha = alpha),
+                        topLeft = Offset(offX + tb.left * scale, offY + tb.top * scale),
+                        size = Size(
+                            (tb.width * scale).coerceAtLeast(2f),
+                            (tb.height * scale).coerceAtLeast(2f)
                         )
                     )
                 }

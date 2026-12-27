@@ -1,0 +1,581 @@
+package com.usefulnote.app.ui.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Highlight
+import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.usefulnote.app.model.ActiveTool
+import com.usefulnote.app.model.AppPreferences
+import com.usefulnote.app.model.CloudSyncProvider
+import com.usefulnote.app.model.InputMode
+import com.usefulnote.app.model.PaperBackgroundColor
+import com.usefulnote.app.model.PaperSize
+import com.usefulnote.app.model.PaperTemplate
+import com.usefulnote.app.model.StabilizationLevel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun GlobalSettingsDialog(
+    preferences: AppPreferences,
+    isSyncing: Boolean,
+    initialTab: Int = 0,
+    onDismiss: () -> Unit,
+    onToggleDarkMode: () -> Unit,
+    onToggleBottomToolbar: () -> Unit,
+    onSelectInputMode: (InputMode) -> Unit,
+    onSelectStabilizationLevel: (StabilizationLevel) -> Unit,
+    onToggleHoldToSnap: (Boolean) -> Unit,
+    onChangeHoldToSnapDelay: (Long) -> Unit,
+    onUpdateDefaultPaper: (PaperSize, PaperTemplate, PaperBackgroundColor) -> Unit,
+    onMoveToolInOrder: (Int, Int) -> Unit,
+    onResetToolOrder: () -> Unit,
+    onSelectCloudProvider: (CloudSyncProvider) -> Unit,
+    onPickCloudFolder: () -> Unit,
+    onSyncNow: () -> Unit,
+    onToggleAutoSync: (Boolean) -> Unit,
+    onDisconnectCloud: () -> Unit,
+    onExportBackupClick: () -> Unit,
+    onRestoreBackupClick: () -> Unit
+) {
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .heightIn(max = 640.dp),
+            shape = RoundedCornerShape(20.dp),
+            tonalElevation = 6.dp,
+            shadowElevation = 10.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("全体設定", style = MaterialTheme.typography.titleLarge)
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "閉じる")
+                    }
+                }
+
+                TabRow(selectedTabIndex = selectedTab) {
+                    Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("全般") })
+                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("ツール順") })
+                    Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("クラウド同期") })
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    when (selectedTab) {
+                        0 -> GeneralSettingsTab(
+                            preferences = preferences,
+                            onToggleDarkMode = onToggleDarkMode,
+                            onToggleBottomToolbar = onToggleBottomToolbar,
+                            onSelectInputMode = onSelectInputMode,
+                            onSelectStabilizationLevel = onSelectStabilizationLevel,
+                            onToggleHoldToSnap = onToggleHoldToSnap,
+                            onChangeHoldToSnapDelay = onChangeHoldToSnapDelay,
+                            onUpdateDefaultPaper = onUpdateDefaultPaper
+                        )
+                        1 -> ToolOrderSettingsTab(
+                            toolOrder = preferences.normalizedToolOrder(),
+                            onMoveToolInOrder = onMoveToolInOrder,
+                            onResetToolOrder = onResetToolOrder
+                        )
+                        2 -> CloudSyncSettingsTab(
+                            preferences = preferences,
+                            isSyncing = isSyncing,
+                            onSelectCloudProvider = onSelectCloudProvider,
+                            onPickCloudFolder = onPickCloudFolder,
+                            onSyncNow = onSyncNow,
+                            onToggleAutoSync = onToggleAutoSync,
+                            onDisconnectCloud = onDisconnectCloud,
+                            onExportBackupClick = onExportBackupClick,
+                            onRestoreBackupClick = onRestoreBackupClick
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GeneralSettingsTab(
+    preferences: AppPreferences,
+    onToggleDarkMode: () -> Unit,
+    onToggleBottomToolbar: () -> Unit,
+    onSelectInputMode: (InputMode) -> Unit,
+    onSelectStabilizationLevel: (StabilizationLevel) -> Unit,
+    onToggleHoldToSnap: (Boolean) -> Unit,
+    onChangeHoldToSnapDelay: (Long) -> Unit,
+    onUpdateDefaultPaper: (PaperSize, PaperTemplate, PaperBackgroundColor) -> Unit
+) {
+    // Appearance & Layout
+    Text("表示・レイアウト", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    SettingSwitchRow(
+        title = "ダークモード",
+        subtitle = "暗い背景で夜の筆記でも目に優しく表示",
+        checked = preferences.darkMode,
+        onCheckedChange = { onToggleDarkMode() }
+    )
+    SettingSwitchRow(
+        title = "下部ツールバー（片手・親指操作）",
+        subtitle = "ツールバーを画面下に配置して片手で切り替えやすく",
+        checked = preferences.bottomToolbarMode,
+        onCheckedChange = { onToggleBottomToolbar() }
+    )
+
+    HorizontalDivider()
+
+    // Writing & Input
+    Text("筆記・補正", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Text("入力モード", style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        InputMode.entries.forEach { mode ->
+            FilterChip(
+                selected = preferences.inputMode == mode,
+                onClick = { onSelectInputMode(mode) },
+                label = { Text(mode.labelJa) }
+            )
+        }
+    }
+
+    Text("手ブレ補正の強さ", style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(
+            StabilizationLevel.OFF,
+            StabilizationLevel.LOW,
+            StabilizationLevel.MEDIUM,
+            StabilizationLevel.HIGH,
+            StabilizationLevel.MAX
+        ).forEach { lvl ->
+            FilterChip(
+                selected = preferences.stabilization.level == lvl,
+                onClick = { onSelectStabilizationLevel(lvl) },
+                label = { Text(lvl.labelJa) }
+            )
+        }
+    }
+
+    SettingSwitchRow(
+        title = "長押しで図形・数式曲線へ補正",
+        subtitle = "直線・円・放物線・x³・sin/cos 等へ自動スナップ",
+        checked = preferences.holdToSnapEnabled,
+        onCheckedChange = onToggleHoldToSnap
+    )
+
+    if (preferences.holdToSnapEnabled) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("長押し判定時間", style = MaterialTheme.typography.labelMedium)
+                Text("${preferences.holdToSnapDelayMs} ms", style = MaterialTheme.typography.labelMedium)
+            }
+            Slider(
+                value = preferences.holdToSnapDelayMs.toFloat().coerceIn(250f, 900f),
+                onValueChange = { onChangeHoldToSnapDelay(it.roundToInt().toLong()) },
+                valueRange = 250f..900f
+            )
+        }
+    }
+
+    HorizontalDivider()
+
+    // Default Paper for New Notebooks
+    Text("新規ノートのデフォルト用紙", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PaperSize.entries.forEach { size ->
+            FilterChip(
+                selected = preferences.defaultPaperSize == size,
+                onClick = { onUpdateDefaultPaper(size, preferences.defaultPaperTemplate, preferences.defaultPaperBg) },
+                label = { Text(size.labelJa) }
+            )
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PaperTemplate.entries.forEach { tmpl ->
+            FilterChip(
+                selected = preferences.defaultPaperTemplate == tmpl,
+                onClick = { onUpdateDefaultPaper(preferences.defaultPaperSize, tmpl, preferences.defaultPaperBg) },
+                label = { Text(tmpl.labelJa) }
+            )
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        PaperBackgroundColor.entries.forEach { bg ->
+            val sel = preferences.defaultPaperBg == bg
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.clickable {
+                    onUpdateDefaultPaper(preferences.defaultPaperSize, preferences.defaultPaperTemplate, bg)
+                }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(bg.argb))
+                        .border(
+                            width = if (sel) 2.5.dp else 1.dp,
+                            color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            shape = CircleShape
+                        )
+                )
+                Text(bg.labelJa, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolOrderSettingsTab(
+    toolOrder: List<ActiveTool>,
+    onMoveToolInOrder: (Int, Int) -> Unit,
+    onResetToolOrder: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("ツールバーの並び順", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        TextButton(onClick = onResetToolOrder) {
+            Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("初期順に戻す")
+        }
+    }
+    Text(
+        "よく使うツールを先頭に移動すると、編集画面のツールバー左側に優先表示されます。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        toolOrder.forEachIndexed { index, tool ->
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "${index + 1}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(toolIconFor(tool), contentDescription = null, modifier = Modifier.size(20.dp))
+                        Text(tool.labelJa, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Row {
+                        IconButton(
+                            onClick = { onMoveToolInOrder(index, index - 1) },
+                            enabled = index > 0,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Default.ArrowUpward, contentDescription = "上へ", modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = { onMoveToolInOrder(index, index + 1) },
+                            enabled = index < toolOrder.lastIndex,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Default.ArrowDownward, contentDescription = "下へ", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CloudSyncSettingsTab(
+    preferences: AppPreferences,
+    isSyncing: Boolean,
+    onSelectCloudProvider: (CloudSyncProvider) -> Unit,
+    onPickCloudFolder: () -> Unit,
+    onSyncNow: () -> Unit,
+    onToggleAutoSync: (Boolean) -> Unit,
+    onDisconnectCloud: () -> Unit,
+    onExportBackupClick: () -> Unit,
+    onRestoreBackupClick: () -> Unit
+) {
+    val cloud = preferences.cloudSync
+    val isConnected = !cloud.folderUri.isNullOrBlank()
+
+    Text("各自のクラウドで双方向同期", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Text(
+        "ご自身の Google Drive や OneDrive 内のフォルダを選択すると、ノート本体・PDF・画像を安全に双方向同期できます（オープンな共通フォルダ形式のため将来の Web版・iCloud 連携にも対応）。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+
+    // Cloud provider selector
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(
+            CloudSyncProvider.GOOGLE_DRIVE,
+            CloudSyncProvider.ONEDRIVE,
+            CloudSyncProvider.CUSTOM_CLOUD,
+            CloudSyncProvider.ICLOUD_WEB
+        ).forEach { provider ->
+            FilterChip(
+                selected = cloud.provider == provider,
+                onClick = { onSelectCloudProvider(provider) },
+                leadingIcon = {
+                    Icon(
+                        if (cloud.provider == provider && isConnected) Icons.Default.CloudDone else Icons.Default.Cloud,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = { Text(provider.labelJa) }
+            )
+        }
+    }
+
+    if (cloud.provider == CloudSyncProvider.ICLOUD_WEB) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("iCloud Drive / Webアプリ連携について", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    "同期データ形式（UsefulNoteSync/manifest.json + notebooks/<id>/）は将来のWebアプリ版・iCloud Driveと完全互換で設計されています。Android端末ではまず Google Drive / OneDrive を選択して同期フォルダを設定してください。",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        if (isConnected) Icons.Default.CloudDone else Icons.Default.CloudOff,
+                        contentDescription = null,
+                        tint = if (isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isConnected) "連携中: ${cloud.folderDisplayName}" else "同期フォルダ未設定",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        if (cloud.lastSyncEpochMs > 0L) {
+                            val fmt = remember(cloud.lastSyncEpochMs) {
+                                SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.JAPAN).format(Date(cloud.lastSyncEpochMs))
+                            }
+                            Text(
+                                text = "最終同期: $fmt（${cloud.lastSyncSummary}）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                text = "Google Drive / OneDrive アプリが端末に入っていればフォルダ選択画面からそのまま選べます",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = onPickCloudFolder,
+                        enabled = !isSyncing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isConnected) "フォルダ変更" else "フォルダを選択")
+                    }
+                    if (isConnected) {
+                        Button(
+                            onClick = onSyncNow,
+                            enabled = !isSyncing,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (isSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isSyncing) "同期中..." else "今すぐ同期")
+                        }
+                    }
+                }
+
+                if (isConnected) {
+                    SettingSwitchRow(
+                        title = "自動同期（起動時・ノート保存後）",
+                        subtitle = "変更があったときに自動でクラウドと同期",
+                        checked = cloud.autoSyncEnabled,
+                        onCheckedChange = onToggleAutoSync
+                    )
+                    TextButton(onClick = onDisconnectCloud) {
+                        Text("クラウド連携を解除", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalDivider()
+
+    Text("手動バックアップ (ZIP)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = onExportBackupClick, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("ZIP保存")
+        }
+        OutlinedButton(onClick = onRestoreBackupClick, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("ZIP復元")
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+private fun toolIconFor(tool: ActiveTool): ImageVector = when (tool) {
+    ActiveTool.PEN -> Icons.Default.Edit
+    ActiveTool.HIGHLIGHTER -> Icons.Default.Highlight
+    ActiveTool.ERASER -> Icons.Default.CleaningServices
+    ActiveTool.LASSO -> Icons.Default.Crop
+    ActiveTool.TEXT -> Icons.Default.TextFields
+    ActiveTool.TAPE -> Icons.Default.VisibilityOff
+    ActiveTool.HAND -> Icons.Default.PanTool
+}

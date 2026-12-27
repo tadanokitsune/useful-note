@@ -13,8 +13,8 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,11 +46,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -449,16 +451,27 @@ fun ZoomWritingBoxPanel(
     onShapeSnappedFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Resizable panel height AND width (drag top bar for height, right edge bar for width!)
+    // Resizable panel height, width, AND horizontal left/right slide position
     var panelHeightDp by remember { mutableFloatStateOf(260f) }
     var panelWidthFraction by remember { mutableFloatStateOf(1.0f) }
+    var panelHorizontalBias by remember { mutableFloatStateOf(0f) } // -1f = left, 0f = center, +1f = right
+    var containerWidthPx by remember { mutableFloatStateOf(1080f) }
     val density = LocalDensity.current
+
+    fun slideHorizontally(dragX: Float) {
+        val freeSpace = containerWidthPx * (1f - panelWidthFraction)
+        if (freeSpace > 4f) {
+            val deltaBias = (dragX * 2f) / freeSpace
+            panelHorizontalBias = (panelHorizontalBias + deltaBias).coerceIn(-1f, 1f)
+        }
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .onSizeChanged { containerWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .navigationBarsPadding(),
-        contentAlignment = Alignment.BottomCenter
+        contentAlignment = BiasAlignment(panelHorizontalBias, 1f)
     ) {
         Surface(
             modifier = Modifier
@@ -470,35 +483,61 @@ fun ZoomWritingBoxPanel(
         ) {
             Row(modifier = Modifier.fillMaxSize()) {
                 Column(modifier = Modifier.weight(1f)) {
-                    // Draggable top resize handle bar to adjust Zoom Box frame height
+                    // Draggable top handle bar: drag vertically for height, horizontally for left/right position!
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .pointerInput(Unit) {
-                                detectVerticalDragGestures { change, dragAmount ->
+                                detectDragGestures { change, dragAmount ->
                                     change.consume()
-                                    val deltaDp = with(density) { dragAmount.toDp().value }
+                                    val deltaDp = with(density) { dragAmount.y.toDp().value }
                                     panelHeightDp = (panelHeightDp - deltaDp).coerceIn(160f, 460f)
+                                    slideHorizontally(dragAmount.x)
                                 }
                             }
                             .padding(vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(44.dp)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (panelWidthFraction < 0.98f) {
+                                Text(
+                                    text = "◀",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(44.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
+                            )
+                            if (panelWidthFraction < 0.98f) {
+                                Text(
+                                    text = "▶",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                )
+                            }
+                        }
                     }
 
-                    // Compact Zoom Box control header with ↩ Undo / ↪ Redo + navigation
+                    // Compact Zoom Box control header with ↩ Undo / ↪ Redo + navigation (also horizontally draggable)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    slideHorizontally(dragAmount)
+                                }
+                            }
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -589,8 +628,8 @@ fun ZoomWritingBoxPanel(
                         .pointerInput(Unit) {
                             detectHorizontalDragGestures { change, dragAmount ->
                                 change.consume()
-                                val deltaFrac = dragAmount / 520f
-                                panelWidthFraction = (panelWidthFraction + deltaFrac).coerceIn(0.62f, 1.0f)
+                                val deltaFrac = dragAmount / containerWidthPx.coerceAtLeast(320f)
+                                panelWidthFraction = (panelWidthFraction + deltaFrac).coerceIn(0.50f, 1.0f)
                             }
                         },
                     contentAlignment = Alignment.Center

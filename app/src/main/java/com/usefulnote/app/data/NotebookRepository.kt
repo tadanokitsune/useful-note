@@ -79,11 +79,13 @@ class NotebookRepository(private val context: Context) {
         paperSize: PaperSize,
         orientation: PaperOrientation,
         template: PaperTemplate,
-        backgroundColor: PaperBackgroundColor
+        backgroundColor: PaperBackgroundColor,
+        folderName: String = ""
     ): Notebook = withContext(Dispatchers.IO) {
         val (w, h) = paperSize.dimensionsFor(orientation)
         val notebook = Notebook(
             title = title.ifBlank { "無題のノート" },
+            folderName = folderName.trim(),
             defaultPaperSize = paperSize,
             defaultOrientation = orientation,
             defaultTemplate = template,

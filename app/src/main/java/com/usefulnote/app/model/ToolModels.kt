@@ -2,6 +2,7 @@ package com.usefulnote.app.model
 
 import kotlinx.serialization.Serializable
 
+@Serializable
 enum class ActiveTool(val labelJa: String) {
     PEN("ペン"),
     HIGHLIGHTER("マーカー"),
@@ -11,6 +12,25 @@ enum class ActiveTool(val labelJa: String) {
     TAPE("暗記テープ"),
     HAND("移動")
 }
+
+@Serializable
+enum class CloudSyncProvider(val labelJa: String, val hintJa: String) {
+    NONE("未設定", "同期先クラウドを選択してください"),
+    GOOGLE_DRIVE("Google Drive", "Google Drive内の同期用フォルダを選択して双方向同期"),
+    ONEDRIVE("OneDrive", "OneDrive内の同期用フォルダを選択して双方向同期"),
+    CUSTOM_CLOUD("その他クラウド / 端末フォルダ", "Dropbox・Nextcloud・同期フォルダ等を指定して同期"),
+    ICLOUD_WEB("iCloud (Web版連携予定)", "将来のWeb/iOS版で同一フォーマットのまま同期可能")
+}
+
+@Serializable
+data class CloudSyncConfig(
+    val provider: CloudSyncProvider = CloudSyncProvider.NONE,
+    val folderUri: String? = null,
+    val folderDisplayName: String = "",
+    val autoSyncEnabled: Boolean = false,
+    val lastSyncEpochMs: Long = 0L,
+    val lastSyncSummary: String = ""
+)
 
 enum class EraserMode(val labelJa: String) {
     STROKE("線ごと消す"),
@@ -104,9 +124,21 @@ data class AppPreferences(
     val holdToSnapDelayMs: Long = 450L,
     val darkMode: Boolean = false,
     val bottomToolbarMode: Boolean = false,
+    val toolOrder: List<ActiveTool> = ActiveTool.entries,
+    val customFolders: List<String> = emptyList(),
+    val defaultPaperSize: PaperSize = PaperSize.A4,
+    val defaultPaperTemplate: PaperTemplate = PaperTemplate.GRID_5MM,
+    val defaultPaperBg: PaperBackgroundColor = PaperBackgroundColor.WHITE,
+    val cloudSync: CloudSyncConfig = CloudSyncConfig(),
     val customColors: List<Int> = DefaultPalettes.initialCustomColors,
     val penBarConfigs: Map<PenType, PenQuickBarConfig> = DefaultPalettes.defaultPenBarConfigs()
-)
+) {
+    fun normalizedToolOrder(): List<ActiveTool> {
+        val valid = toolOrder.distinct()
+        val missing = ActiveTool.entries.filter { it !in valid }
+        return valid + missing
+    }
+}
 
 object DefaultPalettes {
     val penColors: List<Int> = listOf(

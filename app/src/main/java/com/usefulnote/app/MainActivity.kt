@@ -10,9 +10,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.usefulnote.app.ui.editor.EditorScreen
 import com.usefulnote.app.ui.editor.NoteAppViewModel
 import com.usefulnote.app.ui.home.HomeScreen
+import com.usefulnote.app.ui.settings.GlobalSettingsDialog
 import com.usefulnote.app.ui.theme.UsefulNoteTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -32,6 +37,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by viewModel.uiState.collectAsState()
+            var showGlobalSettings by remember { mutableStateOf(false) }
+            var globalSettingsTab by remember { mutableIntStateOf(0) }
 
             UsefulNoteTheme(darkTheme = state.preferences.darkMode) {
                 val pdfPickerLauncher = rememberLauncherForActivityResult(
@@ -66,14 +73,29 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val cloudFolderPickerLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocumentTree()
+                ) { uri ->
+                    if (uri != null) {
+                        viewModel.connectCloudFolder(uri)
+                    }
+                }
+
                 if (state.currentNotebook == null) {
                     HomeScreen(
                         notebooks = state.notebooks,
-                        darkMode = state.preferences.darkMode,
+                        preferences = state.preferences,
+                        isCloudSyncing = state.isCloudSyncing,
                         statusBanner = state.statusBanner,
+                        imageProvider = { nbId, fileName ->
+                            viewModel.repository.getImageBitmapSync(nbId, fileName)
+                        },
+                        pdfThumbnailLoader = { nbId, pdfName, pageIdx ->
+                            viewModel.pdfImporter.renderPdfPage(nbId, pdfName, pageIdx, scale = 0.45f)
+                        },
                         onOpenNotebook = { viewModel.openNotebook(it) },
-                        onCreateNotebook = { title, size, ori, tmpl, bg ->
-                            viewModel.createNotebook(title, size, ori, tmpl, bg)
+                        onCreateNotebook = { title, size, ori, tmpl, bg, folder ->
+                            viewModel.createNotebook(title, size, ori, tmpl, bg, folder)
                         },
                         onImportPdfClick = {
                             pdfPickerLauncher.launch(arrayOf("application/pdf"))
@@ -87,10 +109,17 @@ class MainActivity : ComponentActivity() {
                         onSetNotebookFolder = { id, folder ->
                             viewModel.setNotebookFolder(id, folder)
                         },
+                        onAddFolder = { name -> viewModel.addFolder(name) },
+                        onDeleteFolder = { name -> viewModel.deleteFolder(name) },
                         onDeleteNotebook = { id ->
                             viewModel.deleteNotebook(id)
                         },
                         onToggleDarkMode = { viewModel.toggleDarkMode() },
+                        onOpenGlobalSettings = { tab ->
+                            globalSettingsTab = tab
+                            showGlobalSettings = true
+                        },
+                        onSyncCloudNow = { viewModel.syncCloudNow() },
                         onExportBackupClick = {
                             val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
                             backupExportLauncher.launch("UsefulNote_backup_$ts.zip")
@@ -108,6 +137,14 @@ class MainActivity : ComponentActivity() {
                         imageProvider = { fileName ->
                             val nbId = state.currentNotebook?.id ?: return@EditorScreen null
                             viewModel.repository.getImageBitmapSync(nbId, fileName)
+                        },
+                        pdfThumbnailLoader = { pdfName, pageIdx ->
+                            val nbId = state.currentNotebook?.id ?: return@EditorScreen null
+                            viewModel.pdfImporter.renderPdfPage(nbId, pdfName, pageIdx, scale = 0.45f)
+                        },
+                        onOpenGlobalSettings = {
+                            globalSettingsTab = 0
+                            showGlobalSettings = true
                         },
                         onBack = { viewModel.closeNotebook() },
                         onUndo = { viewModel.undo() },
@@ -177,6 +214,36 @@ class MainActivity : ComponentActivity() {
                             viewModel.exportNote(fmt, scope, action, includeBg) { result ->
                                 result.shareIntent?.let { startActivity(it) }
                             }
+                        }
+                    )
+                }
+
+                if (showGlobalSettings) {
+                    GlobalSettingsDialog(
+                        preferences = state.preferences,
+                        isSyncing = state.isCloudSyncing,
+                        initialTab = globalSettingsTab,
+                        onDismiss = { showGlobalSettings = false },
+                        onToggleDarkMode = { viewModel.toggleDarkMode() },
+                        onToggleBottomToolbar = { viewModel.toggleBottomToolbarMode() },
+                        onSelectInputMode = { viewModel.setInputMode(it) },
+                        onSelectStabilizationLevel = { viewModel.setStabilizationLevel(it) },
+                        onToggleHoldToSnap = { viewModel.setHoldToSnapEnabled(it) },
+                        onChangeHoldToSnapDelay = { viewModel.setHoldToSnapDelay(it) },
+                        onUpdateDefaultPaper = { sz, tmpl, bg -> viewModel.updateDefaultPaper(sz, tmpl, bg) },
+                        onMoveToolInOrder = { from, to -> viewModel.moveToolInOrder(from, to) },
+                        onResetToolOrder = { viewModel.resetToolOrder() },
+                        onSelectCloudProvider = { viewModel.selectCloudProvider(it) },
+                        onPickCloudFolder = { cloudFolderPickerLauncher.launch(null) },
+                        onSyncNow = { viewModel.syncCloudNow() },
+                        onToggleAutoSync = { viewModel.setCloudAutoSync(it) },
+                        onDisconnectCloud = { viewModel.disconnectCloudSync() },
+                        onExportBackupClick = {
+                            val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                            backupExportLauncher.launch("UsefulNote_backup_$ts.zip")
+                        },
+                        onRestoreBackupClick = {
+                            backupRestoreLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
                         }
                     )
                 }

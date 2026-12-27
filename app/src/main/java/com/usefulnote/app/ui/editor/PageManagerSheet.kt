@@ -64,6 +64,8 @@ import com.usefulnote.app.ui.home.PaperMiniPreview
 fun PageManagerSheet(
     notebook: Notebook,
     currentPageIndex: Int,
+    imageProvider: (String) -> android.graphics.Bitmap? = { null },
+    pdfThumbnailLoader: (suspend (String, Int) -> android.graphics.Bitmap?)? = null,
     onDismiss: () -> Unit,
     onSelectPage: (Int) -> Unit,
     onInsertPageAfter: (Int) -> Unit,
@@ -126,7 +128,14 @@ fun PageManagerSheet(
                                     .clip(RoundedCornerShape(6.dp))
                             ) {
                                 com.usefulnote.app.ui.home.PageStrokeThumbnail(
+                                    notebookId = notebook.id,
                                     page = page,
+                                    imageProvider = { _, fileName -> imageProvider(fileName) },
+                                    pdfThumbnailLoader = if (pdfThumbnailLoader != null) {
+                                        { _, pdfName, pageIdx -> pdfThumbnailLoader(pdfName, pageIdx) }
+                                    } else {
+                                        null
+                                    },
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 Surface(
