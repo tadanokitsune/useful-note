@@ -265,6 +265,10 @@ class NoteCanvasView(context: Context) : View(context) {
         callbacks?.onStylusSideButtonClicked(isDoubleTap = false)
     }
 
+    // Enhanced Palm Rejection state
+    private var lastStylusUpMs = 0L
+    private var ignoreRemainingFingersUntilAllUp = false
+
     // Finger long-press PDF text selection timer (for FingerRole.SCROLL_AND_LONG_PRESS_TEXT)
     private var fingerHoldX = 0f
     private var fingerHoldY = 0f
@@ -951,71 +955,152 @@ class NoteCanvasView(context: Context) : View(context) {
         return super.onKeyDown(keyCode, event)
     }
 
+    private fun findStylusPointerIndex(event: MotionEvent): Int {
+        for (i in 0 until event.pointerCount) {
+            val tt = event.getToolType(i)
+            if (tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    private fun isLikelyPalmPointer(event: MotionEvent, index: Int): Boolean {
+        if (event.getToolType(index) != MotionEvent.TOOL_TYPE_FINGER) return false
+        val palmPx = 44f * resources.displayMetrics.density
+        return event.getTouchMajor(index) >= palmPx || event.getSize(index) >= 0.45f
+    }
+
+    private fun hasAnyPalmPointer(event: MotionEvent): Boolean {
+        for (i in 0 until event.pointerCount) {
+            if (isLikelyPalmPointer(event, i)) return true
+        }
+        return false
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val toolType = event.getToolType(0)
-        val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS ||
-            toolType == MotionEvent.TOOL_TYPE_ERASER
+        val stylusIdx = findStylusPointerIndex(event)
+        val isStylus = stylusIdx >= 0
+        var activeIdx = 0
+        var effectiveAction = event.actionMasked
+
         if (isStylus) {
             stylusSeenRecently = true
             checkStylusButtonState(event)
-        }
-
-        // Handle 2+ finger zoom/pan & 2-finger tap Undo / 3-finger tap Redo
-        if (event.pointerCount >= 2) {
-            if (isDrawing || isErasing || isDraggingLassoPolygon || isDraggingLassoRect || isDraggingTape || isPdfTextSelecting) {
-                cancelActiveToolStroke()
-            }
-            if (!isTwoFingerGesture) {
-                isTwoFingerGesture = true
-                multiTouchStartMs = event.eventTime
-                multiTouchMaxPointers = event.pointerCount
-                multiTouchMovedDist = 0f
-            } else {
-                multiTouchMaxPointers = max(multiTouchMaxPointers, event.pointerCount)
-            }
-            if (!isZoomLocked) {
-                scaleDetector.onTouchEvent(event)
-            }
-            val fx = (event.getX(0) + event.getX(1)) * 0.5f
-            val fy = (event.getY(0) + event.getY(1)) * 0.5f
-            when (event.actionMasked) {
-                MotionEvent.ACTION_POINTER_DOWN -> {
-                    lastPanFocusX = fx
-                    lastPanFocusY = fy
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = fx - lastPanFocusX
-                    val dy = fy - lastPanFocusY
-                    multiTouchMovedDist += hypot(dx, dy)
-                    if (!isZoomLocked) {
-                        panX += dx
-                    }
-                    panY += dy
-                    lastPanFocusX = fx
-                    lastPanFocusY = fy
-                    invalidate()
-                }
-            }
-            return true
-        }
-
-        if (isTwoFingerGesture) {
-            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                val duration = event.eventTime - multiTouchStartMs
-                if (event.actionMasked == MotionEvent.ACTION_UP && duration <= 280L && multiTouchMovedDist < 28f) {
-                    if (multiTouchMaxPointers == 2) {
-                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        callbacks?.onTwoFingerTapUndo()
-                    } else if (multiTouchMaxPointers >= 3) {
-                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        callbacks?.onThreeFingerTapRedo()
-                    }
-                }
+            activeIdx = stylusIdx
+            // If palm was resting on screen first and stylus lands, abort any accidental gesture cleanly
+            if (isTwoFingerGesture) {
                 isTwoFingerGesture = false
                 multiTouchMaxPointers = 0
                 multiTouchMovedDist = 0f
             }
-            return true
+            when (event.actionMasked) {
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (event.actionIndex == stylusIdx) {
+                        // Palm was already resting, stylus just touched down -> start writing!
+                        effectiveAction = MotionEvent.ACTION_DOWN
+                    } else {
+                        // Palm/finger landed while writing with stylus -> ignore completely!
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    if (event.actionIndex == stylusIdx) {
+                        // Stylus lifted while palm is still resting -> finish stroke & lock out remaining palm!
+                        lastStylusUpMs = event.eventTime
+                        ignoreRemainingFingersUntilAllUp = true
+                        effectiveAction = MotionEvent.ACTION_UP
+                    } else {
+                        // Palm lifted while still writing with stylus -> ignore!
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    lastStylusUpMs = event.eventTime
+                }
+            }
+        } else {
+            // No stylus pointer present: guard against leftover palm or post-stylus palm touches
+            if (ignoreRemainingFingersUntilAllUp) {
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    ignoreRemainingFingersUntilAllUp = false
+                }
+                return true
+            }
+            // Brief cooldown right after lifting stylus so resting palm doesn't scroll/zoom the page
+            if (stylusSeenRecently && (event.eventTime - lastStylusUpMs) in 0L..320L) {
+                return true
+            }
+            // Reject large-area palm touches before they trigger strokes or accidental zoom/pan
+            if (hasAnyPalmPointer(event)) {
+                if (isDrawing || isErasing || isDraggingLassoPolygon || isDraggingLassoRect || isDraggingTape || isPdfTextSelecting) {
+                    cancelActiveToolStroke()
+                }
+                if (isTwoFingerGesture && (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)) {
+                    isTwoFingerGesture = false
+                    multiTouchMaxPointers = 0
+                    multiTouchMovedDist = 0f
+                }
+                return true
+            }
+
+            // Handle 2+ finger zoom/pan & 2-finger tap Undo / 3-finger tap Redo
+            if (event.pointerCount >= 2) {
+                if (isDrawing || isErasing || isDraggingLassoPolygon || isDraggingLassoRect || isDraggingTape || isPdfTextSelecting) {
+                    cancelActiveToolStroke()
+                }
+                if (!isTwoFingerGesture) {
+                    isTwoFingerGesture = true
+                    multiTouchStartMs = event.eventTime
+                    multiTouchMaxPointers = event.pointerCount
+                    multiTouchMovedDist = 0f
+                } else {
+                    multiTouchMaxPointers = max(multiTouchMaxPointers, event.pointerCount)
+                }
+                if (!isZoomLocked) {
+                    scaleDetector.onTouchEvent(event)
+                }
+                val fx = (event.getX(0) + event.getX(1)) * 0.5f
+                val fy = (event.getY(0) + event.getY(1)) * 0.5f
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        lastPanFocusX = fx
+                        lastPanFocusY = fy
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = fx - lastPanFocusX
+                        val dy = fy - lastPanFocusY
+                        multiTouchMovedDist += hypot(dx, dy)
+                        if (!isZoomLocked) {
+                            panX += dx
+                        }
+                        panY += dy
+                        lastPanFocusX = fx
+                        lastPanFocusY = fy
+                        invalidate()
+                    }
+                }
+                return true
+            }
+
+            if (isTwoFingerGesture) {
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    val duration = event.eventTime - multiTouchStartMs
+                    if (event.actionMasked == MotionEvent.ACTION_UP && duration <= 280L && multiTouchMovedDist < 28f) {
+                        if (multiTouchMaxPointers == 2) {
+                            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            callbacks?.onTwoFingerTapUndo()
+                        } else if (multiTouchMaxPointers >= 3) {
+                            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            callbacks?.onThreeFingerTapRedo()
+                        }
+                    }
+                    isTwoFingerGesture = false
+                    multiTouchMaxPointers = 0
+                    multiTouchMovedDist = 0f
+                }
+                return true
+            }
         }
 
         // One-shot Eyedropper Mode: drag to preview exact pixel color, release to apply & return to pen
@@ -1191,11 +1276,13 @@ class NoteCanvasView(context: Context) : View(context) {
             return true
         }
 
-        val (px, py) = viewToPage(event.x, event.y)
+        val pointerX = event.getX(activeIdx)
+        val pointerY = event.getY(activeIdx)
+        val (px, py) = viewToPage(pointerX, pointerY)
 
-        when (event.actionMasked) {
+        when (effectiveAction) {
             MotionEvent.ACTION_DOWN -> {
-                activePointerId = event.getPointerId(0)
+                activePointerId = event.getPointerId(activeIdx)
 
                 // Check post-snap shape vertex handles first so user can fine-tune right after drawing!
                 if (postSnapStroke != null && postSnapVertices.isNotEmpty()) {
@@ -1258,10 +1345,10 @@ class NoteCanvasView(context: Context) : View(context) {
                     ActiveTool.PEN, ActiveTool.HIGHLIGHTER -> {
                         val hitText = page.textBoxes.lastOrNull { it.tightTextBounds().expanded(3f).contains(px, py) }
                         tapCandidateTextBox = hitText
-                        tapDownViewX = event.x
-                        tapDownViewY = event.y
+                        tapDownViewX = pointerX
+                        tapDownViewY = pointerY
                         tapDownTimeMs = event.eventTime
-                        startDrawing(event, isStylus)
+                        startDrawing(event, isStylus, activeIdx)
                     }
                     ActiveTool.LASER -> {
                         isLaserActive = true
@@ -1410,11 +1497,11 @@ class NoteCanvasView(context: Context) : View(context) {
                 }
 
                 when {
-                    isDrawing -> continueDrawing(event)
+                    isDrawing -> continueDrawing(event, activeIdx)
                     isLaserActive -> {
                         val now = android.os.SystemClock.uptimeMillis()
                         for (h in 0 until event.historySize) {
-                            val (hx, hy) = viewToPage(event.getHistoricalX(0, h), event.getHistoricalY(0, h))
+                            val (hx, hy) = viewToPage(event.getHistoricalX(activeIdx, h), event.getHistoricalY(activeIdx, h))
                             laserTrail.add(LaserPoint(hx, hy, now))
                         }
                         laserTrail.add(LaserPoint(px, py, now))
@@ -1426,7 +1513,7 @@ class NoteCanvasView(context: Context) : View(context) {
                     isErasing -> {
                         val r = effectiveEraserRadiusPt()
                         for (h in 0 until event.historySize) {
-                            val (hx, hy) = viewToPage(event.getHistoricalX(0, h), event.getHistoricalY(0, h))
+                            val (hx, hy) = viewToPage(event.getHistoricalX(activeIdx, h), event.getHistoricalY(activeIdx, h))
                             callbacks?.onEraseAt(hx, hy, r, eraserMode)
                         }
                         eraserCursorX = px
@@ -1540,9 +1627,9 @@ class NoteCanvasView(context: Context) : View(context) {
                 if (isDrawing) {
                     val tapTb = tapCandidateTextBox
                     tapCandidateTextBox = null
-                    val tapDist = hypot(event.x - tapDownViewX, event.y - tapDownViewY)
+                    val tapDist = hypot(pointerX - tapDownViewX, pointerY - tapDownViewY)
                     val tapDur = event.eventTime - tapDownTimeMs
-                    if (tapTb != null && event.actionMasked == MotionEvent.ACTION_UP && tapDist < 12f && tapDur < 260L) {
+                    if (tapTb != null && effectiveAction == MotionEvent.ACTION_UP && tapDist < 12f && tapDur < 260L) {
                         isDrawing = false
                         activeStroke = null
                         stabilizer = null
@@ -1776,7 +1863,7 @@ class NoteCanvasView(context: Context) : View(context) {
         eyedropperPreviewColor = (0xFF shl 24) or (raw and 0x00FFFFFF)
     }
 
-    private fun startDrawing(event: MotionEvent, isStylus: Boolean) {
+    private fun startDrawing(event: MotionEvent, isStylus: Boolean, pointerIndex: Int = 0) {
         isDrawing = true
         snappedShape = null
         val isHighlighter = activeTool == ActiveTool.HIGHLIGHTER
@@ -1792,7 +1879,7 @@ class NoteCanvasView(context: Context) : View(context) {
             isStylusInput = isStylus && inputMode != InputMode.FINGER
         )
 
-        val (rawPx, rawPy) = viewToPage(event.x, event.y)
+        val (rawPx, rawPy) = viewToPage(event.getX(pointerIndex), event.getY(pointerIndex))
         isSnappingToRulerEdge = false
         val (px, py) = if (rulerVisible) {
             val (lx, ly) = pageToRulerLocal(rawPx, rawPy)
@@ -1809,7 +1896,7 @@ class NoteCanvasView(context: Context) : View(context) {
         }
         straightLineStartX = px
         straightLineStartY = py
-        val pts = stabilizer!!.addRawPoint(px, py, event.pressure, event.eventTime)
+        val pts = stabilizer!!.addRawPoint(px, py, event.getPressure(pointerIndex), event.eventTime)
         activeStroke = Stroke(
             penType = penType,
             colorArgb = color,
@@ -1824,10 +1911,10 @@ class NoteCanvasView(context: Context) : View(context) {
         invalidate()
     }
 
-    private fun continueDrawing(event: MotionEvent) {
+    private fun continueDrawing(event: MotionEvent, pointerIndex: Int = 0) {
         val stab = stabilizer ?: return
         val stroke = activeStroke ?: return
-        val (px, py) = viewToPage(event.x, event.y)
+        val (px, py) = viewToPage(event.getX(pointerIndex), event.getY(pointerIndex))
 
         // Snap cleanly along the ruler's top edge when drawing against the ruler
         if (isSnappingToRulerEdge && rulerVisible) {
@@ -1888,15 +1975,15 @@ class NoteCanvasView(context: Context) : View(context) {
         // Feed all high-frequency historical points first
         var latestPts = stroke.points
         for (h in 0 until event.historySize) {
-            val (hx, hy) = viewToPage(event.getHistoricalX(0, h), event.getHistoricalY(0, h))
+            val (hx, hy) = viewToPage(event.getHistoricalX(pointerIndex, h), event.getHistoricalY(pointerIndex, h))
             latestPts = stab.addRawPoint(
                 hx,
                 hy,
-                event.getHistoricalPressure(0, h),
+                event.getHistoricalPressure(pointerIndex, h),
                 event.getHistoricalEventTime(h)
             )
         }
-        latestPts = stab.addRawPoint(px, py, event.pressure, event.eventTime)
+        latestPts = stab.addRawPoint(px, py, event.getPressure(pointerIndex), event.eventTime)
         activeStroke = stroke.copy(points = latestPts)
 
         // Hold-to-snap timer management: reset timer if finger moved beyond 4.5pt
