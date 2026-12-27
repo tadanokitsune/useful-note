@@ -99,10 +99,21 @@ data class AppUiState(
     val pendingOcrConvertText: String? = null,
 
     // Custom & preset stickers (handwriting + text)
-    val stickers: List<com.usefulnote.app.model.StickerItem> = emptyList()
+    val stickers: List<com.usefulnote.app.model.StickerItem> = emptyList(),
+
+    // Same-PDF / Same-Notebook Dual View (2-pane split)
+    val isDualViewEnabled: Boolean = false,
+    val secondaryPageIndex: Int = 0,
+    val secondaryPdfBitmap: Bitmap? = null,
+
+    // Pen-mode PDF gesture annotation popup
+    val pendingPdfGesture: PdfGestureSelection? = null
 ) {
     val currentPage: PageData?
         get() = currentNotebook?.pages?.getOrNull(currentPageIndex)
+
+    val secondaryPage: PageData?
+        get() = currentNotebook?.pages?.getOrNull(secondaryPageIndex)
 
     val zoomBoxLevelLabel: String
         get() {
@@ -112,6 +123,11 @@ data class AppUiState(
             return "${"%.1f".format(approxZoom)}×"
         }
 }
+
+data class PdfGestureSelection(
+    val region: RectBounds,
+    val recognizedText: String
+)
 
 class NoteAppViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -484,7 +500,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
 
     fun setActiveTool(tool: ActiveTool) {
         val current = _uiState.value.activeTool
-        if (tool == ActiveTool.ERASER && current != ActiveTool.ERASER) {
+        if (tool != current) {
             previousToolBeforeEraser = current
         }
         _uiState.update {
@@ -493,6 +509,196 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
                 lassoSelection = if (tool == ActiveTool.LASSO) it.lassoSelection else LassoSelection()
             )
         }
+    }
+
+    // ---- Stylus Hardware Side-Button & Double-Tap ----
+
+    fun setStylusSideButtonAction(action: com.usefulnote.app.model.StylusButtonAction) {
+        val updated = _uiState.value.preferences.copy(stylusSideButtonAction = action)
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
+    fun setStylusDoubleTapAction(action: com.usefulnote.app.model.StylusButtonAction) {
+        val updated = _uiState.value.preferences.copy(stylusDoubleTapAction = action)
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
+    fun onStylusSideButtonClicked(isDoubleTap: Boolean) {
+        val prefs = _uiState.value.preferences
+        val action = if (isDoubleTap) prefs.stylusDoubleTapAction else prefs.stylusSideButtonAction
+        val current = _uiState.value.activeTool
+        when (action) {
+            com.usefulnote.app.model.StylusButtonAction.TOGGLE_ERASER -> {
+                val target = if (current == ActiveTool.ERASER) previousToolBeforeEraser else ActiveTool.ERASER
+                setActiveTool(target)
+                showBanner("ペンボタン: ${target.labelJa}")
+            }
+            com.usefulnote.app.model.StylusButtonAction.TOGGLE_LASSO -> {
+                val target = if (current == ActiveTool.LASSO) previousToolBeforeEraser else ActiveTool.LASSO
+                setActiveTool(target)
+                showBanner("ペンボタン: ${target.labelJa}")
+            }
+            com.usefulnote.app.model.StylusButtonAction.TOGGLE_HIGHLIGHTER -> {
+                val target = if (current == ActiveTool.HIGHLIGHTER) previousToolBeforeEraser else ActiveTool.HIGHLIGHTER
+                setActiveTool(target)
+                showBanner("ペンボタン: ${target.labelJa}")
+            }
+            com.usefulnote.app.model.StylusButtonAction.PREVIOUS_TOOL -> {
+                val target = previousToolBeforeEraser
+                if (target != current) {
+                    setActiveTool(target)
+                    showBanner("ペンボタン: ${target.labelJa}に戻る")
+                }
+            }
+            com.usefulnote.app.model.StylusButtonAction.UNDO -> {
+                undo()
+                showBanner("ペンボタン: 1つ戻りました")
+            }
+            com.usefulnote.app.model.StylusButtonAction.NONE -> Unit
+        }
+    }
+
+    // ---- Same-PDF / Same-Notebook Dual View (2-pane split) ----
+
+    fun toggleDualView() {
+        val state = _uiState.value
+        val nb = state.currentNotebook ?: return
+        val nextEnabled = !state.isDualViewEnabled
+        val defaultSecondary = if (nb.pages.size > 1) {
+            (state.currentPageIndex + 1).coerceAtMost(nb.pages.lastIndex)
+        } else {
+            0
+        }
+        _uiState.update {
+            it.copy(
+                isDualViewEnabled = nextEnabled,
+                secondaryPageIndex = if (nextEnabled) defaultSecondary else it.secondaryPageIndex,
+                secondaryPdfBitmap = if (nextEnabled) null else null
+            )
+        }
+        if (nextEnabled) {
+            loadSecondaryPagePdfBitmap()
+        }
+    }
+
+    fun selectSecondaryPage(index: Int) {
+        val nb = _uiState.value.currentNotebook ?: return
+        val clamped = index.coerceIn(0, nb.pages.lastIndex)
+        if (clamped == _uiState.value.secondaryPageIndex && _uiState.value.secondaryPdfBitmap != null) return
+        _uiState.update { it.copy(secondaryPageIndex = clamped, secondaryPdfBitmap = null) }
+        loadSecondaryPagePdfBitmap()
+    }
+
+    private fun loadSecondaryPagePdfBitmap() {
+        val state = _uiState.value
+        val nb = state.currentNotebook ?: return
+        val page = nb.pages.getOrNull(state.secondaryPageIndex) ?: return
+        val pdfFile = page.pdfFileName ?: return
+        val pdfIdx = page.pdfPageIndex ?: return
+        viewModelScope.launch {
+            val bmp = pdfImporter.renderPdfPage(nb.id, pdfFile, pdfIdx, scale = 2.2f)
+            if (_uiState.value.currentNotebook?.id == nb.id && _uiState.value.secondaryPageIndex == state.secondaryPageIndex) {
+                _uiState.update { it.copy(secondaryPdfBitmap = bmp) }
+            }
+        }
+    }
+
+    fun addStrokeToSecondaryPage(stroke: Stroke) {
+        val state = _uiState.value
+        val nb = state.currentNotebook ?: return
+        val secIdx = state.secondaryPageIndex
+        if (secIdx == state.currentPageIndex) {
+            addStroke(stroke)
+            return
+        }
+        if (secIdx !in nb.pages.indices) return
+        val updatedPages = nb.pages.toMutableList()
+        updatedPages[secIdx] = updatedPages[secIdx].copy(strokes = updatedPages[secIdx].strokes + stroke)
+        val updatedNb = nb.copy(pages = updatedPages, updatedAt = System.currentTimeMillis())
+        _uiState.update { it.copy(currentNotebook = updatedNb) }
+        persistCurrentNotebook()
+    }
+
+    fun eraseAtSecondaryPage(pageX: Float, pageY: Float, radiusPt: Float, mode: EraserMode) {
+        val state = _uiState.value
+        val nb = state.currentNotebook ?: return
+        val secIdx = state.secondaryPageIndex
+        if (secIdx == state.currentPageIndex) {
+            eraseAt(pageX, pageY, radiusPt, mode)
+            return
+        }
+        if (secIdx !in nb.pages.indices) return
+        val targetPage = nb.pages[secIdx]
+        val newStrokes = targetPage.strokes.filterNot { stroke ->
+            val canErase = mode != EraserMode.HIGHLIGHTER_ONLY || stroke.penType == PenType.HIGHLIGHTER
+            canErase && LassoEngine.doesEraserHitStroke(stroke, pageX, pageY, radiusPt)
+        }
+        if (newStrokes.size != targetPage.strokes.size) {
+            val updatedPages = nb.pages.toMutableList()
+            updatedPages[secIdx] = targetPage.copy(strokes = newStrokes)
+            val updatedNb = nb.copy(pages = updatedPages, updatedAt = System.currentTimeMillis())
+            _uiState.update { it.copy(currentNotebook = updatedNb) }
+            persistCurrentNotebook()
+        }
+    }
+
+    // ---- Pen-Mode PDF Text Gesture Annotation ----
+
+    fun onPdfTextRegionSelected(region: RectBounds) {
+        val state = _uiState.value
+        val nb = state.currentNotebook ?: return
+        val page = state.currentPage ?: return
+        viewModelScope.launch {
+            val text = textRecognizer.recognizePdfRegion(nb.id, page, region, pdfImporter)
+            _uiState.update {
+                it.copy(pendingPdfGesture = PdfGestureSelection(region = region, recognizedText = text))
+            }
+        }
+    }
+
+    fun dismissPdfGestureDialog() {
+        _uiState.update { it.copy(pendingPdfGesture = null) }
+    }
+
+    fun applyPdfGestureHighlight(colorArgb: Int = 0xFFFFF026.toInt()) {
+        val gesture = _uiState.value.pendingPdfGesture ?: return
+        val r = gesture.region
+        val midY = r.centerY
+        val w = r.height.coerceIn(10f, 28f)
+        val pts = com.usefulnote.app.engine.ShapeRecognizer.generateLinePoints(r.left, midY, r.right, midY, w)
+        val hlStroke = Stroke(
+            penType = PenType.HIGHLIGHTER,
+            colorArgb = colorArgb,
+            baseWidth = w,
+            alpha = 0.45f,
+            points = pts,
+            isShapeSnapped = true,
+            shapeLabel = "ハイライト"
+        )
+        mutateCurrentPage("PDFハイライト") { p -> p.copy(strokes = p.strokes + hlStroke) }
+        _uiState.update { it.copy(pendingPdfGesture = null) }
+        showBanner("PDFテキストをハイライトしました")
+    }
+
+    fun applyPdfGestureUnderline(colorArgb: Int = 0xFFEF4444.toInt()) {
+        val gesture = _uiState.value.pendingPdfGesture ?: return
+        val r = gesture.region
+        val y = (r.bottom - 1.5f).coerceAtLeast(r.top + 4f)
+        val pts = com.usefulnote.app.engine.ShapeRecognizer.generateLinePoints(r.left, y, r.right, y, 1.8f)
+        val lineStroke = Stroke(
+            penType = PenType.BALLPOINT,
+            colorArgb = colorArgb,
+            baseWidth = 1.8f,
+            alpha = 1f,
+            points = pts,
+            isShapeSnapped = true,
+            shapeLabel = "下線"
+        )
+        mutateCurrentPage("PDF下線") { p -> p.copy(strokes = p.strokes + lineStroke) }
+        _uiState.update { it.copy(pendingPdfGesture = null) }
+        showBanner("PDFテキストに下線を引きました")
     }
 
     fun setPenType(penType: PenType) {

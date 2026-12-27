@@ -181,6 +181,46 @@ class TextRecognitionManager(
         }
     }
 
+    /**
+     * Extracts text directly from a specific rectangular region on a PDF page at high DPI,
+     * used for pen-mode PDF gesture annotation (highlight, underline, copy, dictionary lookup).
+     */
+    suspend fun recognizePdfRegion(
+        notebookId: String,
+        page: PageData,
+        regionPt: com.usefulnote.app.model.RectBounds,
+        pdfImporter: PdfImporter
+    ): String = withContext(Dispatchers.IO) {
+        val pdfFile = page.pdfFileName ?: return@withContext ""
+        val pdfIdx = page.pdfPageIndex ?: return@withContext ""
+        if (pdfIdx < 0) return@withContext ""
+
+        val clamped = com.usefulnote.app.model.RectBounds(
+            left = regionPt.left.coerceIn(0f, page.widthPt),
+            top = regionPt.top.coerceIn(0f, page.heightPt),
+            right = regionPt.right.coerceIn(0f, page.widthPt),
+            bottom = regionPt.bottom.coerceIn(0f, page.heightPt)
+        )
+        if (clamped.width < 8f || clamped.height < 6f) return@withContext ""
+
+        val scale = 3.5f
+        val outW = ceil(clamped.width * scale).toInt().coerceIn(48, 2200)
+        val outH = ceil(clamped.height * scale).toInt().coerceIn(32, 2200)
+        val bmp = pdfImporter.renderPdfCropSync(
+            notebookId = notebookId,
+            pdfFileName = pdfFile,
+            pageIndex = pdfIdx,
+            cropRectPt = clamped,
+            outWidthPx = outW,
+            outHeightPx = outH
+        ) ?: return@withContext ""
+        try {
+            recognizeBitmap(bmp)
+        } finally {
+            bmp.recycle()
+        }
+    }
+
     fun close() {
         runCatching { recognizer.close() }
     }

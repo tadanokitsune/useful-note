@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -67,6 +68,7 @@ import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.VerticalSplit
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOutMap
@@ -223,6 +225,18 @@ fun EditorScreen(
     onSaveSelectionAsSticker: (String, String) -> Unit = { _, _ -> },
     onCreateTextSticker: (String, String, Float, Int, Boolean, String) -> Unit = { _, _, _, _, _, _ -> },
     onDeleteSticker: (String) -> Unit = {},
+    onStylusSideButtonClicked: (Boolean) -> Unit = {},
+    onSelectStylusSideButton: (com.usefulnote.app.model.StylusButtonAction) -> Unit = {},
+    onSelectStylusDoubleTap: (com.usefulnote.app.model.StylusButtonAction) -> Unit = {},
+    onToggleDualView: () -> Unit = {},
+    onSelectSecondaryPage: (Int) -> Unit = {},
+    onSecondaryStrokeCompleted: (Stroke) -> Unit = {},
+    onSecondaryEraseAt: (Float, Float, Float, EraserMode) -> Unit = { _, _, _, _ -> },
+    onPdfTextRegionSelected: (RectBounds) -> Unit = {},
+    onDismissPdfGesture: () -> Unit = {},
+    onApplyPdfHighlight: () -> Unit = {},
+    onApplyPdfUnderline: () -> Unit = {},
+    onSearchPdfTextWeb: (String) -> Unit = {},
     onExport: (ExportFormat, ExportScope, ExportAction, Boolean, Set<Int>) -> Unit
 ) {
     val notebook = state.currentNotebook ?: return
@@ -297,6 +311,8 @@ fun EditorScreen(
             }
             override fun onImageTapped(imageId: String) = onImageTapped(imageId)
             override fun onHyperlinkTapped(linkTarget: String) = onOpenHyperlink(linkTarget)
+            override fun onStylusSideButtonClicked(isDoubleTap: Boolean) = onStylusSideButtonClicked(isDoubleTap)
+            override fun onPdfTextRegionSelected(region: RectBounds) = onPdfTextRegionSelected(region)
             override fun onMaskTapeCreated(rect: RectBounds) = onMaskTapeCreated(rect)
             override fun onMaskTapeToggle(tapeId: String) = onMaskTapeToggle(tapeId)
             override fun onTwoFingerTapUndo() = onUndo()
@@ -546,6 +562,13 @@ fun EditorScreen(
                 label = "ステッカー",
                 selected = showStickerSheet,
                 onClick = { showStickerSheet = true }
+            )
+
+            ToolChipButton(
+                icon = Icons.Default.VerticalSplit,
+                label = "2画面",
+                selected = state.isDualViewEnabled,
+                onClick = onToggleDualView
             )
 
             ToolChipButton(
@@ -869,46 +892,163 @@ fun EditorScreen(
                     .fillMaxWidth()
                     .onSizeChanged { canvasContainerSize = it }
             ) {
-                AndroidView(
-                    factory = { ctx -> NoteCanvasView(ctx) },
-                    update = { view ->
-                        view.page = page
-                        view.pdfBackground = state.currentPdfBitmap
-                        view.imageProvider = imageProvider
-                        view.activeTool = if (isPresentationMode) ActiveTool.LASER else state.activeTool
-                        view.lassoMode = state.lassoMode
-                        view.penSettings = state.penSettings
-                        view.highlighterSettings = state.highlighterSettings
-                        view.eraserMode = state.eraserMode
-                        view.eraserRadiusPt = state.eraserRadiusPt
-                        view.inputMode = state.preferences.inputMode
-                        view.stabilizationConfig = state.preferences.stabilization
-                        view.holdToSnapEnabled = state.preferences.holdToSnapEnabled
-                        view.holdToSnapDelayMs = state.preferences.holdToSnapDelayMs
-                        view.writingGuideStyle = state.writingGuideStyle
-                        view.lassoSelection = state.lassoSelection
-                        view.zoomBoxTargetRect = if (state.isZoomBoxVisible && !isReadOnlyMode) state.zoomBoxTargetRect else null
-                        view.rulerVisible = rulerVisible && !isReadOnlyMode
-                        view.isDarkTheme = state.preferences.darkMode
-                        view.isReadOnlyMode = isReadOnlyMode
-                        view.isEyedropperMode = isEyedropperMode
-                        view.fitToScreenVersion = fitToScreenVersion
-                        view.onZoomScaleChanged = { canvasZoomPercent = it }
-                        view.onEyedropperColorPicked = { pickedArgb ->
-                            isEyedropperMode = false
-                            onSelectColor(pickedArgb)
-                            onShapeSnappedFeedback("スポイトで色を取得しました")
-                        }
-                        view.onSwipePageDelta = { delta ->
-                            val nextIdx = (state.currentPageIndex + delta).coerceIn(0, notebook.pages.lastIndex)
-                            if (nextIdx != state.currentPageIndex) {
-                                onSelectPage(nextIdx)
+                Row(modifier = Modifier.fillMaxSize()) {
+                    AndroidView(
+                        factory = { ctx -> NoteCanvasView(ctx) },
+                        update = { view ->
+                            view.page = page
+                            view.pdfBackground = state.currentPdfBitmap
+                            view.imageProvider = imageProvider
+                            view.activeTool = if (isPresentationMode) ActiveTool.LASER else state.activeTool
+                            view.lassoMode = state.lassoMode
+                            view.penSettings = state.penSettings
+                            view.highlighterSettings = state.highlighterSettings
+                            view.eraserMode = state.eraserMode
+                            view.eraserRadiusPt = state.eraserRadiusPt
+                            view.inputMode = state.preferences.inputMode
+                            view.stabilizationConfig = state.preferences.stabilization
+                            view.holdToSnapEnabled = state.preferences.holdToSnapEnabled
+                            view.holdToSnapDelayMs = state.preferences.holdToSnapDelayMs
+                            view.hasStylusDoubleTapAction = state.preferences.stylusDoubleTapAction != com.usefulnote.app.model.StylusButtonAction.NONE
+                            view.writingGuideStyle = state.writingGuideStyle
+                            view.lassoSelection = state.lassoSelection
+                            view.zoomBoxTargetRect = if (state.isZoomBoxVisible && !isReadOnlyMode) state.zoomBoxTargetRect else null
+                            view.rulerVisible = rulerVisible && !isReadOnlyMode
+                            view.isDarkTheme = state.preferences.darkMode
+                            view.isReadOnlyMode = isReadOnlyMode
+                            view.isEyedropperMode = isEyedropperMode
+                            view.fitToScreenVersion = fitToScreenVersion
+                            view.onZoomScaleChanged = { canvasZoomPercent = it }
+                            view.onEyedropperColorPicked = { pickedArgb ->
+                                isEyedropperMode = false
+                                onSelectColor(pickedArgb)
+                                onShapeSnappedFeedback("スポイトで色を取得しました")
+                            }
+                            view.onSwipePageDelta = { delta ->
+                                val nextIdx = (state.currentPageIndex + delta).coerceIn(0, notebook.pages.lastIndex)
+                                if (nextIdx != state.currentPageIndex) {
+                                    onSelectPage(nextIdx)
+                                }
+                            }
+                            view.callbacks = canvasCallbacks
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+
+                    val secPage = state.secondaryPage
+                    if (state.isDualViewEnabled && secPage != null) {
+                        Box(
+                            modifier = Modifier
+                                .width(1.5.dp)
+                                .fillMaxHeight()
+                                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
+                            val secondaryCallbacks = remember {
+                                object : NoteCanvasCallbacks {
+                                    override fun onStrokeCompleted(stroke: Stroke) = onSecondaryStrokeCompleted(stroke)
+                                    override fun onEraseAt(pageX: Float, pageY: Float, radiusPt: Float, mode: EraserMode) =
+                                        onSecondaryEraseAt(pageX, pageY, radiusPt, mode)
+                                    override fun onEraseGestureFinished() = onEraseFinished()
+                                    override fun onLassoCompleted(polygon: List<Pair<Float, Float>>) = Unit
+                                    override fun onLassoRectCompleted(rect: RectBounds) = Unit
+                                    override fun onSelectionMoved(dx: Float, dy: Float) = Unit
+                                    override fun onSelectionScaled(pivotX: Float, pivotY: Float, scale: Float) = Unit
+                                    override fun onSelectionScaledXY(pivotX: Float, pivotY: Float, scaleX: Float, scaleY: Float, preserveStrokeWidth: Boolean) = Unit
+                                    override fun onSelectionRotated(pivotX: Float, pivotY: Float, angleDeg: Float) = Unit
+                                    override fun onSelectionCleared() = Unit
+                                    override fun onShapeSnappedFeedback(labelJa: String) = onShapeSnappedFeedback("${labelJa}に補正しました")
+                                    override fun onZoomTargetMoved(newRect: RectBounds) = Unit
+                                    override fun onTextBoxTap(pageX: Float, pageY: Float) = Unit
+                                    override fun onTextBoxSelected(textBox: com.usefulnote.app.model.TextBoxItem) = Unit
+                                    override fun onStylusSideButtonClicked(isDoubleTap: Boolean) = onStylusSideButtonClicked(isDoubleTap)
+                                    override fun onMaskTapeCreated(rect: RectBounds) = Unit
+                                    override fun onMaskTapeToggle(tapeId: String) = Unit
+                                    override fun onTwoFingerTapUndo() = onUndo()
+                                    override fun onThreeFingerTapRedo() = onRedo()
+                                }
+                            }
+                            AndroidView(
+                                factory = { ctx -> NoteCanvasView(ctx) },
+                                update = { view ->
+                                    view.page = secPage
+                                    view.pdfBackground = state.secondaryPdfBitmap
+                                    view.imageProvider = imageProvider
+                                    view.activeTool = if (isPresentationMode) ActiveTool.LASER else state.activeTool
+                                    view.penSettings = state.penSettings
+                                    view.highlighterSettings = state.highlighterSettings
+                                    view.eraserMode = state.eraserMode
+                                    view.eraserRadiusPt = state.eraserRadiusPt
+                                    view.inputMode = state.preferences.inputMode
+                                    view.stabilizationConfig = state.preferences.stabilization
+                                    view.holdToSnapEnabled = state.preferences.holdToSnapEnabled
+                                    view.holdToSnapDelayMs = state.preferences.holdToSnapDelayMs
+                                    view.hasStylusDoubleTapAction = state.preferences.stylusDoubleTapAction != com.usefulnote.app.model.StylusButtonAction.NONE
+                                    view.writingGuideStyle = state.writingGuideStyle
+                                    view.isDarkTheme = state.preferences.darkMode
+                                    view.isReadOnlyMode = isReadOnlyMode
+                                    view.onSwipePageDelta = { delta ->
+                                        val nextIdx = (state.secondaryPageIndex + delta).coerceIn(0, notebook.pages.lastIndex)
+                                        if (nextIdx != state.secondaryPageIndex) {
+                                            onSelectSecondaryPage(nextIdx)
+                                        }
+                                    }
+                                    view.callbacks = secondaryCallbacks
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            // Compact right-pane page switcher pill (e.g., Answer page alongside Question page)
+                            if (!isPresentationMode) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                    shadowElevation = 4.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = { onSelectSecondaryPage(state.secondaryPageIndex - 1) },
+                                            enabled = state.secondaryPageIndex > 0,
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(Icons.Default.ChevronLeft, contentDescription = "右ペイン前ページ", modifier = Modifier.size(16.dp))
+                                        }
+                                        Text(
+                                            text = "右 P.${state.secondaryPageIndex + 1}/${notebook.pages.size}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 4.dp)
+                                        )
+                                        IconButton(
+                                            onClick = { onSelectSecondaryPage(state.secondaryPageIndex + 1) },
+                                            enabled = state.secondaryPageIndex < notebook.pages.lastIndex,
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(Icons.Default.ChevronRight, contentDescription = "右ペイン次ページ", modifier = Modifier.size(16.dp))
+                                        }
+                                        IconButton(
+                                            onClick = onToggleDualView,
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(Icons.Default.Close, contentDescription = "2画面を閉じる", modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                }
                             }
                         }
-                        view.callbacks = canvasCallbacks
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                    }
+                }
 
                 // Left-docked Page List Sidebar (long-press any page for multi-select Export/Copy/Rotate/Delete)
                 androidx.compose.animation.AnimatedVisibility(
@@ -1403,7 +1543,88 @@ fun EditorScreen(
             onToggleHighlighterStraightLine = onToggleHighlighterStraightLine,
             onToggleDarkMode = onToggleDarkMode,
             onToggleBottomToolbar = onToggleBottomToolbar,
-            onSelectLineStyle = onSelectLineStyle
+            onSelectLineStyle = onSelectLineStyle,
+            onSelectStylusSideButton = onSelectStylusSideButton,
+            onSelectStylusDoubleTap = onSelectStylusDoubleTap
+        )
+    }
+
+    state.pendingPdfGesture?.let { gesture ->
+        var editableText by remember(gesture) { mutableStateOf(gesture.recognizedText) }
+        AlertDialog(
+            onDismissRequest = onDismissPdfGesture,
+            title = { Text("PDFテキスト注釈・操作") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (editableText.isNotBlank()) {
+                        OutlinedTextField(
+                            value = editableText,
+                            onValueChange = { editableText = it },
+                            label = { Text("認識されたPDFテキスト") },
+                            minLines = 1,
+                            maxLines = 4,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Text(
+                            "選択範囲に綺麗なハイライトまたは下線を引けます。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onApplyPdfHighlight,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Highlight, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("ハイライト")
+                        }
+                        OutlinedButton(
+                            onClick = onApplyPdfUnderline,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("下線を引く")
+                        }
+                    }
+                    if (editableText.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    onCopyOcrText(editableText)
+                                    onDismissPdfGesture()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("コピー")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onSearchPdfTextWeb(editableText)
+                                    onDismissPdfGesture()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("辞書・検索")
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismissPdfGesture) { Text("閉じる") }
+            }
         )
     }
 

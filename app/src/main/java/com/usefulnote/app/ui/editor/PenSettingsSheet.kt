@@ -85,7 +85,9 @@ fun PenSettingsSheet(
     onToggleHighlighterStraightLine: () -> Unit,
     onToggleDarkMode: () -> Unit,
     onToggleBottomToolbar: () -> Unit,
-    onSelectLineStyle: (com.usefulnote.app.model.StrokeLineStyle) -> Unit = {}
+    onSelectLineStyle: (com.usefulnote.app.model.StrokeLineStyle) -> Unit = {},
+    onSelectStylusSideButton: (com.usefulnote.app.model.StylusButtonAction) -> Unit = {},
+    onSelectStylusDoubleTap: (com.usefulnote.app.model.StylusButtonAction) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(initialTab) }
     var showCustomColorPicker by remember { mutableStateOf(false) }
@@ -355,6 +357,36 @@ fun PenSettingsSheet(
                         checked = preferences.holdToSnapEnabled,
                         onCheckedChange = onToggleHoldToSnap
                     )
+                }
+
+                HorizontalDivider()
+
+                Text("ペンのサイドボタン割り当て（クリック）", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    com.usefulnote.app.model.StylusButtonAction.entries.forEach { act ->
+                        FilterChip(
+                            selected = preferences.stylusSideButtonAction == act,
+                            onClick = { onSelectStylusSideButton(act) },
+                            label = { Text(act.labelJa) }
+                        )
+                    }
+                }
+
+                Text("ペンのダブルタップ割り当て（2回押し）", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    com.usefulnote.app.model.StylusButtonAction.entries.forEach { act ->
+                        FilterChip(
+                            selected = preferences.stylusDoubleTapAction == act,
+                            onClick = { onSelectStylusDoubleTap(act) },
+                            label = { Text(act.labelJa) }
+                        )
+                    }
                 }
 
                 HorizontalDivider()

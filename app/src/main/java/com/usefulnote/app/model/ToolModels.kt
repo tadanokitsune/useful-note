@@ -120,11 +120,23 @@ data class PenQuickBarConfig(
 )
 
 @Serializable
+enum class StylusButtonAction(val labelJa: String) {
+    TOGGLE_ERASER("消しゴムに切り替え"),
+    TOGGLE_LASSO("投げ縄に切り替え"),
+    PREVIOUS_TOOL("直前のツールに戻る"),
+    TOGGLE_HIGHLIGHTER("マーカーに切り替え"),
+    UNDO("1つ戻る (Undo)"),
+    NONE("割り当てなし")
+}
+
+@Serializable
 data class AppPreferences(
     val inputMode: InputMode = InputMode.AUTO,
     val stabilization: StabilizationConfig = StabilizationConfig(),
     val holdToSnapEnabled: Boolean = true,
     val holdToSnapDelayMs: Long = 450L,
+    val stylusSideButtonAction: StylusButtonAction = StylusButtonAction.TOGGLE_ERASER,
+    val stylusDoubleTapAction: StylusButtonAction = StylusButtonAction.PREVIOUS_TOOL,
     val darkMode: Boolean = false,
     val bottomToolbarMode: Boolean = false,
     val toolOrder: List<ActiveTool> = ActiveTool.entries,

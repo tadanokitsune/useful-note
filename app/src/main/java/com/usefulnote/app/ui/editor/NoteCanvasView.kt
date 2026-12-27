@@ -52,6 +52,8 @@ interface NoteCanvasCallbacks {
     fun onTextBoxSelected(textBox: com.usefulnote.app.model.TextBoxItem)
     fun onImageTapped(imageId: String) {}
     fun onHyperlinkTapped(linkTarget: String) {}
+    fun onStylusSideButtonClicked(isDoubleTap: Boolean) {}
+    fun onPdfTextRegionSelected(region: RectBounds) {}
     fun onMaskTapeCreated(rect: RectBounds)
     fun onMaskTapeToggle(tapeId: String)
     fun onTwoFingerTapUndo()
@@ -236,6 +238,21 @@ class NoteCanvasView(context: Context) : View(context) {
     private var holdAnchorX = 0f
     private var holdAnchorY = 0f
     private val holdSnapRunnable = Runnable { triggerHoldToSnap() }
+
+    // Pen-mode PDF text gesture annotation state
+    private var isPdfTextSelecting = false
+    private var pdfSelectStartX = 0f
+    private var pdfSelectStartY = 0f
+    private var pdfSelectEndX = 0f
+    private var pdfSelectEndY = 0f
+
+    // Stylus hardware side-button & double-tap state
+    var hasStylusDoubleTapAction: Boolean = true
+    private var wasStylusButtonPressed = false
+    private var lastStylusButtonClickMs = 0L
+    private val stylusSingleClickRunnable = Runnable {
+        callbacks?.onStylusSideButtonClicked(isDoubleTap = false)
+    }
 
     // Lasso state
     private val lassoPolygon = mutableListOf<Pair<Float, Float>>()
@@ -465,6 +482,26 @@ class NoteCanvasView(context: Context) : View(context) {
                 style = Paint.Style.FILL
             }
             canvas.drawRoundRect(previewRect, 3f, 3f, tp)
+        }
+
+        // Live PDF text gesture selection highlight
+        if (isPdfTextSelecting) {
+            val l = min(pdfSelectStartX, pdfSelectEndX)
+            val r = max(pdfSelectStartX, pdfSelectEndX)
+            val t = min(pdfSelectStartY, pdfSelectEndY) - 8f
+            val b = max(pdfSelectStartY, pdfSelectEndY) + 8f
+            val selRect = RectF(l, t, max(r, l + 16f), max(b, t + 16f))
+            val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0x443B82F6
+                style = Paint.Style.FILL
+            }
+            val borderP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xCC2563EB.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 1.6f / zoomScale
+            }
+            canvas.drawRoundRect(selRect, 4f, 4f, fillP)
+            canvas.drawRoundRect(selRect, 4f, 4f, borderP)
         }
 
         // Active lasso polygon or rectangle preview
@@ -801,15 +838,65 @@ class NoteCanvasView(context: Context) : View(context) {
         return corners.any { (cx, cy) -> hypot(px - cx, py - cy) <= hitRadius }
     }
 
+    private fun handleStylusButtonPress(eventTimeMs: Long) {
+        val delta = eventTimeMs - lastStylusButtonClickMs
+        if (hasStylusDoubleTapAction && delta in 1L..360L) {
+            mainHandler.removeCallbacks(stylusSingleClickRunnable)
+            lastStylusButtonClickMs = 0L
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            callbacks?.onStylusSideButtonClicked(isDoubleTap = true)
+        } else {
+            lastStylusButtonClickMs = eventTimeMs
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            if (hasStylusDoubleTapAction) {
+                mainHandler.removeCallbacks(stylusSingleClickRunnable)
+                mainHandler.postDelayed(stylusSingleClickRunnable, 270L)
+            } else {
+                callbacks?.onStylusSideButtonClicked(isDoubleTap = false)
+            }
+        }
+    }
+
+    private fun checkStylusButtonState(event: MotionEvent) {
+        val pressed = (event.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0
+        if (pressed && !wasStylusButtonPressed) {
+            handleStylusButtonPress(event.eventTime)
+        }
+        wasStylusButtonPressed = pressed
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        val toolType = if (event.pointerCount > 0) event.getToolType(0) else MotionEvent.TOOL_TYPE_UNKNOWN
+        if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
+            stylusSeenRecently = true
+            checkStylusButtonState(event)
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (keyCode == 311 || keyCode == 312 || keyCode == 313 || keyCode == 314) {
+            // Android 14+ KEYCODE_STYLUS_BUTTON_PRIMARY/SECONDARY/TERTIARY/TAIL
+            if (event.repeatCount == 0) {
+                handleStylusButtonPress(event.eventTime)
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val toolType = event.getToolType(0)
         val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS ||
             toolType == MotionEvent.TOOL_TYPE_ERASER
-        if (isStylus) stylusSeenRecently = true
+        if (isStylus) {
+            stylusSeenRecently = true
+            checkStylusButtonState(event)
+        }
 
         // Handle 2+ finger zoom/pan & 2-finger tap Undo / 3-finger tap Redo
         if (event.pointerCount >= 2) {
-            if (isDrawing || isErasing || isDraggingLassoPolygon || isDraggingLassoRect || isDraggingTape) {
+            if (isDrawing || isErasing || isDraggingLassoPolygon || isDraggingLassoRect || isDraggingTape || isPdfTextSelecting) {
                 cancelActiveToolStroke()
             }
             if (!isTwoFingerGesture) {
@@ -1203,6 +1290,11 @@ class NoteCanvasView(context: Context) : View(context) {
                         tapeEndY = py
                         invalidate()
                     }
+                    isPdfTextSelecting -> {
+                        pdfSelectEndX = px
+                        pdfSelectEndY = py
+                        invalidate()
+                    }
                     isRotatingSelection -> {
                         val curAngle = Math.toDegrees(
                             kotlin.math.atan2((py - selectionPivotY).toDouble(), (px - selectionPivotX).toDouble())
@@ -1311,6 +1403,28 @@ class NoteCanvasView(context: Context) : View(context) {
                     if (r - l >= 12f) {
                         callbacks?.onMaskTapeCreated(RectBounds(l, midY - h * 0.5f, r, midY + h * 0.5f))
                     }
+                    invalidate()
+                }
+                if (isPdfTextSelecting) {
+                    isPdfTextSelecting = false
+                    val draggedDist = hypot(pdfSelectEndX - pdfSelectStartX, pdfSelectEndY - pdfSelectStartY)
+                    val region = if (draggedDist < 14f) {
+                        // Stationary long-press: grab the word/phrase around the pen tip
+                        RectBounds(
+                            left = (pdfSelectStartX - 46f).coerceIn(0f, page.widthPt),
+                            top = (pdfSelectStartY - 12f).coerceIn(0f, page.heightPt),
+                            right = (pdfSelectStartX + 46f).coerceIn(0f, page.widthPt),
+                            bottom = (pdfSelectStartY + 12f).coerceIn(0f, page.heightPt)
+                        )
+                    } else {
+                        RectBounds(
+                            left = min(pdfSelectStartX, pdfSelectEndX).coerceIn(0f, page.widthPt),
+                            top = (min(pdfSelectStartY, pdfSelectEndY) - 8f).coerceIn(0f, page.heightPt),
+                            right = max(pdfSelectStartX, pdfSelectEndX).coerceIn(0f, page.widthPt),
+                            bottom = (max(pdfSelectStartY, pdfSelectEndY) + 8f).coerceIn(0f, page.heightPt)
+                        )
+                    }
+                    callbacks?.onPdfTextRegionSelected(region)
                     invalidate()
                 }
                 if (isRotatingSelection) {
@@ -1625,6 +1739,21 @@ class NoteCanvasView(context: Context) : View(context) {
     private fun triggerHoldToSnap() {
         if (!isDrawing || snappedShape != null) return
         val stroke = activeStroke ?: return
+        val sb = stroke.bounds()
+        // Pen-mode PDF gesture annotation: stationary long-press on a PDF page enters text selection
+        if (page.pdfFileName != null && activeTool == ActiveTool.PEN && (sb == null || (sb.width < 12f && sb.height < 12f))) {
+            isDrawing = false
+            activeStroke = null
+            stabilizer = null
+            isPdfTextSelecting = true
+            pdfSelectStartX = holdAnchorX
+            pdfSelectStartY = holdAnchorY
+            pdfSelectEndX = holdAnchorX
+            pdfSelectEndY = holdAnchorY
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            invalidate()
+            return
+        }
         val rawRecognized = ShapeRecognizer.recognize(stroke.points, stroke.baseWidth) ?: return
         val recognized = ShapeRecognizer.snapLineToExistingEndpoints(rawRecognized, page.strokes, stroke.baseWidth)
         snappedShape = recognized
@@ -1665,6 +1794,7 @@ class NoteCanvasView(context: Context) : View(context) {
         isDraggingLassoPolygon = false
         isDraggingLassoRect = false
         isDraggingTape = false
+        isPdfTextSelecting = false
         activeStroke = null
         stabilizer = null
         snappedShape = null

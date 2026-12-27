@@ -330,6 +330,26 @@ class MainActivity : ComponentActivity() {
                             viewModel.createTextSticker(name, txt, sz, col, vert, cat)
                         },
                         onDeleteSticker = { id -> viewModel.deleteSticker(id) },
+                        onStylusSideButtonClicked = { isDouble -> viewModel.onStylusSideButtonClicked(isDouble) },
+                        onSelectStylusSideButton = { act -> viewModel.setStylusSideButtonAction(act) },
+                        onSelectStylusDoubleTap = { act -> viewModel.setStylusDoubleTapAction(act) },
+                        onToggleDualView = { viewModel.toggleDualView() },
+                        onSelectSecondaryPage = { idx -> viewModel.selectSecondaryPage(idx) },
+                        onSecondaryStrokeCompleted = { stroke -> viewModel.addStrokeToSecondaryPage(stroke) },
+                        onSecondaryEraseAt = { x, y, r, m -> viewModel.eraseAtSecondaryPage(x, y, r, m) },
+                        onPdfTextRegionSelected = { region -> viewModel.onPdfTextRegionSelected(region) },
+                        onDismissPdfGesture = { viewModel.dismissPdfGestureDialog() },
+                        onApplyPdfHighlight = { viewModel.applyPdfGestureHighlight() },
+                        onApplyPdfUnderline = { viewModel.applyPdfGestureUnderline() },
+                        onSearchPdfTextWeb = { query ->
+                            val encoded = android.net.Uri.encode(query.trim())
+                            val url = "https://www.google.com/search?q=$encoded+%E6%84%8F%E5%91%B3"
+                            runCatching {
+                                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                            }.onFailure {
+                                viewModel.showBanner("辞書・Web検索を開けませんでした")
+                            }
+                        },
                         onExport = { fmt, scope, action, includeBg, selectedPages ->
                             viewModel.exportNote(fmt, scope, action, includeBg, selectedPages) { result ->
                                 result.shareIntent?.let { startActivity(it) }
