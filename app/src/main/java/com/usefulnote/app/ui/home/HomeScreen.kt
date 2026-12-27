@@ -430,11 +430,19 @@ private fun NotebookCard(
                     .clip(RoundedCornerShape(8.dp))
                     .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
             ) {
-                PaperMiniPreview(
-                    template = notebook.defaultTemplate,
-                    bgColor = notebook.defaultBackgroundColor,
-                    modifier = Modifier.fillMaxSize()
-                )
+                val firstPage = notebook.pages.firstOrNull()
+                if (firstPage != null) {
+                    PageStrokeThumbnail(
+                        page = firstPage,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    PaperMiniPreview(
+                        template = notebook.defaultTemplate,
+                        bgColor = notebook.defaultBackgroundColor,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = if (notebook.isPdfNotebook) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,

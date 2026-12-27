@@ -1,6 +1,7 @@
 package com.usefulnote.app.ui.editor
 
 import android.graphics.Color as AndroidColor
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -62,6 +63,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.usefulnote.app.model.DefaultPalettes
 import com.usefulnote.app.model.PenQuickBarConfig
 import com.usefulnote.app.model.PenType
@@ -108,6 +110,7 @@ fun FloatingPenBar(
         modifier = modifier
             .offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) }
             .onSizeChanged { barSize = it }
+            .animateContentSize()
             .widthIn(max = if (isCollapsed) 48.dp else if (isVertical) 64.dp else 360.dp),
         shape = if (isCollapsed) CircleShape else RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -444,7 +447,7 @@ private fun WidthBarPresetButton(
 
     Box(
         modifier = Modifier
-            .size(width = 34.dp, height = 30.dp)
+            .size(width = 36.dp, height = 34.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(bgColor)
             .border(width = if (selected) 1.5.dp else 0.8.dp, color = borderColor, shape = RoundedCornerShape(10.dp))
@@ -452,14 +455,25 @@ private fun WidthBarPresetButton(
         contentAlignment = Alignment.Center
     ) {
         val ratio = ((widthPt - minWidthPt) / (maxWidthPt - minWidthPt).coerceAtLeast(0.1f)).coerceIn(0f, 1f)
-        val strokeDp = (1.6f + ratio * 5.8f)
-        Canvas(modifier = Modifier.size(width = 22.dp, height = 16.dp)) {
-            drawLine(
-                color = Color(colorArgb),
-                start = Offset(2f, size.height * 0.5f),
-                end = Offset(size.width - 2f, size.height * 0.5f),
-                strokeWidth = strokeDp.dp.toPx(),
-                cap = StrokeCap.Round
+        val strokeDp = (1.6f + ratio * 5.2f)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Canvas(modifier = Modifier.size(width = 22.dp, height = 14.dp)) {
+                drawLine(
+                    color = Color(colorArgb),
+                    start = Offset(2f, size.height * 0.5f),
+                    end = Offset(size.width - 2f, size.height * 0.5f),
+                    strokeWidth = strokeDp.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+            Text(
+                text = "%.1f".format(widthPt),
+                fontSize = 8.sp,
+                lineHeight = 9.sp,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

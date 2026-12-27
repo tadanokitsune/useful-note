@@ -177,6 +177,11 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
         strokeWidth = 2f
         pathEffect = DashPathEffect(floatArrayOf(8f, 6f), 0f)
     }
+    private val autoAdvanceHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x992563EB.toInt()
+        textSize = 10.5f * resources.displayMetrics.density
+        textAlign = Paint.Align.CENTER
+    }
 
     private fun scaleX(): Float = if (targetRect.width > 0f) width / targetRect.width else 1f
     private fun scaleY(): Float = if (targetRect.height > 0f) height / targetRect.height else 1f
@@ -237,6 +242,9 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
             val zoneLeft = width * 0.72f
             canvas.drawRect(zoneLeft, 0f, width.toFloat(), height.toFloat(), autoAdvanceZonePaint)
             canvas.drawLine(zoneLeft, 0f, zoneLeft, height.toFloat(), autoAdvanceLinePaint)
+            val labelX = zoneLeft + (width - zoneLeft) * 0.5f
+            val labelY = 16f * resources.displayMetrics.density
+            canvas.drawText("自動送り→", labelX, labelY, autoAdvanceHintPaint)
         }
     }
 

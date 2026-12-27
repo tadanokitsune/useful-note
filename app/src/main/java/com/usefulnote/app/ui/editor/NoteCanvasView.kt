@@ -135,6 +135,16 @@ class NoteCanvasView(context: Context) : View(context) {
             }
         }
 
+    var isDarkTheme: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var onZoomScaleChanged: ((Int) -> Unit)? = null
+
     // Viewport transform: page coordinates -> view coordinates
     private var zoomScale: Float = 1f
     private var panX: Float = 0f
@@ -231,11 +241,20 @@ class NoteCanvasView(context: Context) : View(context) {
                 panX = fx - (fx - panX) * ratio
                 panY = fy - (fy - panY) * ratio
                 zoomScale = newScale
+                notifyZoomPercent()
                 invalidate()
                 return true
             }
         }
     )
+
+    private var fitBaselineScale: Float = 1f
+
+    private fun notifyZoomPercent() {
+        val base = fitBaselineScale.coerceAtLeast(0.1f)
+        val pct = ((zoomScale / base) * 100f).toInt().coerceIn(25, 1600)
+        onZoomScaleChanged?.invoke(pct)
+    }
 
     private val pageShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x22000000
@@ -301,8 +320,10 @@ class NoteCanvasView(context: Context) : View(context) {
         val scaleX = (width - pad * 2f) / page.widthPt
         val scaleY = (height - pad * 2f) / page.heightPt
         zoomScale = min(scaleX, scaleY).coerceIn(0.25f, 4.0f)
+        fitBaselineScale = zoomScale
         panX = (width - page.widthPt * zoomScale) * 0.5f
         panY = (height - page.heightPt * zoomScale) * 0.5f
+        notifyZoomPercent()
         invalidate()
     }
 
@@ -318,7 +339,7 @@ class NoteCanvasView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(0xFFE5E7EB.toInt())
+        canvas.drawColor(if (isDarkTheme) 0xFF0F172A.toInt() else 0xFFE8ECF2.toInt())
 
         canvas.save()
         canvas.translate(panX, panY)

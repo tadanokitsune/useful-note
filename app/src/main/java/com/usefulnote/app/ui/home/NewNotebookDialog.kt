@@ -265,3 +265,58 @@ fun PaperMiniPreview(
         }
     }
 }
+
+/**
+ * Lightweight Compose thumbnail rendering the paper template plus a scaled-down preview
+ * of actual handwritten strokes on the page, used in HomeScreen & PageManagerSheet.
+ */
+@Composable
+fun PageStrokeThumbnail(
+    page: com.usefulnote.app.model.PageData,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        PaperMiniPreview(
+            template = page.template,
+            bgColor = page.backgroundColor,
+            modifier = Modifier.fillMaxSize()
+        )
+        if (page.strokes.isNotEmpty()) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val sx = size.width / page.widthPt.coerceAtLeast(1f)
+                val sy = size.height / page.heightPt.coerceAtLeast(1f)
+                val scale = minOf(sx, sy)
+                val offX = (size.width - page.widthPt * scale) * 0.5f
+                val offY = (size.height - page.heightPt * scale) * 0.5f
+
+                // Render up to 160 strokes smoothly for crisp instant grid thumbnails
+                val step = (page.strokes.size / 160).coerceAtLeast(1)
+                var idx = 0
+                while (idx < page.strokes.size) {
+                    val stroke = page.strokes[idx]
+                    idx += step
+                    val pts = stroke.points
+                    if (pts.size < 2) continue
+                    val path = androidx.compose.ui.graphics.Path()
+                    path.moveTo(offX + pts[0].x * scale, offY + pts[0].y * scale)
+                    val ptStep = (pts.size / 36).coerceAtLeast(1)
+                    var pi = ptStep
+                    while (pi < pts.size) {
+                        path.lineTo(offX + pts[pi].x * scale, offY + pts[pi].y * scale)
+                        pi += ptStep
+                    }
+                    path.lineTo(offX + pts.last().x * scale, offY + pts.last().y * scale)
+                    drawPath(
+                        path = path,
+                        color = Color(stroke.colorArgb).copy(alpha = stroke.alpha.coerceIn(0.2f, 1f)),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = (stroke.baseWidth * scale).coerceIn(1.0f, 8f),
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                            join = androidx.compose.ui.graphics.StrokeJoin.Round
+                        )
+                    )
+                }
+            }
+        }
+    }
+}

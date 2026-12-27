@@ -1,5 +1,6 @@
 package com.usefulnote.app.ui.editor
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,6 +58,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -182,6 +184,7 @@ fun EditorScreen(
     var rulerVisible by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
     var fitToScreenVersion by remember { mutableIntStateOf(0) }
+    var canvasZoomPercent by remember { mutableIntStateOf(100) }
     var exportInitialScope by remember { mutableStateOf(ExportScope.CURRENT_PAGE) }
     var exportInitialFormat by remember { mutableStateOf(ExportFormat.PDF) }
     var showPasteMenu by remember { mutableStateOf(false) }
@@ -232,6 +235,7 @@ fun EditorScreen(
                 icon = Icons.Default.Edit,
                 label = state.penSettings.penType.labelJa,
                 selected = state.activeTool == ActiveTool.PEN,
+                accentDotColor = state.penSettings.colorArgb,
                 onClick = {
                     if (state.activeTool == ActiveTool.PEN) {
                         penSheetInitialTab = 0
@@ -245,6 +249,7 @@ fun EditorScreen(
                 icon = Icons.Default.Highlight,
                 label = "マーカー",
                 selected = state.activeTool == ActiveTool.HIGHLIGHTER,
+                accentDotColor = state.highlighterSettings.colorArgb,
                 onClick = {
                     if (state.activeTool == ActiveTool.HIGHLIGHTER) {
                         penSheetInitialTab = 0
@@ -541,6 +546,10 @@ fun EditorScreen(
                     if (!state.preferences.bottomToolbarMode) {
                         toolStrip(Modifier)
                     }
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    )
                 }
             }
         },
@@ -550,7 +559,13 @@ fun EditorScreen(
                     tonalElevation = 4.dp,
                     shadowElevation = 6.dp
                 ) {
-                    toolStrip(Modifier.navigationBarsPadding())
+                    Column {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        )
+                        toolStrip(Modifier.navigationBarsPadding())
+                    }
                 }
             }
         }
@@ -587,11 +602,52 @@ fun EditorScreen(
                         view.lassoSelection = state.lassoSelection
                         view.zoomBoxTargetRect = if (state.isZoomBoxVisible) state.zoomBoxTargetRect else null
                         view.rulerVisible = rulerVisible
+                        view.isDarkTheme = state.preferences.darkMode
                         view.fitToScreenVersion = fitToScreenVersion
+                        view.onZoomScaleChanged = { canvasZoomPercent = it }
                         view.callbacks = canvasCallbacks
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                // Floating tappable Zoom % pill (tap to reset to 100% Fit-to-Screen)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = canvasZoomPercent != 100 && state.lassoSelection.isEmpty,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .border(
+                                0.5.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                RoundedCornerShape(16.dp)
+                            )
+                            .clickable { fitToScreenVersion++ }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.FitScreen,
+                                contentDescription = "全体表示に戻す",
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "${canvasZoomPercent}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
 
                 // Floating compact exit-fullscreen pill in Zen mode
                 if (isFullscreen) {
@@ -929,13 +985,16 @@ private fun ToolChipButton(
     icon: ImageVector,
     label: String,
     selected: Boolean,
+    accentDotColor: Int? = null,
     onClick: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
         contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.clickable(onClick = onClick)
+        modifier = Modifier
+            .animateContentSize()
+            .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(
@@ -945,7 +1004,23 @@ private fun ToolChipButton(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp))
+            Box {
+                Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp))
+                if (accentDotColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(Color(accentDotColor))
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.surface,
+                                shape = CircleShape
+                            )
+                    )
+                }
+            }
             if (selected) {
                 Text(label, style = MaterialTheme.typography.labelSmall)
             }

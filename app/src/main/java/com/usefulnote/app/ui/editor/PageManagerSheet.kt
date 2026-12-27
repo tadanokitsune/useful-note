@@ -125,9 +125,8 @@ fun PageManagerSheet(
                                     .aspectRatio(0.76f)
                                     .clip(RoundedCornerShape(6.dp))
                             ) {
-                                PaperMiniPreview(
-                                    template = page.template,
-                                    bgColor = page.backgroundColor,
+                                com.usefulnote.app.ui.home.PageStrokeThumbnail(
+                                    page = page,
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 Surface(
