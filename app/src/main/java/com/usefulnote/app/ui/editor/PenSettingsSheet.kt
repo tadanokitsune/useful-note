@@ -1,0 +1,428 @@
+package com.usefulnote.app.ui.editor
+
+import android.graphics.Color as AndroidColor
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.usefulnote.app.model.ActiveTool
+import com.usefulnote.app.model.AppPreferences
+import com.usefulnote.app.model.DefaultPalettes
+import com.usefulnote.app.model.EraserMode
+import com.usefulnote.app.model.HighlighterSettings
+import com.usefulnote.app.model.InputMode
+import com.usefulnote.app.model.PenSettings
+import com.usefulnote.app.model.PenType
+import com.usefulnote.app.model.StabilizationConfig
+import com.usefulnote.app.model.StabilizationLevel
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun PenSettingsSheet(
+    activeTool: ActiveTool,
+    penSettings: PenSettings,
+    highlighterSettings: HighlighterSettings,
+    eraserMode: EraserMode,
+    eraserRadiusPt: Float,
+    preferences: AppPreferences,
+    initialTab: Int = 0,
+    onDismiss: () -> Unit,
+    onSelectPenType: (PenType) -> Unit,
+    onSelectColor: (Int) -> Unit,
+    onAddCustomColor: (Int) -> Unit,
+    onChangeWidth: (Float) -> Unit,
+    onChangeAlpha: (Float) -> Unit,
+    onSelectEraserMode: (EraserMode) -> Unit,
+    onChangeEraserRadius: (Float) -> Unit,
+    onSelectInputMode: (InputMode) -> Unit,
+    onSelectStabilizationLevel: (StabilizationLevel) -> Unit,
+    onUpdateStabilization: ((StabilizationConfig) -> StabilizationConfig) -> Unit,
+    onToggleHoldToSnap: (Boolean) -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(initialTab) }
+    var showCustomColorPicker by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            TabRow(selectedTabIndex = selectedTab) {
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("ペン・色") })
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("手ブレ補正・入力") })
+            }
+
+            if (selectedTab == 0) {
+                if (activeTool == ActiveTool.ERASER) {
+                    Text("消しゴムモード", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EraserMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = eraserMode == mode,
+                                onClick = { onSelectEraserMode(mode) },
+                                label = { Text(mode.labelJa) }
+                            )
+                        }
+                    }
+                    Text("消しゴムサイズ: ${eraserRadiusPt.roundToInt()} pt", style = MaterialTheme.typography.labelLarge)
+                    Slider(
+                        value = eraserRadiusPt,
+                        onValueChange = onChangeEraserRadius,
+                        valueRange = 5f..32f
+                    )
+                } else {
+                    Text("ペンの種類", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        PenType.entries.forEach { type ->
+                            val isSelected = if (activeTool == ActiveTool.HIGHLIGHTER) {
+                                type == PenType.HIGHLIGHTER
+                            } else {
+                                penSettings.penType == type
+                            }
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectPenType(type) },
+                                label = { Text(type.labelJa) }
+                            )
+                        }
+                    }
+
+                    val isHl = activeTool == ActiveTool.HIGHLIGHTER
+                    val currentColor = if (isHl) highlighterSettings.colorArgb else penSettings.colorArgb
+                    val currentWidth = if (isHl) highlighterSettings.widthPt else penSettings.widthPt
+                    val currentAlpha = if (isHl) highlighterSettings.alpha else penSettings.alpha
+                    val minW = if (isHl) PenType.HIGHLIGHTER.minWidthPt else penSettings.penType.minWidthPt
+                    val maxW = if (isHl) PenType.HIGHLIGHTER.maxWidthPt else penSettings.penType.maxWidthPt
+
+                    // Width & Opacity
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("太さ: ${"%.1f".format(currentWidth)} pt", style = MaterialTheme.typography.labelLarge)
+                        Box(
+                            modifier = Modifier
+                                .height((currentWidth * 1.3f).coerceIn(3f, 24f).dp)
+                                .width(72.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(currentColor).copy(alpha = currentAlpha))
+                        )
+                    }
+                    Slider(
+                        value = currentWidth.coerceIn(minW, maxW),
+                        onValueChange = onChangeWidth,
+                        valueRange = minW..maxW
+                    )
+
+                    Text("不透明度: ${(currentAlpha * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
+                    Slider(
+                        value = currentAlpha,
+                        onValueChange = onChangeAlpha,
+                        valueRange = if (isHl) 0.15f..0.65f else 0.25f..1.0f
+                    )
+
+                    HorizontalDivider()
+
+                    // Preset Color Palette
+                    Text("カラーパレット", style = MaterialTheme.typography.labelLarge)
+                    val palette = if (isHl) DefaultPalettes.highlighterColors else DefaultPalettes.penColors
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        palette.forEach { argb ->
+                            ColorDot(
+                                argb = argb,
+                                selected = currentColor == argb,
+                                onClick = { onSelectColor(argb) }
+                            )
+                        }
+                    }
+
+                    // Custom Colors
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("カスタムカラー", style = MaterialTheme.typography.labelLarge)
+                        OutlinedButton(onClick = { showCustomColorPicker = !showCustomColorPicker }) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (showCustomColorPicker) "閉じる" else "自由に色を作成")
+                        }
+                    }
+
+                    if (preferences.customColors.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            preferences.customColors.forEach { argb ->
+                                ColorDot(
+                                    argb = argb,
+                                    selected = currentColor == argb,
+                                    onClick = { onSelectColor(argb) }
+                                )
+                            }
+                        }
+                    }
+
+                    if (showCustomColorPicker) {
+                        CustomHsvColorPicker(
+                            initialArgb = currentColor,
+                            onApply = { newColor ->
+                                onAddCustomColor(newColor)
+                                onSelectColor(newColor)
+                                showCustomColorPicker = false
+                            }
+                        )
+                    }
+                }
+            } else {
+                // Tab 1: Stabilization MAX & Input Mode
+                Text("入力デバイス最適化", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InputMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = preferences.inputMode == mode,
+                            onClick = { onSelectInputMode(mode) },
+                            label = { Text(mode.labelJa) }
+                        )
+                    }
+                }
+                Text(
+                    text = preferences.inputMode.descriptionJa,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                HorizontalDivider()
+
+                Text("手ブレ補正レベル", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(
+                        StabilizationLevel.OFF,
+                        StabilizationLevel.LOW,
+                        StabilizationLevel.MEDIUM,
+                        StabilizationLevel.HIGH,
+                        StabilizationLevel.MAX
+                    ).forEach { lvl ->
+                        FilterChip(
+                            selected = preferences.stabilization.level == lvl,
+                            onClick = { onSelectStabilizationLevel(lvl) },
+                            label = { Text(lvl.labelJa) }
+                        )
+                    }
+                }
+
+                val stab = preferences.stabilization
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("はね・抜き異常補正（素手向け）", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "指を離すときの長い「はね」やガタつきを自動修正",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = stab.tailFlickCorrection,
+                        onCheckedChange = { checked ->
+                            onUpdateStabilization { it.copy(tailFlickCorrection = checked) }
+                        }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("図形自動補正（長押しスナップ）", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "線を描いて少し止めると直線・滑らかな曲線・円に変換",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.holdToSnapEnabled,
+                        onCheckedChange = onToggleHoldToSnap
+                    )
+                }
+
+                Text("スムージング強度: ${(stab.smoothingStrength * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = stab.smoothingStrength,
+                    onValueChange = { v -> onUpdateStabilization { it.copy(smoothingStrength = v) } }
+                )
+
+                Text("ガタつき除去（フィルタ）: ${(stab.jitterFilterStrength * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = stab.jitterFilterStrength,
+                    onValueChange = { v -> onUpdateStabilization { it.copy(jitterFilterStrength = v) } }
+                )
+
+                Text("はね補正の強さ: ${(stab.tailFlickStrength * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = stab.tailFlickStrength,
+                    onValueChange = { v -> onUpdateStabilization { it.copy(tailFlickStrength = v) } }
+                )
+
+                Text("角の保持（漢字の折れをくっきり）: ${(stab.cornerPreservation * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = stab.cornerPreservation,
+                    onValueChange = { v -> onUpdateStabilization { it.copy(cornerPreservation = v) } }
+                )
+
+                Text("万年筆・筆ペンの強弱表現: ${(stab.velocityWidthDynamics * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = stab.velocityWidthDynamics,
+                    onValueChange = { v -> onUpdateStabilization { it.copy(velocityWidthDynamics = v) } }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColorDot(
+    argb: Int,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(Color(argb))
+            .border(
+                width = if (selected) 3.dp else 1.dp,
+                color = if (selected) MaterialTheme.colorScheme.primary else Color(0x44000000),
+                shape = CircleShape
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Icon(
+                Icons.Default.Check,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CustomHsvColorPicker(
+    initialArgb: Int,
+    onApply: (Int) -> Unit
+) {
+    val hsv = remember(initialArgb) {
+        FloatArray(3).also { AndroidColor.colorToHSV(initialArgb, it) }
+    }
+    var hue by remember { mutableFloatStateOf(hsv[0]) }
+    var sat by remember { mutableFloatStateOf(hsv[1]) }
+    var value by remember { mutableFloatStateOf(hsv[2]) }
+
+    val previewArgb = AndroidColor.HSVToColor(floatArrayOf(hue, sat, value))
+    val hexText = String.format("#%06X", 0xFFFFFF and previewArgb)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(previewArgb))
+                        .border(1.dp, Color(0x44000000), CircleShape)
+                )
+                Text(hexText, style = MaterialTheme.typography.titleSmall)
+            }
+            Button(onClick = { onApply(previewArgb) }) {
+                Text("この色を追加")
+            }
+        }
+        Text("色相 (Hue): ${hue.roundToInt()}°", style = MaterialTheme.typography.labelSmall)
+        Slider(value = hue, onValueChange = { hue = it }, valueRange = 0f..360f)
+        Text("彩度 (Saturation): ${(sat * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall)
+        Slider(value = sat, onValueChange = { sat = it }, valueRange = 0f..1f)
+        Text("明度 (Brightness): ${(value * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall)
+        Slider(value = value, onValueChange = { value = it }, valueRange = 0f..1f)
+    }
+}

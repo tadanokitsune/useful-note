@@ -1,0 +1,250 @@
+package com.usefulnote.app.data
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.core.content.FileProvider
+import com.usefulnote.app.engine.LassoEngine
+import com.usefulnote.app.engine.LassoSelection
+import com.usefulnote.app.engine.StrokeRenderer
+import com.usefulnote.app.model.Notebook
+import com.usefulnote.app.model.PageData
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+enum class ExportFormat(val labelJa: String, val mimeType: String, val extension: String) {
+    PDF("PDF", "application/pdf", "pdf"),
+    JPEG("JPEG", "image/jpeg", "jpg"),
+    PNG("PNG", "image/png", "png")
+}
+
+enum class ExportScope(val labelJa: String) {
+    CURRENT_PAGE("現在のページ"),
+    ALL_PAGES("すべてのページ"),
+    LASSO_SELECTION("投げ縄選択範囲")
+}
+
+enum class ExportAction(val labelJa: String) {
+    DOWNLOAD("ダウンロード保存"),
+    COPY("クリップボードにコピー"),
+    SHARE("共有")
+}
+
+data class ExportResult(
+    val success: Boolean,
+    val message: String,
+    val shareIntent: Intent? = null
+)
+
+/**
+ * Exports notebook pages, annotated PDFs, or lasso-selected screenshots as PDF / JPEG / PNG
+ * with Download (MediaStore), Clipboard Copy (FileProvider ClipData), and Android Share Sheet.
+ */
+class ExportManager(
+    private val context: Context,
+    private val repository: NotebookRepository,
+    private val pdfImporter: PdfImporter
+) {
+    private val exportCacheDir: File
+        get() = File(context.cacheDir, "exports").apply { mkdirs() }
+
+    suspend fun export(
+        notebook: Notebook,
+        currentPageIndex: Int,
+        format: ExportFormat,
+        scope: ExportScope,
+        action: ExportAction,
+        lassoSelection: LassoSelection? = null,
+        includePaperBackground: Boolean = true
+    ): ExportResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val safeTitle = notebook.title.replace(Regex("[^\\p{L}\\p{N}_-]"), "_").ifBlank { "note" }
+            val fileName = "${safeTitle}_${timestamp}.${format.extension}"
+            val tempFile = File(exportCacheDir, fileName)
+
+            when (format) {
+                ExportFormat.PDF -> {
+                    val pagesToExport = when (scope) {
+                        ExportScope.ALL_PAGES -> notebook.pages
+                        ExportScope.CURRENT_PAGE, ExportScope.LASSO_SELECTION ->
+                            listOf(notebook.pages[currentPageIndex.coerceIn(notebook.pages.indices)])
+                    }
+                    writePdfFile(notebook.id, pagesToExport, tempFile, includePaperBackground)
+                }
+
+                ExportFormat.JPEG, ExportFormat.PNG -> {
+                    val page = notebook.pages[currentPageIndex.coerceIn(notebook.pages.indices)]
+                    val pdfBg = page.pdfFileName?.let { fn ->
+                        page.pdfPageIndex?.let { idx -> pdfImporter.renderPdfPage(notebook.id, fn, idx, 3.0f) }
+                    }
+                    val bitmap = if (scope == ExportScope.LASSO_SELECTION && lassoSelection != null && !lassoSelection.isEmpty) {
+                        LassoEngine.captureSelectionBitmap(
+                            page = page,
+                            selection = lassoSelection,
+                            pdfBackground = pdfBg,
+                            imageProvider = { repository.getImageBitmapSync(notebook.id, it) },
+                            includePaperBackground = includePaperBackground || format == ExportFormat.JPEG,
+                            scaleFactor = 3.0f
+                        ) ?: error("選択範囲の画像を作成できませんでした")
+                    } else {
+                        renderPageBitmap(notebook.id, page, pdfBg, scaleFactor = 3.0f, includePaperBackground = includePaperBackground || format == ExportFormat.JPEG)
+                    }
+
+                    FileOutputStream(tempFile).use { fos ->
+                        val compressFormat = if (format == ExportFormat.JPEG) {
+                            Bitmap.CompressFormat.JPEG
+                        } else {
+                            Bitmap.CompressFormat.PNG
+                        }
+                        bitmap.compress(compressFormat, 95, fos)
+                    }
+                    bitmap.recycle()
+                }
+            }
+
+            when (action) {
+                ExportAction.DOWNLOAD -> {
+                    val savedPath = saveToMediaStore(tempFile, fileName, format)
+                    ExportResult(true, "保存しました: $savedPath")
+                }
+
+                ExportAction.COPY -> {
+                    val uri = fileProviderUri(tempFile)
+                    withContext(Dispatchers.Main) {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clip = ClipData.newUri(context.contentResolver, fileName, uri)
+                        clipboard.setPrimaryClip(clip)
+                    }
+                    ExportResult(true, "${format.labelJa}をクリップボードにコピーしました")
+                }
+
+                ExportAction.SHARE -> {
+                    val uri = fileProviderUri(tempFile)
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = format.mimeType
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, notebook.title)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val chooser = Intent.createChooser(intent, "${format.labelJa}を共有")
+                    ExportResult(true, "共有シートを開きます", shareIntent = chooser)
+                }
+            }
+        }.getOrElse { e ->
+            ExportResult(false, "書き出しに失敗しました: ${e.message ?: "不明なエラー"}")
+        }
+    }
+
+    private suspend fun writePdfFile(
+        notebookId: String,
+        pages: List<PageData>,
+        outFile: File,
+        includePaperBackground: Boolean
+    ) {
+        val document = PdfDocument()
+        try {
+            pages.forEachIndexed { idx, page ->
+                val pageInfo = PdfDocument.PageInfo.Builder(
+                    page.widthPt.roundToInt().coerceAtLeast(72),
+                    page.heightPt.roundToInt().coerceAtLeast(72),
+                    idx + 1
+                ).create()
+                val pdfPage = document.startPage(pageInfo)
+                val pdfBg = page.pdfFileName?.let { fn ->
+                    page.pdfPageIndex?.let { pIdx -> pdfImporter.renderPdfPage(notebookId, fn, pIdx, 3.0f) }
+                }
+                StrokeRenderer.renderPage(
+                    canvas = pdfPage.canvas,
+                    page = page,
+                    pdfBackground = pdfBg,
+                    imageProvider = { repository.getImageBitmapSync(notebookId, it) },
+                    includePaperBackground = includePaperBackground
+                )
+                document.finishPage(pdfPage)
+            }
+            FileOutputStream(outFile).use { fos ->
+                document.writeTo(fos)
+            }
+        } finally {
+            document.close()
+        }
+    }
+
+    private fun renderPageBitmap(
+        notebookId: String,
+        page: PageData,
+        pdfBackground: Bitmap?,
+        scaleFactor: Float,
+        includePaperBackground: Boolean
+    ): Bitmap {
+        val w = (page.widthPt * scaleFactor).roundToInt().coerceIn(64, 4096)
+        val h = (page.heightPt * scaleFactor).roundToInt().coerceIn(64, 4096)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.scale(scaleFactor, scaleFactor)
+        StrokeRenderer.renderPage(
+            canvas = canvas,
+            page = page,
+            pdfBackground = pdfBackground,
+            imageProvider = { repository.getImageBitmapSync(notebookId, it) },
+            includePaperBackground = includePaperBackground
+        )
+        return bmp
+    }
+
+    private fun saveToMediaStore(sourceFile: File, displayName: String, format: ExportFormat): String {
+        val resolver = context.contentResolver
+        val uri: Uri? = if (format == ExportFormat.PDF) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                    put(MediaStore.Downloads.MIME_TYPE, format.mimeType)
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/UsefulNote")
+                }
+                resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            } else {
+                val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "UsefulNote").apply { mkdirs() }
+                val dest = File(dir, displayName)
+                sourceFile.copyTo(dest, overwrite = true)
+                return dest.absolutePath
+            }
+        } else {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/UsefulNote")
+                }
+            }
+            resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        }
+
+        if (uri != null) {
+            resolver.openOutputStream(uri)?.use { out ->
+                sourceFile.inputStream().use { input -> input.copyTo(out) }
+            }
+            return if (format == ExportFormat.PDF) "Downloads/UsefulNote/$displayName" else "Pictures/UsefulNote/$displayName"
+        }
+        error("保存先を作成できませんでした")
+    }
+
+    private fun fileProviderUri(file: File): Uri {
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+}

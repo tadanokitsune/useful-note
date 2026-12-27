@@ -1,0 +1,462 @@
+package com.usefulnote.app.engine
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
+import com.usefulnote.app.model.PageData
+import com.usefulnote.app.model.PaperBackgroundColor
+import com.usefulnote.app.model.PaperTemplate
+import com.usefulnote.app.model.PastedImage
+import com.usefulnote.app.model.PenType
+import com.usefulnote.app.model.Stroke
+import com.usefulnote.app.model.WritingGuideStyle
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Shared high-precision renderer used by:
+ * - Main interactive NoteCanvasView
+ * - ZoomWritingBox magnified view
+ * - Lasso cropped screenshots
+ * - JPEG / PNG / PDF exports
+ *
+ * Ensures 100% visual parity between live drawing and exported files.
+ */
+object StrokeRenderer {
+
+    fun renderPage(
+        canvas: Canvas,
+        page: PageData,
+        pdfBackground: Bitmap?,
+        imageProvider: (String) -> Bitmap?,
+        guideStyle: WritingGuideStyle = WritingGuideStyle.NONE,
+        activeStroke: Stroke? = null,
+        selectedStrokeIds: Set<String> = emptySet(),
+        selectedImageIds: Set<String> = emptySet(),
+        selectionOffsetX: Float = 0f,
+        selectionOffsetY: Float = 0f,
+        includePaperBackground: Boolean = true
+    ) {
+        // 1. Paper background & templates (or PDF background)
+        if (includePaperBackground) {
+            drawPaperBackground(canvas, page, pdfBackground)
+        }
+
+        // 2. Writing guides (optional overlay, not rendered in exports when guideStyle == NONE)
+        if (guideStyle != WritingGuideStyle.NONE) {
+            drawWritingGuide(canvas, page.widthPt, page.heightPt, guideStyle, page.backgroundColor)
+        }
+
+        // 3. Pasted images
+        for (img in page.images) {
+            val bmp = imageProvider(img.fileName) ?: continue
+            val isSel = img.id in selectedImageIds
+            val dx = if (isSel) selectionOffsetX else 0f
+            val dy = if (isSel) selectionOffsetY else 0f
+            val dst = RectF(img.x + dx, img.y + dy, img.x + img.width + dx, img.y + img.height + dy)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(bmp, null, dst, paint)
+        }
+
+        // 4. Highlighters first (so black ink stays crisp on top)
+        for (stroke in page.strokes) {
+            if (stroke.penType != PenType.HIGHLIGHTER) continue
+            val isSel = stroke.id in selectedStrokeIds
+            val dx = if (isSel) selectionOffsetX else 0f
+            val dy = if (isSel) selectionOffsetY else 0f
+            drawStroke(canvas, stroke, dx, dy, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
+        }
+
+        // 5. All ink strokes
+        for (stroke in page.strokes) {
+            if (stroke.penType == PenType.HIGHLIGHTER) continue
+            val isSel = stroke.id in selectedStrokeIds
+            val dx = if (isSel) selectionOffsetX else 0f
+            val dy = if (isSel) selectionOffsetY else 0f
+            drawStroke(canvas, stroke, dx, dy, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
+        }
+
+        // 6. Currently active (in-progress) stroke
+        if (activeStroke != null) {
+            drawStroke(canvas, activeStroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
+        }
+    }
+
+    fun drawPaperBackground(canvas: Canvas, page: PageData, pdfBackground: Bitmap?) {
+        val bgPaint = Paint().apply {
+            color = page.backgroundColor.argb
+            style = Paint.Style.FILL
+        }
+        canvas.drawRect(0f, 0f, page.widthPt, page.heightPt, bgPaint)
+
+        if (pdfBackground != null) {
+            val dst = RectF(0f, 0f, page.widthPt, page.heightPt)
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(pdfBackground, null, dst, bmpPaint)
+            return
+        }
+
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = page.backgroundColor.lineColorArgb
+            strokeWidth = 0.65f
+            style = Paint.Style.STROKE
+        }
+        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = page.backgroundColor.accentLineColorArgb
+            strokeWidth = 0.9f
+            style = Paint.Style.STROKE
+        }
+
+        val w = page.widthPt
+        val h = page.heightPt
+        val margin = 24f
+
+        when (page.template) {
+            PaperTemplate.BLANK -> Unit
+
+            PaperTemplate.GRID_5MM, PaperTemplate.GRID_10MM -> {
+                val step = page.template.spacingPt
+                val majorStep = step * 5f
+                var x = margin
+                var idx = 0
+                while (x <= w - margin + 0.1f) {
+                    linePaint.strokeWidth = if (idx % 5 == 0) 0.9f else 0.5f
+                    canvas.drawLine(x, margin, x, h - margin, linePaint)
+                    x += step
+                    idx++
+                }
+                var y = margin
+                idx = 0
+                while (y <= h - margin + 0.1f) {
+                    linePaint.strokeWidth = if (idx % 5 == 0) 0.9f else 0.5f
+                    canvas.drawLine(margin, y, w - margin, y, linePaint)
+                    y += step
+                    idx++
+                }
+                // Subtle outer frame
+                linePaint.strokeWidth = 0.8f
+                canvas.drawRect(margin, margin, w - margin, h - margin, linePaint)
+                val _unused = majorStep
+            }
+
+            PaperTemplate.RULED_6MM, PaperTemplate.RULED_7MM, PaperTemplate.RULED_8MM -> {
+                val step = page.template.spacingPt
+                val topMargin = 48f
+                var y = topMargin
+                while (y <= h - margin) {
+                    canvas.drawLine(margin, y, w - margin, y, linePaint)
+                    y += step
+                }
+                // Classic left margin line
+                canvas.drawLine(margin + 32f, 0f, margin + 32f, h, accentPaint)
+            }
+
+            PaperTemplate.DOTTED_5MM -> {
+                val step = page.template.spacingPt
+                val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = page.backgroundColor.lineColorArgb
+                    style = Paint.Style.FILL
+                }
+                var y = margin
+                while (y <= h - margin) {
+                    var x = margin
+                    while (x <= w - margin) {
+                        canvas.drawCircle(x, y, 0.9f, dotPaint)
+                        x += step
+                    }
+                    y += step
+                }
+            }
+
+            PaperTemplate.CORNELL -> {
+                val step = page.template.spacingPt
+                val headerY = 64f
+                val footerY = h - 108f
+                val cueX = w * 0.28f
+
+                // Ruled lines in main notes area
+                var y = headerY + step
+                while (y < footerY) {
+                    canvas.drawLine(cueX + 8f, y, w - margin, y, linePaint)
+                    y += step
+                }
+                // Cornell dividers
+                canvas.drawLine(margin, headerY, w - margin, headerY, accentPaint)
+                canvas.drawLine(margin, footerY, w - margin, footerY, accentPaint)
+                canvas.drawLine(cueX, headerY, cueX, footerY, accentPaint)
+            }
+        }
+    }
+
+    fun drawWritingGuide(
+        canvas: Canvas,
+        widthPt: Float,
+        heightPt: Float,
+        style: WritingGuideStyle,
+        bgColor: PaperBackgroundColor
+    ) {
+        val isDark = bgColor == PaperBackgroundColor.DARK
+        val guideColor = if (isDark) 0x4460A5FA else 0x442563EB
+        val subGuideColor = if (isDark) 0x2660A5FA else 0x242563EB
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = guideColor
+            strokeWidth = 0.6f
+            this.style = Paint.Style.STROKE
+        }
+        val dashedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = subGuideColor
+            strokeWidth = 0.5f
+            this.style = Paint.Style.STROKE
+            pathEffect = DashPathEffect(floatArrayOf(3f, 3f), 0f)
+        }
+
+        val margin = 24f
+        when (style) {
+            WritingGuideStyle.NONE -> Unit
+            WritingGuideStyle.BASELINE -> {
+                val rowH = 22f
+                var y = 44f
+                while (y < heightPt - margin) {
+                    canvas.drawLine(margin, y, widthPt - margin, y, paint)
+                    canvas.drawLine(margin, y - rowH * 0.5f, widthPt - margin, y - rowH * 0.5f, dashedPaint)
+                    y += rowH
+                }
+            }
+            WritingGuideStyle.CHARACTER_BOX -> {
+                // Genkō yōshi / character-proportion squares (22pt x 22pt) with center crosshairs
+                val cell = 22f
+                var y = 36f
+                while (y + cell <= heightPt - margin) {
+                    var x = margin
+                    while (x + cell <= widthPt - margin) {
+                        canvas.drawRect(x, y, x + cell, y + cell, paint)
+                        canvas.drawLine(x + cell * 0.5f, y, x + cell * 0.5f, y + cell, dashedPaint)
+                        canvas.drawLine(x, y + cell * 0.5f, x + cell, y + cell * 0.5f, dashedPaint)
+                        x += cell
+                    }
+                    y += cell + 4f
+                }
+            }
+            WritingGuideStyle.FINE_GRID -> {
+                val step = 10f
+                var x = margin
+                while (x <= widthPt - margin) {
+                    canvas.drawLine(x, margin, x, heightPt - margin, dashedPaint)
+                    x += step
+                }
+                var y = margin
+                while (y <= heightPt - margin) {
+                    canvas.drawLine(margin, y, widthPt - margin, y, dashedPaint)
+                    y += step
+                }
+            }
+        }
+    }
+
+    fun drawStroke(
+        canvas: Canvas,
+        stroke: Stroke,
+        offsetX: Float = 0f,
+        offsetY: Float = 0f,
+        isDarkPaper: Boolean = false
+    ) {
+        val pts = stroke.points
+        if (pts.isEmpty()) return
+
+        val alphaInt = (stroke.alpha.coerceIn(0.05f, 1f) * 255).toInt()
+        val rgb = stroke.colorArgb and 0x00FFFFFF
+        val finalColor = (alphaInt shl 24) or rgb
+
+        if (pts.size == 1) {
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = finalColor
+                style = Paint.Style.FILL
+            }
+            val r = max(0.5f, pts[0].width * 0.5f)
+            canvas.drawCircle(pts[0].x + offsetX, pts[0].y + offsetY, r, dotPaint)
+            return
+        }
+
+        when (stroke.penType) {
+            PenType.HIGHLIGHTER -> drawHighlighter(canvas, stroke, finalColor, offsetX, offsetY, isDarkPaper)
+            PenType.BALLPOINT -> drawUniformSmoothPath(canvas, stroke, finalColor, offsetX, offsetY)
+            PenType.FOUNTAIN, PenType.BRUSH -> drawVariableWidthRibbon(canvas, stroke, finalColor, offsetX, offsetY)
+            PenType.PENCIL -> drawPencilStroke(canvas, stroke, finalColor, offsetX, offsetY)
+        }
+    }
+
+    private fun drawHighlighter(
+        canvas: Canvas,
+        stroke: Stroke,
+        color: Int,
+        dx: Float,
+        dy: Float,
+        isDarkPaper: Boolean
+    ) {
+        val path = buildSmoothPath(stroke, dx, dy)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeWidth = stroke.baseWidth
+            strokeCap = Paint.Cap.SQUARE
+            strokeJoin = Paint.Join.ROUND
+            if (!isDarkPaper) {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+            }
+        }
+        canvas.drawPath(path, paint)
+    }
+
+    private fun drawUniformSmoothPath(
+        canvas: Canvas,
+        stroke: Stroke,
+        color: Int,
+        dx: Float,
+        dy: Float
+    ) {
+        val path = buildSmoothPath(stroke, dx, dy)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeWidth = stroke.baseWidth
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        canvas.drawPath(path, paint)
+    }
+
+    /**
+     * Renders Fountain Pen & Brush Pen as a true variable-width filled polygon ribbon with smooth
+     * round start/end caps. Crisp at any zoom level and exports cleanly to PDF vectors.
+     */
+    private fun drawVariableWidthRibbon(
+        canvas: Canvas,
+        stroke: Stroke,
+        color: Int,
+        dx: Float,
+        dy: Float
+    ) {
+        val pts = stroke.points
+        val n = pts.size
+        val leftX = FloatArray(n)
+        val leftY = FloatArray(n)
+        val rightX = FloatArray(n)
+        val rightY = FloatArray(n)
+
+        var lastNx = 0f
+        var lastNy = 1f
+
+        for (i in 0 until n) {
+            val prev = pts[max(0, i - 1)]
+            val next = pts[min(n - 1, i + 1)]
+            val tx = next.x - prev.x
+            val ty = next.y - prev.y
+            val len = hypot(tx, ty)
+
+            val nx: Float
+            val ny: Float
+            if (len > 1e-4f) {
+                nx = -ty / len
+                ny = tx / len
+                lastNx = nx
+                lastNy = ny
+            } else {
+                nx = lastNx
+                ny = lastNy
+            }
+
+            val halfW = max(0.35f, pts[i].width * 0.5f)
+            val px = pts[i].x + dx
+            val py = pts[i].y + dy
+            leftX[i] = px + nx * halfW
+            leftY[i] = py + ny * halfW
+            rightX[i] = px - nx * halfW
+            rightY[i] = py - ny * halfW
+        }
+
+        val ribbon = Path()
+        ribbon.moveTo(leftX[0], leftY[0])
+        for (i in 1 until n - 1) {
+            val midX = (leftX[i] + leftX[i + 1]) * 0.5f
+            val midY = (leftY[i] + leftY[i + 1]) * 0.5f
+            ribbon.quadTo(leftX[i], leftY[i], midX, midY)
+        }
+        ribbon.lineTo(leftX[n - 1], leftY[n - 1])
+        ribbon.lineTo(rightX[n - 1], rightY[n - 1])
+
+        for (i in n - 2 downTo 1) {
+            val midX = (rightX[i] + rightX[i - 1]) * 0.5f
+            val midY = (rightY[i] + rightY[i - 1]) * 0.5f
+            ribbon.quadTo(rightX[i], rightY[i], midX, midY)
+        }
+        ribbon.lineTo(rightX[0], rightY[0])
+        ribbon.close()
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.FILL
+        }
+        canvas.drawPath(ribbon, fillPaint)
+
+        // Smooth rounded caps at start and end
+        val startR = max(0.35f, pts.first().width * 0.5f)
+        val endR = max(0.35f, pts.last().width * 0.5f)
+        canvas.drawCircle(pts.first().x + dx, pts.first().y + dy, startR, fillPaint)
+        canvas.drawCircle(pts.last().x + dx, pts.last().y + dy, endR, fillPaint)
+    }
+
+    private fun drawPencilStroke(
+        canvas: Canvas,
+        stroke: Stroke,
+        color: Int,
+        dx: Float,
+        dy: Float
+    ) {
+        val path = buildSmoothPath(stroke, dx, dy)
+        val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeWidth = stroke.baseWidth * 0.85f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        canvas.drawPath(path, corePaint)
+
+        // Subtle graphite grain halo
+        val haloAlpha = (Color.alpha(color) * 0.32f).toInt().coerceIn(10, 120)
+        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = (haloAlpha shl 24) or (color and 0x00FFFFFF)
+            style = Paint.Style.STROKE
+            strokeWidth = stroke.baseWidth * 1.25f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            pathEffect = DashPathEffect(floatArrayOf(1.6f, 0.9f), 0f)
+        }
+        canvas.drawPath(path, haloPaint)
+    }
+
+    private fun buildSmoothPath(stroke: Stroke, dx: Float, dy: Float): Path {
+        val pts = stroke.points
+        val path = Path()
+        path.moveTo(pts[0].x + dx, pts[0].y + dy)
+        if (pts.size == 2) {
+            path.lineTo(pts[1].x + dx, pts[1].y + dy)
+            return path
+        }
+        for (i in 1 until pts.size - 1) {
+            val midX = (pts[i].x + pts[i + 1].x) * 0.5f + dx
+            val midY = (pts[i].y + pts[i + 1].y) * 0.5f + dy
+            path.quadTo(pts[i].x + dx, pts[i].y + dy, midX, midY)
+        }
+        path.lineTo(pts.last().x + dx, pts.last().y + dy)
+        return path
+    }
+}

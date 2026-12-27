@@ -1,0 +1,120 @@
+package com.usefulnote.app.model
+
+import kotlinx.serialization.Serializable
+
+enum class ActiveTool(val labelJa: String) {
+    PEN("ペン"),
+    HIGHLIGHTER("マーカー"),
+    ERASER("消しゴム"),
+    LASSO("投げ縄"),
+    HAND("移動")
+}
+
+enum class EraserMode(val labelJa: String) {
+    STROKE("ストローク消し"),
+    PARTIAL("部分消し")
+}
+
+@Serializable
+enum class InputMode(val labelJa: String, val descriptionJa: String) {
+    AUTO("自動判定", "ペン使用時は指でスクロール、指のみならそのまま筆記"),
+    FINGER("指モード", "スマホ素手向け：手ブレ補正MAX・誤はね補正を最適化"),
+    STYLUS("タッチペン", "タブレット/スタイラス向け：低遅延・筆圧優先・パームリジェクション")
+}
+
+@Serializable
+enum class StabilizationLevel(
+    val labelJa: String,
+    val smoothing: Float,
+    val jitterFilter: Float,
+    val tailFlickCorrection: Boolean,
+    val tailFlickStrength: Float,
+    val cornerPreservation: Float
+) {
+    OFF("OFF", 0.0f, 0.0f, false, 0.0f, 1.0f),
+    LOW("弱", 0.25f, 0.22f, false, 0.2f, 0.88f),
+    MEDIUM("中", 0.50f, 0.45f, true, 0.5f, 0.78f),
+    HIGH("強", 0.75f, 0.72f, true, 0.8f, 0.68f),
+    MAX("MAX", 0.94f, 0.92f, true, 0.96f, 0.62f),
+    CUSTOM("カスタム", 0.70f, 0.65f, true, 0.75f, 0.72f)
+}
+
+@Serializable
+data class StabilizationConfig(
+    val level: StabilizationLevel = StabilizationLevel.MAX,
+    val smoothingStrength: Float = StabilizationLevel.MAX.smoothing,
+    val jitterFilterStrength: Float = StabilizationLevel.MAX.jitterFilter,
+    val tailFlickCorrection: Boolean = StabilizationLevel.MAX.tailFlickCorrection,
+    val tailFlickStrength: Float = StabilizationLevel.MAX.tailFlickStrength,
+    val cornerPreservation: Float = StabilizationLevel.MAX.cornerPreservation,
+    val velocityWidthDynamics: Float = 0.65f
+) {
+    companion object {
+        fun fromLevel(level: StabilizationLevel, velocityDynamics: Float = 0.65f): StabilizationConfig {
+            return StabilizationConfig(
+                level = level,
+                smoothingStrength = level.smoothing,
+                jitterFilterStrength = level.jitterFilter,
+                tailFlickCorrection = level.tailFlickCorrection,
+                tailFlickStrength = level.tailFlickStrength,
+                cornerPreservation = level.cornerPreservation,
+                velocityWidthDynamics = velocityDynamics
+            )
+        }
+    }
+}
+
+@Serializable
+data class PenSettings(
+    val penType: PenType = PenType.FOUNTAIN,
+    val colorArgb: Int = 0xFF1A1C20.toInt(),
+    val widthPt: Float = 2.6f,
+    val alpha: Float = 1.0f
+)
+
+@Serializable
+data class HighlighterSettings(
+    val colorArgb: Int = 0xFFFFEB3B.toInt(),
+    val widthPt: Float = 15.0f,
+    val alpha: Float = 0.36f
+)
+
+@Serializable
+data class AppPreferences(
+    val inputMode: InputMode = InputMode.AUTO,
+    val stabilization: StabilizationConfig = StabilizationConfig(),
+    val holdToSnapEnabled: Boolean = true,
+    val holdToSnapDelayMs: Long = 450L,
+    val customColors: List<Int> = DefaultPalettes.initialCustomColors
+)
+
+object DefaultPalettes {
+    val penColors: List<Int> = listOf(
+        0xFF1A1C20.toInt(), // Sumi Black
+        0xFF374151.toInt(), // Charcoal
+        0xFF1D4ED8.toInt(), // Royal Blue
+        0xFF0369A1.toInt(), // Fountain Blue-Black
+        0xFFDC2626.toInt(), // Vermilion Red
+        0xFFBE123C.toInt(), // Crimson
+        0xFF15803D.toInt(), // Forest Green
+        0xFF0F766E.toInt(), // Teal
+        0xFF7C3AED.toInt(), // Violet
+        0xFFD97706.toInt(), // Amber Brown
+        0xFF9A3412.toInt(), // Sepia
+        0xFFEC4899.toInt()  // Rose Pink
+    )
+
+    val highlighterColors: List<Int> = listOf(
+        0xFFFFEB3B.toInt(), // Classic Yellow
+        0xFF4ADE80.toInt(), // Mint Green
+        0xFF38BDF8.toInt(), // Sky Blue
+        0xFFFB7185.toInt(), // Coral Pink
+        0xFFC084FC.toInt(), // Lavender
+        0xFFFB923C.toInt()  // Peach Orange
+    )
+
+    val initialCustomColors: List<Int> = listOf(
+        0xFF1E3A5F.toInt(), // Classic Fountain Navy
+        0xFF8B2635.toInt()  // Burgundy Ink
+    )
+}

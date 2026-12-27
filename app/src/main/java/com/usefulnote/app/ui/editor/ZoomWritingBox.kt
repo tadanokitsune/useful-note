@@ -1,0 +1,389 @@
+package com.usefulnote.app.ui.editor
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.os.Handler
+import android.os.Looper
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.usefulnote.app.engine.RecognizedShape
+import com.usefulnote.app.engine.ShapeRecognizer
+import com.usefulnote.app.engine.StrokeRenderer
+import com.usefulnote.app.engine.StrokeStabilizer
+import com.usefulnote.app.model.ActiveTool
+import com.usefulnote.app.model.EraserMode
+import com.usefulnote.app.model.HighlighterSettings
+import com.usefulnote.app.model.InputMode
+import com.usefulnote.app.model.PageData
+import com.usefulnote.app.model.PenSettings
+import com.usefulnote.app.model.PenType
+import com.usefulnote.app.model.RectBounds
+import com.usefulnote.app.model.StabilizationConfig
+import com.usefulnote.app.model.Stroke
+import com.usefulnote.app.model.WritingGuideStyle
+import kotlin.math.hypot
+
+/**
+ * Native magnified canvas rendered inside the docked ZoomWritingBox at the bottom of the screen.
+ * Lets smartphone users write crisp, neat characters in a large zoomed-in area with an
+ * automatic right-advance zone (自動送りエリア).
+ */
+class ZoomBoxCanvasView(context: Context) : View(context) {
+
+    var page: PageData = PageData()
+        set(value) {
+            field = value
+            invalidate()
+        }
+    var pdfBackground: Bitmap? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+    var imageProvider: (String) -> Bitmap? = { null }
+    var targetRect: RectBounds = RectBounds(24f, 48f, 224f, 128f)
+        set(value) {
+            field = value
+            invalidate()
+        }
+    var activeTool: ActiveTool = ActiveTool.PEN
+    var penSettings: PenSettings = PenSettings()
+    var highlighterSettings: HighlighterSettings = HighlighterSettings()
+    var eraserMode: EraserMode = EraserMode.STROKE
+    var inputMode: InputMode = InputMode.AUTO
+    var stabilizationConfig: StabilizationConfig = StabilizationConfig()
+    var holdToSnapEnabled: Boolean = true
+    var holdToSnapDelayMs: Long = 450L
+    var autoAdvanceEnabled: Boolean = true
+    var writingGuideStyle: WritingGuideStyle = WritingGuideStyle.BASELINE
+
+    var onStrokeCompleted: ((Stroke) -> Unit)? = null
+    var onEraseAt: ((Float, Float, Float, EraserMode) -> Unit)? = null
+    var onEraseFinished: (() -> Unit)? = null
+    var onAutoAdvanceTriggered: (() -> Unit)? = null
+    var onShapeSnappedFeedback: ((String) -> Unit)? = null
+
+    private var stabilizer: StrokeStabilizer? = null
+    private var activeStroke: Stroke? = null
+    private var snappedShape: RecognizedShape? = null
+    private var isDrawing = false
+    private var isErasing = false
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var holdAnchorX = 0f
+    private var holdAnchorY = 0f
+    private val holdSnapRunnable = Runnable { triggerHoldSnap() }
+    private val autoAdvanceRunnable = Runnable { onAutoAdvanceTriggered?.invoke() }
+
+    private val autoAdvanceZonePaint = Paint().apply {
+        color = 0x1A2563EB
+        style = Paint.Style.FILL
+    }
+    private val autoAdvanceLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x662563EB
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        pathEffect = DashPathEffect(floatArrayOf(8f, 6f), 0f)
+    }
+
+    private fun scaleX(): Float = if (targetRect.width > 0f) width / targetRect.width else 1f
+    private fun scaleY(): Float = if (targetRect.height > 0f) height / targetRect.height else 1f
+    private fun uniformScale(): Float = minOf(scaleX(), scaleY()).coerceAtLeast(0.5f)
+
+    private fun viewToPage(vx: Float, vy: Float): Pair<Float, Float> {
+        val s = uniformScale()
+        return (targetRect.left + vx / s) to (targetRect.top + vy / s)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val s = uniformScale()
+
+        canvas.save()
+        canvas.scale(s, s)
+        canvas.translate(-targetRect.left, -targetRect.top)
+        StrokeRenderer.renderPage(
+            canvas = canvas,
+            page = page,
+            pdfBackground = pdfBackground,
+            imageProvider = imageProvider,
+            guideStyle = writingGuideStyle,
+            activeStroke = activeStroke,
+            includePaperBackground = true
+        )
+        canvas.restore()
+
+        // Draw subtle Auto-Advance zone on the right 28%
+        if (autoAdvanceEnabled) {
+            val zoneLeft = width * 0.72f
+            canvas.drawRect(zoneLeft, 0f, width.toFloat(), height.toFloat(), autoAdvanceZonePaint)
+            canvas.drawLine(zoneLeft, 0f, zoneLeft, height.toFloat(), autoAdvanceLinePaint)
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val isStylus = event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
+        val (px, py) = viewToPage(event.x, event.y)
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                mainHandler.removeCallbacks(autoAdvanceRunnable)
+                if (activeTool == ActiveTool.ERASER) {
+                    isErasing = true
+                    onEraseAt?.invoke(px, py, 10f, eraserMode)
+                } else {
+                    isDrawing = true
+                    snappedShape = null
+                    val isHighlighter = activeTool == ActiveTool.HIGHLIGHTER
+                    val penType = if (isHighlighter) PenType.HIGHLIGHTER else penSettings.penType
+                    val color = if (isHighlighter) highlighterSettings.colorArgb else penSettings.colorArgb
+                    val baseW = if (isHighlighter) highlighterSettings.widthPt else penSettings.widthPt
+                    val alpha = if (isHighlighter) highlighterSettings.alpha else penSettings.alpha
+
+                    stabilizer = StrokeStabilizer(
+                        config = stabilizationConfig,
+                        penType = penType,
+                        baseWidth = baseW,
+                        isStylusInput = isStylus && inputMode != InputMode.FINGER
+                    )
+                    val pts = stabilizer!!.addRawPoint(px, py, event.pressure, event.eventTime)
+                    activeStroke = Stroke(
+                        penType = penType,
+                        colorArgb = color,
+                        baseWidth = baseW,
+                        alpha = alpha,
+                        points = pts
+                    )
+                    holdAnchorX = px
+                    holdAnchorY = py
+                }
+                invalidate()
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (isErasing) {
+                    onEraseAt?.invoke(px, py, 10f, eraserMode)
+                } else if (isDrawing) {
+                    val stab = stabilizer ?: return true
+                    val stroke = activeStroke ?: return true
+                    val snapped = snappedShape
+                    if (snapped != null) {
+                        val adj = ShapeRecognizer.adjustSnappedShape(snapped, px, py)
+                        snappedShape = adj
+                        activeStroke = stroke.copy(points = adj.points, isShapeSnapped = true, shapeLabel = adj.kind.labelJa)
+                    } else {
+                        var pts = stroke.points
+                        for (h in 0 until event.historySize) {
+                            val (hx, hy) = viewToPage(event.getHistoricalX(0, h), event.getHistoricalY(0, h))
+                            pts = stab.addRawPoint(hx, hy, event.getHistoricalPressure(0, h), event.getHistoricalEventTime(h))
+                        }
+                        pts = stab.addRawPoint(px, py, event.pressure, event.eventTime)
+                        activeStroke = stroke.copy(points = pts)
+
+                        if (holdToSnapEnabled && hypot(px - holdAnchorX, py - holdAnchorY) > 4f) {
+                            holdAnchorX = px
+                            holdAnchorY = py
+                            mainHandler.removeCallbacks(holdSnapRunnable)
+                            mainHandler.postDelayed(holdSnapRunnable, holdToSnapDelayMs)
+                        }
+                    }
+                    invalidate()
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                mainHandler.removeCallbacks(holdSnapRunnable)
+                if (isErasing) {
+                    isErasing = false
+                    onEraseFinished?.invoke()
+                }
+                if (isDrawing) {
+                    isDrawing = false
+                    val stroke = activeStroke
+                    if (stroke != null) {
+                        val finalStroke = if (snappedShape != null) {
+                            stroke
+                        } else {
+                            stroke.copy(points = stabilizer?.finishStroke() ?: stroke.points)
+                        }
+                        activeStroke = null
+                        stabilizer = null
+                        snappedShape = null
+                        if (finalStroke.points.isNotEmpty()) {
+                            onStrokeCompleted?.invoke(finalStroke)
+                            // Trigger auto-advance if stroke ended in the right 28% zone
+                            val endViewX = (finalStroke.points.last().x - targetRect.left) * uniformScale()
+                            if (autoAdvanceEnabled && endViewX >= width * 0.72f) {
+                                mainHandler.postDelayed(autoAdvanceRunnable, 340L)
+                            }
+                        }
+                    }
+                    invalidate()
+                }
+            }
+        }
+        return true
+    }
+
+    private fun triggerHoldSnap() {
+        if (!isDrawing || snappedShape != null) return
+        val stroke = activeStroke ?: return
+        val rec = ShapeRecognizer.recognize(stroke.points, stroke.baseWidth) ?: return
+        snappedShape = rec
+        activeStroke = stroke.copy(points = rec.points, isShapeSnapped = true, shapeLabel = rec.kind.labelJa)
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        onShapeSnappedFeedback?.invoke(rec.kind.labelJa)
+        invalidate()
+    }
+}
+
+@Composable
+fun ZoomWritingBoxPanel(
+    page: PageData,
+    pdfBackground: Bitmap?,
+    imageProvider: (String) -> Bitmap?,
+    targetRect: RectBounds,
+    activeTool: ActiveTool,
+    penSettings: PenSettings,
+    highlighterSettings: HighlighterSettings,
+    eraserMode: EraserMode,
+    inputMode: InputMode,
+    stabilizationConfig: StabilizationConfig,
+    holdToSnapEnabled: Boolean,
+    autoAdvanceEnabled: Boolean,
+    zoomLevelLabel: String,
+    onToggleAutoAdvance: () -> Unit,
+    onCycleZoomLevel: () -> Unit,
+    onStepLeft: () -> Unit,
+    onStepRight: () -> Unit,
+    onNewLine: () -> Unit,
+    onClose: () -> Unit,
+    onStrokeCompleted: (Stroke) -> Unit,
+    onEraseAt: (Float, Float, Float, EraserMode) -> Unit,
+    onEraseFinished: () -> Unit,
+    onShapeSnappedFeedback: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(235.dp),
+        tonalElevation = 6.dp,
+        shadowElevation = 10.dp,
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Compact Zoom Box control header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "拡大筆記",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    FilterChip(
+                        selected = autoAdvanceEnabled,
+                        onClick = onToggleAutoAdvance,
+                        label = { Text("自動送り", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.height(28.dp)
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = onCycleZoomLevel,
+                        label = { Text(zoomLevelLabel, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.height(28.dp)
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onStepLeft, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "左へ")
+                    }
+                    IconButton(onClick = onStepRight, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "右へ")
+                    }
+                    IconButton(onClick = onNewLine, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardReturn, contentDescription = "改行")
+                    }
+                    IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "閉じる")
+                    }
+                }
+            }
+
+            // Magnified writing area
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(1.dp, Color(0x332563EB))
+            ) {
+                AndroidView(
+                    factory = { ctx -> ZoomBoxCanvasView(ctx) },
+                    update = { view ->
+                        view.page = page
+                        view.pdfBackground = pdfBackground
+                        view.imageProvider = imageProvider
+                        view.targetRect = targetRect
+                        view.activeTool = activeTool
+                        view.penSettings = penSettings
+                        view.highlighterSettings = highlighterSettings
+                        view.eraserMode = eraserMode
+                        view.inputMode = inputMode
+                        view.stabilizationConfig = stabilizationConfig
+                        view.holdToSnapEnabled = holdToSnapEnabled
+                        view.autoAdvanceEnabled = autoAdvanceEnabled
+                        view.onStrokeCompleted = onStrokeCompleted
+                        view.onEraseAt = onEraseAt
+                        view.onEraseFinished = onEraseFinished
+                        view.onAutoAdvanceTriggered = onStepRight
+                        view.onShapeSnappedFeedback = onShapeSnappedFeedback
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}

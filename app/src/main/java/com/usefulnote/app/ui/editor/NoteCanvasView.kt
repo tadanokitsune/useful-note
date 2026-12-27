@@ -1,0 +1,630 @@
+package com.usefulnote.app.ui.editor
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.DashPathEffect
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import com.usefulnote.app.engine.LassoSelection
+import com.usefulnote.app.engine.RecognizedShape
+import com.usefulnote.app.engine.ShapeRecognizer
+import com.usefulnote.app.engine.StrokeRenderer
+import com.usefulnote.app.engine.StrokeStabilizer
+import com.usefulnote.app.model.ActiveTool
+import com.usefulnote.app.model.EraserMode
+import com.usefulnote.app.model.HighlighterSettings
+import com.usefulnote.app.model.InputMode
+import com.usefulnote.app.model.PageData
+import com.usefulnote.app.model.PenSettings
+import com.usefulnote.app.model.PenType
+import com.usefulnote.app.model.RectBounds
+import com.usefulnote.app.model.StabilizationConfig
+import com.usefulnote.app.model.Stroke
+import com.usefulnote.app.model.WritingGuideStyle
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+interface NoteCanvasCallbacks {
+    fun onStrokeCompleted(stroke: Stroke)
+    fun onEraseAt(pageX: Float, pageY: Float, radiusPt: Float, mode: EraserMode)
+    fun onEraseGestureFinished()
+    fun onLassoCompleted(polygon: List<Pair<Float, Float>>)
+    fun onSelectionMoved(dx: Float, dy: Float)
+    fun onSelectionCleared()
+    fun onShapeSnappedFeedback(labelJa: String)
+    fun onZoomTargetMoved(newRect: RectBounds)
+}
+
+/**
+ * Hardware-accelerated native Android Canvas View with:
+ * - Full MotionEvent historical point capture (120Hz/240Hz)
+ * - Stylus vs Finger toolType detection & palm rejection
+ * - 1-finger draw / 2-finger pinch zoom & pan
+ * - Real-time StrokeStabilizer (up to MAX finger stabilization)
+ * - Hold-to-snap geometric shapes (line, smooth curve, circle, ellipse, rectangle) with haptic feedback
+ * - Interactive Lasso selection polygon + drag-to-move
+ * - Movable ZoomWritingBox target frame indicator
+ */
+class NoteCanvasView(context: Context) : View(context) {
+
+    var page: PageData = PageData()
+        set(value) {
+            val sizeChanged = field.widthPt != value.widthPt || field.heightPt != value.heightPt
+            field = value
+            if (sizeChanged && width > 0 && height > 0) {
+                fitPageToView()
+            }
+            invalidate()
+        }
+
+    var pdfBackground: Bitmap? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var imageProvider: (String) -> Bitmap? = { null }
+
+    var activeTool: ActiveTool = ActiveTool.PEN
+    var penSettings: PenSettings = PenSettings()
+    var highlighterSettings: HighlighterSettings = HighlighterSettings()
+    var eraserMode: EraserMode = EraserMode.STROKE
+    var eraserRadiusPt: Float = 12f
+    var inputMode: InputMode = InputMode.AUTO
+    var stabilizationConfig: StabilizationConfig = StabilizationConfig()
+    var holdToSnapEnabled: Boolean = true
+    var holdToSnapDelayMs: Long = 450L
+    var writingGuideStyle: WritingGuideStyle = WritingGuideStyle.NONE
+    var callbacks: NoteCanvasCallbacks? = null
+
+    var lassoSelection: LassoSelection = LassoSelection()
+        set(value) {
+            field = value
+            selectionDragOffsetX = 0f
+            selectionDragOffsetY = 0f
+            invalidate()
+        }
+
+    var zoomBoxTargetRect: RectBounds? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    // Viewport transform: page coordinates -> view coordinates
+    private var zoomScale: Float = 1f
+    private var panX: Float = 0f
+    private var panY: Float = 0f
+    private var hasInitializedFit = false
+
+    // Active drawing state
+    private var stabilizer: StrokeStabilizer? = null
+    private var activeStroke: Stroke? = null
+    private var isDrawing = false
+    private var isErasing = false
+    private var activePointerId = MotionEvent.INVALID_POINTER_ID
+
+    // Hold-to-snap state
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var snappedShape: RecognizedShape? = null
+    private var lastMoveTimeMs = 0L
+    private var holdAnchorX = 0f
+    private var holdAnchorY = 0f
+    private val holdSnapRunnable = Runnable { triggerHoldToSnap() }
+
+    // Lasso state
+    private val lassoPolygon = mutableListOf<Pair<Float, Float>>()
+    private var isDraggingLassoPolygon = false
+    private var isDraggingSelection = false
+    private var selectionDragStartX = 0f
+    private var selectionDragStartY = 0f
+    private var selectionDragOffsetX = 0f
+    private var selectionDragOffsetY = 0f
+
+    // Zoom target box drag state
+    private var isDraggingZoomTarget = false
+    private var zoomDragLastX = 0f
+    private var zoomDragLastY = 0f
+
+    // Two-finger pan/zoom state
+    private var isTwoFingerGesture = false
+    private var lastPanFocusX = 0f
+    private var lastPanFocusY = 0f
+    private var stylusSeenRecently = false
+
+    private val scaleDetector = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val factor = detector.scaleFactor
+                val newScale = (zoomScale * factor).coerceIn(minZoomScale(), 8.0f)
+                val ratio = newScale / zoomScale
+                val fx = detector.focusX
+                val fy = detector.focusY
+                panX = fx - (fx - panX) * ratio
+                panY = fy - (fy - panY) * ratio
+                zoomScale = newScale
+                invalidate()
+                return true
+            }
+        }
+    )
+
+    private val pageShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x22000000
+        style = Paint.Style.FILL
+    }
+    private val pageBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x33000000
+        style = Paint.Style.STROKE
+        strokeWidth = 1f
+    }
+    private val lassoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF2563EB.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        pathEffect = DashPathEffect(floatArrayOf(6f, 4f), 0f)
+    }
+    private val lassoFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x1A2563EB
+        style = Paint.Style.FILL
+    }
+    private val zoomTargetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF2563EB.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f
+    }
+    private val zoomTargetFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x162563EB
+        style = Paint.Style.FILL
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (!hasInitializedFit && w > 0 && h > 0) {
+            fitPageToView()
+            hasInitializedFit = true
+        }
+    }
+
+    fun fitPageToView() {
+        if (width <= 0 || height <= 0) return
+        val pad = 28f
+        val scaleX = (width - pad * 2f) / page.widthPt
+        val scaleY = (height - pad * 2f) / page.heightPt
+        zoomScale = min(scaleX, scaleY).coerceIn(0.25f, 4.0f)
+        panX = (width - page.widthPt * zoomScale) * 0.5f
+        panY = (height - page.heightPt * zoomScale) * 0.5f
+        invalidate()
+    }
+
+    private fun minZoomScale(): Float {
+        if (width <= 0 || height <= 0) return 0.3f
+        val fit = min((width - 40f) / page.widthPt, (height - 40f) / page.heightPt)
+        return (fit * 0.7f).coerceAtLeast(0.2f)
+    }
+
+    private fun viewToPage(vx: Float, vy: Float): Pair<Float, Float> {
+        return ((vx - panX) / zoomScale) to ((vy - panY) / zoomScale)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawColor(0xFFE5E7EB.toInt())
+
+        canvas.save()
+        canvas.translate(panX, panY)
+        canvas.scale(zoomScale, zoomScale)
+
+        // Page drop shadow
+        val shadowOff = 4f / zoomScale
+        canvas.drawRect(
+            shadowOff,
+            shadowOff,
+            page.widthPt + shadowOff,
+            page.heightPt + shadowOff,
+            pageShadowPaint
+        )
+
+        // Clip to page bounds for crisp paper edges
+        canvas.save()
+        canvas.clipRect(0f, 0f, page.widthPt, page.heightPt)
+        StrokeRenderer.renderPage(
+            canvas = canvas,
+            page = page,
+            pdfBackground = pdfBackground,
+            imageProvider = imageProvider,
+            guideStyle = writingGuideStyle,
+            activeStroke = activeStroke,
+            selectedStrokeIds = lassoSelection.strokeIds,
+            selectedImageIds = lassoSelection.imageIds,
+            selectionOffsetX = selectionDragOffsetX,
+            selectionOffsetY = selectionDragOffsetY,
+            includePaperBackground = true
+        )
+        canvas.restore()
+
+        // Page border
+        pageBorderPaint.strokeWidth = 1f / zoomScale
+        canvas.drawRect(0f, 0f, page.widthPt, page.heightPt, pageBorderPaint)
+
+        // Active lasso polygon
+        if (lassoPolygon.size >= 2) {
+            val lp = Path()
+            lp.moveTo(lassoPolygon[0].first, lassoPolygon[0].second)
+            for (i in 1 until lassoPolygon.size) {
+                lp.lineTo(lassoPolygon[i].first, lassoPolygon[i].second)
+            }
+            lassoPaint.strokeWidth = 2f / zoomScale
+            canvas.drawPath(lp, lassoFillPaint)
+            canvas.drawPath(lp, lassoPaint)
+        }
+
+        // Current lasso selection bounding box
+        lassoSelection.bounds?.let { b ->
+            val rect = RectF(
+                b.left + selectionDragOffsetX,
+                b.top + selectionDragOffsetY,
+                b.right + selectionDragOffsetX,
+                b.bottom + selectionDragOffsetY
+            )
+            lassoPaint.strokeWidth = 1.8f / zoomScale
+            canvas.drawRect(rect, lassoFillPaint)
+            canvas.drawRect(rect, lassoPaint)
+        }
+
+        // Zoom Writing Box target frame indicator on the page
+        zoomBoxTargetRect?.let { zr ->
+            val rect = RectF(zr.left, zr.top, zr.right, zr.bottom)
+            zoomTargetPaint.strokeWidth = 2f / zoomScale
+            canvas.drawRect(rect, zoomTargetFillPaint)
+            canvas.drawRect(rect, zoomTargetPaint)
+        }
+
+        canvas.restore()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val toolType = event.getToolType(0)
+        val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS ||
+            toolType == MotionEvent.TOOL_TYPE_ERASER
+        if (isStylus) stylusSeenRecently = true
+
+        // Handle 2+ finger zoom/pan immediately (cancels any accidental 1-finger stroke start)
+        if (event.pointerCount >= 2) {
+            if (isDrawing || isErasing || isDraggingLassoPolygon) {
+                cancelActiveToolStroke()
+            }
+            isTwoFingerGesture = true
+            scaleDetector.onTouchEvent(event)
+            val fx = (event.getX(0) + event.getX(1)) * 0.5f
+            val fy = (event.getY(0) + event.getY(1)) * 0.5f
+            when (event.actionMasked) {
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    lastPanFocusX = fx
+                    lastPanFocusY = fy
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    panX += fx - lastPanFocusX
+                    panY += fy - lastPanFocusY
+                    lastPanFocusX = fx
+                    lastPanFocusY = fy
+                    invalidate()
+                }
+            }
+            return true
+        }
+
+        if (isTwoFingerGesture) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                isTwoFingerGesture = false
+            }
+            return true
+        }
+
+        // Determine if 1-finger should pan instead of draw (HAND tool or Stylus-only palm rejection)
+        val fingerShouldPan = activeTool == ActiveTool.HAND ||
+            (!isStylus && inputMode == InputMode.STYLUS) ||
+            (!isStylus && inputMode == InputMode.AUTO && stylusSeenRecently)
+
+        if (fingerShouldPan) {
+            handleSingleFingerPan(event)
+            return true
+        }
+
+        val (px, py) = viewToPage(event.x, event.y)
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                activePointerId = event.getPointerId(0)
+
+                // Check if user tapped inside the Zoom Box target frame to reposition it
+                zoomBoxTargetRect?.let { zr ->
+                    if (zr.contains(px, py) && activeTool == ActiveTool.HAND) {
+                        isDraggingZoomTarget = true
+                        zoomDragLastX = px
+                        zoomDragLastY = py
+                        return true
+                    }
+                }
+
+                when (activeTool) {
+                    ActiveTool.PEN, ActiveTool.HIGHLIGHTER -> {
+                        startDrawing(event, isStylus)
+                    }
+                    ActiveTool.ERASER -> {
+                        isErasing = true
+                        callbacks?.onEraseAt(px, py, eraserRadiusPt, eraserMode)
+                    }
+                    ActiveTool.LASSO -> {
+                        val bounds = lassoSelection.bounds
+                        if (!lassoSelection.isEmpty && bounds != null && bounds.contains(px, py)) {
+                            isDraggingSelection = true
+                            selectionDragStartX = px
+                            selectionDragStartY = py
+                            selectionDragOffsetX = 0f
+                            selectionDragOffsetY = 0f
+                        } else {
+                            callbacks?.onSelectionCleared()
+                            lassoPolygon.clear()
+                            lassoPolygon.add(px to py)
+                            isDraggingLassoPolygon = true
+                        }
+                        invalidate()
+                    }
+                    ActiveTool.HAND -> Unit
+                }
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (isDraggingZoomTarget) {
+                    val dx = px - zoomDragLastX
+                    val dy = py - zoomDragLastY
+                    zoomDragLastX = px
+                    zoomDragLastY = py
+                    zoomBoxTargetRect?.let { zr ->
+                        val newLeft = (zr.left + dx).coerceIn(0f, max(0f, page.widthPt - zr.width))
+                        val newTop = (zr.top + dy).coerceIn(0f, max(0f, page.heightPt - zr.height))
+                        callbacks?.onZoomTargetMoved(
+                            RectBounds(newLeft, newTop, newLeft + zr.width, newTop + zr.height)
+                        )
+                    }
+                    return true
+                }
+
+                when {
+                    isDrawing -> continueDrawing(event)
+                    isErasing -> {
+                        for (h in 0 until event.historySize) {
+                            val (hx, hy) = viewToPage(event.getHistoricalX(0, h), event.getHistoricalY(0, h))
+                            callbacks?.onEraseAt(hx, hy, eraserRadiusPt, eraserMode)
+                        }
+                        callbacks?.onEraseAt(px, py, eraserRadiusPt, eraserMode)
+                    }
+                    isDraggingSelection -> {
+                        selectionDragOffsetX = px - selectionDragStartX
+                        selectionDragOffsetY = py - selectionDragStartY
+                        invalidate()
+                    }
+                    isDraggingLassoPolygon -> {
+                        val last = lassoPolygon.lastOrNull()
+                        if (last == null || hypot(px - last.first, py - last.second) > 3f) {
+                            lassoPolygon.add(px to py)
+                            invalidate()
+                        }
+                    }
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                mainHandler.removeCallbacks(holdSnapRunnable)
+                if (isDraggingZoomTarget) {
+                    isDraggingZoomTarget = false
+                    return true
+                }
+                if (isDrawing) {
+                    finishDrawing()
+                }
+                if (isErasing) {
+                    isErasing = false
+                    callbacks?.onEraseGestureFinished()
+                }
+                if (isDraggingSelection) {
+                    isDraggingSelection = false
+                    if (hypot(selectionDragOffsetX, selectionDragOffsetY) > 1f) {
+                        callbacks?.onSelectionMoved(selectionDragOffsetX, selectionDragOffsetY)
+                    }
+                    selectionDragOffsetX = 0f
+                    selectionDragOffsetY = 0f
+                    invalidate()
+                }
+                if (isDraggingLassoPolygon) {
+                    isDraggingLassoPolygon = false
+                    val poly = lassoPolygon.toList()
+                    lassoPolygon.clear()
+                    if (poly.size >= 3) {
+                        callbacks?.onLassoCompleted(poly)
+                    }
+                    invalidate()
+                }
+                activePointerId = MotionEvent.INVALID_POINTER_ID
+            }
+        }
+        return true
+    }
+
+    private fun handleSingleFingerPan(event: MotionEvent) {
+        val (px, py) = viewToPage(event.x, event.y)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val zr = zoomBoxTargetRect
+                if (zr != null && zr.contains(px, py)) {
+                    isDraggingZoomTarget = true
+                    zoomDragLastX = px
+                    zoomDragLastY = py
+                } else {
+                    lastPanFocusX = event.x
+                    lastPanFocusY = event.y
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (isDraggingZoomTarget) {
+                    val dx = px - zoomDragLastX
+                    val dy = py - zoomDragLastY
+                    zoomDragLastX = px
+                    zoomDragLastY = py
+                    zoomBoxTargetRect?.let { zr ->
+                        val newLeft = (zr.left + dx).coerceIn(0f, max(0f, page.widthPt - zr.width))
+                        val newTop = (zr.top + dy).coerceIn(0f, max(0f, page.heightPt - zr.height))
+                        callbacks?.onZoomTargetMoved(
+                            RectBounds(newLeft, newTop, newLeft + zr.width, newTop + zr.height)
+                        )
+                    }
+                } else {
+                    panX += event.x - lastPanFocusX
+                    panY += event.y - lastPanFocusY
+                    lastPanFocusX = event.x
+                    lastPanFocusY = event.y
+                    invalidate()
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                isDraggingZoomTarget = false
+            }
+        }
+    }
+
+    private fun startDrawing(event: MotionEvent, isStylus: Boolean) {
+        isDrawing = true
+        snappedShape = null
+        val isHighlighter = activeTool == ActiveTool.HIGHLIGHTER
+        val penType = if (isHighlighter) PenType.HIGHLIGHTER else penSettings.penType
+        val color = if (isHighlighter) highlighterSettings.colorArgb else penSettings.colorArgb
+        val width = if (isHighlighter) highlighterSettings.widthPt else penSettings.widthPt
+        val alpha = if (isHighlighter) highlighterSettings.alpha else penSettings.alpha
+
+        val effectiveConfig = if (inputMode == InputMode.FINGER) {
+            stabilizationConfig
+        } else {
+            stabilizationConfig
+        }
+
+        stabilizer = StrokeStabilizer(
+            config = effectiveConfig,
+            penType = penType,
+            baseWidth = width,
+            isStylusInput = isStylus && inputMode != InputMode.FINGER
+        )
+
+        val (px, py) = viewToPage(event.x, event.y)
+        val pts = stabilizer!!.addRawPoint(px, py, event.pressure, event.eventTime)
+        activeStroke = Stroke(
+            penType = penType,
+            colorArgb = color,
+            baseWidth = width,
+            alpha = alpha,
+            points = pts
+        )
+        holdAnchorX = px
+        holdAnchorY = py
+        lastMoveTimeMs = event.eventTime
+        invalidate()
+    }
+
+    private fun continueDrawing(event: MotionEvent) {
+        val stab = stabilizer ?: return
+        val stroke = activeStroke ?: return
+        val (px, py) = viewToPage(event.x, event.y)
+
+        // If already snapped to a line/curve, let user live-drag the endpoint!
+        val snapped = snappedShape
+        if (snapped != null) {
+            val adjusted = ShapeRecognizer.adjustSnappedShape(snapped, px, py)
+            snappedShape = adjusted
+            activeStroke = stroke.copy(points = adjusted.points, isShapeSnapped = true, shapeLabel = adjusted.kind.labelJa)
+            invalidate()
+            return
+        }
+
+        // Feed all high-frequency historical points first
+        var latestPts = stroke.points
+        for (h in 0 until event.historySize) {
+            val (hx, hy) = viewToPage(event.getHistoricalX(0, h), event.getHistoricalY(0, h))
+            latestPts = stab.addRawPoint(
+                hx,
+                hy,
+                event.getHistoricalPressure(0, h),
+                event.getHistoricalEventTime(h)
+            )
+        }
+        latestPts = stab.addRawPoint(px, py, event.pressure, event.eventTime)
+        activeStroke = stroke.copy(points = latestPts)
+
+        // Hold-to-snap timer management: reset timer if finger moved beyond 4pt
+        if (holdToSnapEnabled) {
+            if (hypot(px - holdAnchorX, py - holdAnchorY) > 4.5f) {
+                holdAnchorX = px
+                holdAnchorY = py
+                lastMoveTimeMs = event.eventTime
+                mainHandler.removeCallbacks(holdSnapRunnable)
+                mainHandler.postDelayed(holdSnapRunnable, holdToSnapDelayMs)
+            }
+        }
+        invalidate()
+    }
+
+    private fun triggerHoldToSnap() {
+        if (!isDrawing || snappedShape != null) return
+        val stroke = activeStroke ?: return
+        val recognized = ShapeRecognizer.recognize(stroke.points, stroke.baseWidth) ?: return
+        snappedShape = recognized
+        activeStroke = stroke.copy(
+            points = recognized.points,
+            isShapeSnapped = true,
+            shapeLabel = recognized.kind.labelJa
+        )
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        callbacks?.onShapeSnappedFeedback(recognized.kind.labelJa)
+        invalidate()
+    }
+
+    private fun finishDrawing() {
+        isDrawing = false
+        val stroke = activeStroke ?: return
+        val finalStroke = if (snappedShape != null) {
+            stroke
+        } else {
+            val finalPts = stabilizer?.finishStroke() ?: stroke.points
+            stroke.copy(points = finalPts)
+        }
+        activeStroke = null
+        stabilizer = null
+        snappedShape = null
+        if (finalStroke.points.isNotEmpty()) {
+            callbacks?.onStrokeCompleted(finalStroke)
+        }
+        invalidate()
+    }
+
+    private fun cancelActiveToolStroke() {
+        mainHandler.removeCallbacks(holdSnapRunnable)
+        isDrawing = false
+        isErasing = false
+        isDraggingLassoPolygon = false
+        activeStroke = null
+        stabilizer = null
+        snappedShape = null
+        lassoPolygon.clear()
+        invalidate()
+    }
+}

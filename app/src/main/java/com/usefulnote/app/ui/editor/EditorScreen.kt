@@ -1,0 +1,606 @@
+package com.usefulnote.app.ui.editor
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Highlight
+import androidx.compose.material.icons.filled.IosShare
+import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.Screenshot
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.usefulnote.app.data.ExportAction
+import com.usefulnote.app.data.ExportFormat
+import com.usefulnote.app.data.ExportScope
+import com.usefulnote.app.model.ActiveTool
+import com.usefulnote.app.model.DefaultPalettes
+import com.usefulnote.app.model.EraserMode
+import com.usefulnote.app.model.RectBounds
+import com.usefulnote.app.model.Stroke
+import kotlinx.coroutines.delay
+
+@Composable
+fun EditorScreen(
+    state: AppUiState,
+    imageProvider: (String) -> android.graphics.Bitmap?,
+    onBack: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onSelectPage: (Int) -> Unit,
+    onAddPage: () -> Unit,
+    onSetActiveTool: (ActiveTool) -> Unit,
+    onSelectPenType: (com.usefulnote.app.model.PenType) -> Unit,
+    onSelectColor: (Int) -> Unit,
+    onAddCustomColor: (Int) -> Unit,
+    onChangeWidth: (Float) -> Unit,
+    onChangeAlpha: (Float) -> Unit,
+    onSelectEraserMode: (EraserMode) -> Unit,
+    onChangeEraserRadius: (Float) -> Unit,
+    onSelectInputMode: (com.usefulnote.app.model.InputMode) -> Unit,
+    onSelectStabilizationLevel: (com.usefulnote.app.model.StabilizationLevel) -> Unit,
+    onUpdateStabilization: ((com.usefulnote.app.model.StabilizationConfig) -> com.usefulnote.app.model.StabilizationConfig) -> Unit,
+    onToggleHoldToSnap: (Boolean) -> Unit,
+    onCycleWritingGuide: () -> Unit,
+    onToggleZoomBox: () -> Unit,
+    onToggleZoomAutoAdvance: () -> Unit,
+    onCycleZoomScale: () -> Unit,
+    onZoomStepLeft: () -> Unit,
+    onZoomStepRight: () -> Unit,
+    onZoomNewLine: () -> Unit,
+    onZoomTargetMoved: (RectBounds) -> Unit,
+    onStrokeCompleted: (Stroke) -> Unit,
+    onEraseAt: (Float, Float, Float, EraserMode) -> Unit,
+    onEraseFinished: () -> Unit,
+    onLassoCompleted: (List<Pair<Float, Float>>) -> Unit,
+    onSelectionMoved: (Float, Float) -> Unit,
+    onSelectionCleared: () -> Unit,
+    onDuplicateSelection: () -> Unit,
+    onDeleteSelection: () -> Unit,
+    onPickImageFromGallery: () -> Unit,
+    onPasteImageFromClipboard: () -> Unit,
+    onShapeSnappedFeedback: (String) -> Unit,
+    onDismissBanner: () -> Unit,
+    onExport: (ExportFormat, ExportScope, ExportAction, Boolean) -> Unit
+) {
+    val notebook = state.currentNotebook ?: return
+    val page = state.currentPage ?: return
+
+    var showPenSheet by remember { mutableStateOf(false) }
+    var penSheetInitialTab by remember { mutableIntStateOf(0) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var exportInitialScope by remember { mutableStateOf(ExportScope.CURRENT_PAGE) }
+    var exportInitialFormat by remember { mutableStateOf(ExportFormat.PDF) }
+    var showPasteMenu by remember { mutableStateOf(false) }
+
+    // Auto-dismiss transient status banner after 2.4s
+    LaunchedEffect(state.statusBanner) {
+        if (state.statusBanner != null) {
+            delay(2400L)
+            onDismissBanner()
+        }
+    }
+
+    val canvasCallbacks = remember {
+        object : NoteCanvasCallbacks {
+            override fun onStrokeCompleted(stroke: Stroke) = onStrokeCompleted(stroke)
+            override fun onEraseAt(pageX: Float, pageY: Float, radiusPt: Float, mode: EraserMode) =
+                onEraseAt(pageX, pageY, radiusPt, mode)
+            override fun onEraseGestureFinished() = onEraseFinished()
+            override fun onLassoCompleted(polygon: List<Pair<Float, Float>>) = onLassoCompleted(polygon)
+            override fun onSelectionMoved(dx: Float, dy: Float) = onSelectionMoved(dx, dy)
+            override fun onSelectionCleared() = onSelectionCleared()
+            override fun onShapeSnappedFeedback(labelJa: String) = onShapeSnappedFeedback("${labelJa}に補正しました")
+            override fun onZoomTargetMoved(newRect: RectBounds) = onZoomTargetMoved(newRect)
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+            ) {
+                // Row 1: Navigation, Title, Undo ↩ / Redo ↪, Page Nav, Export
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
+                    }
+                    Text(
+                        text = notebook.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    // ↩ Undo / ↪ Redo
+                    IconButton(
+                        onClick = onUndo,
+                        enabled = state.canUndo,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "1つ戻る")
+                    }
+                    IconButton(
+                        onClick = onRedo,
+                        enabled = state.canRedo,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "1つ進む")
+                    }
+
+                    // Compact Page Switcher
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { onSelectPage(state.currentPageIndex - 1) },
+                                enabled = state.currentPageIndex > 0,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.ChevronLeft, contentDescription = "前のページ", modifier = Modifier.size(18.dp))
+                            }
+                            Text(
+                                text = "${state.currentPageIndex + 1}/${notebook.pages.size}",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            IconButton(
+                                onClick = { onSelectPage(state.currentPageIndex + 1) },
+                                enabled = state.currentPageIndex < notebook.pages.lastIndex,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.ChevronRight, contentDescription = "次のページ", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = onAddPage,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "ページ追加", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+
+                    // Export Button
+                    IconButton(
+                        onClick = {
+                            exportInitialScope = ExportScope.CURRENT_PAGE
+                            exportInitialFormat = ExportFormat.PDF
+                            showExportDialog = true
+                        },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(Icons.Default.IosShare, contentDescription = "書き出し")
+                    }
+                }
+
+                // Row 2: Tool Bar (Pen, Highlighter, Eraser, Lasso, Hand, Quick Colors, Zoom Box, Guide, Paste Image, Stabilizer)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ToolChipButton(
+                        icon = Icons.Default.Edit,
+                        label = state.penSettings.penType.labelJa,
+                        selected = state.activeTool == ActiveTool.PEN,
+                        onClick = {
+                            if (state.activeTool == ActiveTool.PEN) {
+                                penSheetInitialTab = 0
+                                showPenSheet = true
+                            } else {
+                                onSetActiveTool(ActiveTool.PEN)
+                            }
+                        }
+                    )
+                    ToolChipButton(
+                        icon = Icons.Default.Highlight,
+                        label = "マーカー",
+                        selected = state.activeTool == ActiveTool.HIGHLIGHTER,
+                        onClick = {
+                            if (state.activeTool == ActiveTool.HIGHLIGHTER) {
+                                penSheetInitialTab = 0
+                                showPenSheet = true
+                            } else {
+                                onSetActiveTool(ActiveTool.HIGHLIGHTER)
+                            }
+                        }
+                    )
+                    ToolChipButton(
+                        icon = Icons.Default.CleaningServices,
+                        label = "消しゴム",
+                        selected = state.activeTool == ActiveTool.ERASER,
+                        onClick = {
+                            if (state.activeTool == ActiveTool.ERASER) {
+                                penSheetInitialTab = 0
+                                showPenSheet = true
+                            } else {
+                                onSetActiveTool(ActiveTool.ERASER)
+                            }
+                        }
+                    )
+                    ToolChipButton(
+                        icon = Icons.Default.Crop,
+                        label = "投げ縄",
+                        selected = state.activeTool == ActiveTool.LASSO,
+                        onClick = { onSetActiveTool(ActiveTool.LASSO) }
+                    )
+                    ToolChipButton(
+                        icon = Icons.Default.PanTool,
+                        label = "移動",
+                        selected = state.activeTool == ActiveTool.HAND,
+                        onClick = { onSetActiveTool(ActiveTool.HAND) }
+                    )
+
+                    Spacer(Modifier.width(2.dp))
+
+                    // Quick Color Dots
+                    val activeColor = if (state.activeTool == ActiveTool.HIGHLIGHTER) {
+                        state.highlighterSettings.colorArgb
+                    } else {
+                        state.penSettings.colorArgb
+                    }
+                    val quickColors = if (state.activeTool == ActiveTool.HIGHLIGHTER) {
+                        DefaultPalettes.highlighterColors.take(4)
+                    } else {
+                        DefaultPalettes.penColors.take(5)
+                    }
+                    quickColors.forEach { argb ->
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb))
+                                .border(
+                                    width = if (activeColor == argb) 2.5.dp else 1.dp,
+                                    color = if (activeColor == argb) MaterialTheme.colorScheme.primary else Color(0x44000000),
+                                    shape = CircleShape
+                                )
+                                .clickable { onSelectColor(argb) }
+                        )
+                    }
+
+                    // Pen & Color customization button
+                    FilledTonalIconButton(
+                        onClick = {
+                            penSheetInitialTab = 0
+                            showPenSheet = true
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Default.Brush, contentDescription = "ペン・色設定", modifier = Modifier.size(18.dp))
+                    }
+
+                    // Stabilization MAX quick button
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.clickable {
+                            penSheetInitialTab = 1
+                            showPenSheet = true
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = "補正:${state.preferences.stabilization.level.labelJa}",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+
+                    // Zoom Writing Box Toggle
+                    ToolChipButton(
+                        icon = Icons.Default.ZoomIn,
+                        label = "拡大枠",
+                        selected = state.isZoomBoxVisible,
+                        onClick = onToggleZoomBox
+                    )
+
+                    // Writing Guide Overlay Cycler
+                    ToolChipButton(
+                        icon = Icons.Default.GridOn,
+                        label = "ガイド",
+                        selected = state.writingGuideStyle != com.usefulnote.app.model.WritingGuideStyle.NONE,
+                        onClick = onCycleWritingGuide
+                    )
+
+                    // Paste / Insert Image Menu
+                    Box {
+                        ToolChipButton(
+                            icon = Icons.Default.AddPhotoAlternate,
+                            label = "画像",
+                            selected = false,
+                            onClick = { showPasteMenu = true }
+                        )
+                        DropdownMenu(expanded = showPasteMenu, onDismissRequest = { showPasteMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("アルバムから画像を挿入") },
+                                leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null) },
+                                onClick = {
+                                    showPasteMenu = false
+                                    onPickImageFromGallery()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("クリップボードから貼り付け") },
+                                leadingIcon = { Icon(Icons.Default.ContentPaste, contentDescription = null) },
+                                onClick = {
+                                    showPasteMenu = false
+                                    onPasteImageFromClipboard()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                AndroidView(
+                    factory = { ctx -> NoteCanvasView(ctx) },
+                    update = { view ->
+                        view.page = page
+                        view.pdfBackground = state.currentPdfBitmap
+                        view.imageProvider = imageProvider
+                        view.activeTool = state.activeTool
+                        view.penSettings = state.penSettings
+                        view.highlighterSettings = state.highlighterSettings
+                        view.eraserMode = state.eraserMode
+                        view.eraserRadiusPt = state.eraserRadiusPt
+                        view.inputMode = state.preferences.inputMode
+                        view.stabilizationConfig = state.preferences.stabilization
+                        view.holdToSnapEnabled = state.preferences.holdToSnapEnabled
+                        view.holdToSnapDelayMs = state.preferences.holdToSnapDelayMs
+                        view.writingGuideStyle = state.writingGuideStyle
+                        view.lassoSelection = state.lassoSelection
+                        view.zoomBoxTargetRect = if (state.isZoomBoxVisible) state.zoomBoxTargetRect else null
+                        view.callbacks = canvasCallbacks
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Floating Status Banner (e.g. "直線に補正しました", "保存しました")
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state.statusBanner != null,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                        shadowElevation = 4.dp
+                    ) {
+                        Text(
+                            text = state.statusBanner.orEmpty(),
+                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+
+                // Floating Lasso Action Bar when items are selected
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !state.lassoSelection.isEmpty,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        tonalElevation = 6.dp,
+                        shadowElevation = 8.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    exportInitialScope = ExportScope.LASSO_SELECTION
+                                    exportInitialFormat = ExportFormat.JPEG
+                                    showExportDialog = true
+                                }
+                            ) {
+                                Icon(Icons.Default.Screenshot, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("スクショ")
+                            }
+                            TextButton(onClick = onDuplicateSelection) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("複製")
+                            }
+                            TextButton(onClick = onDeleteSelection) {
+                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("削除")
+                            }
+                            IconButton(onClick = onSelectionCleared, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "選択解除", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Docked GoodNotes-style Zoom Writing Box at the bottom
+            AnimatedVisibility(visible = state.isZoomBoxVisible) {
+                ZoomWritingBoxPanel(
+                    page = page,
+                    pdfBackground = state.currentPdfBitmap,
+                    imageProvider = imageProvider,
+                    targetRect = state.zoomBoxTargetRect,
+                    activeTool = state.activeTool,
+                    penSettings = state.penSettings,
+                    highlighterSettings = state.highlighterSettings,
+                    eraserMode = state.eraserMode,
+                    inputMode = state.preferences.inputMode,
+                    stabilizationConfig = state.preferences.stabilization,
+                    holdToSnapEnabled = state.preferences.holdToSnapEnabled,
+                    autoAdvanceEnabled = state.zoomBoxAutoAdvance,
+                    zoomLevelLabel = state.zoomBoxLevelLabel,
+                    onToggleAutoAdvance = onToggleZoomAutoAdvance,
+                    onCycleZoomLevel = onCycleZoomScale,
+                    onStepLeft = onZoomStepLeft,
+                    onStepRight = onZoomStepRight,
+                    onNewLine = onZoomNewLine,
+                    onClose = onToggleZoomBox,
+                    onStrokeCompleted = onStrokeCompleted,
+                    onEraseAt = onEraseAt,
+                    onEraseFinished = onEraseFinished,
+                    onShapeSnappedFeedback = { label -> onShapeSnappedFeedback("${label}に補正しました") }
+                )
+            }
+        }
+    }
+
+    if (showPenSheet) {
+        PenSettingsSheet(
+            activeTool = state.activeTool,
+            penSettings = state.penSettings,
+            highlighterSettings = state.highlighterSettings,
+            eraserMode = state.eraserMode,
+            eraserRadiusPt = state.eraserRadiusPt,
+            preferences = state.preferences,
+            initialTab = penSheetInitialTab,
+            onDismiss = { showPenSheet = false },
+            onSelectPenType = onSelectPenType,
+            onSelectColor = onSelectColor,
+            onAddCustomColor = onAddCustomColor,
+            onChangeWidth = onChangeWidth,
+            onChangeAlpha = onChangeAlpha,
+            onSelectEraserMode = onSelectEraserMode,
+            onChangeEraserRadius = onChangeEraserRadius,
+            onSelectInputMode = onSelectInputMode,
+            onSelectStabilizationLevel = onSelectStabilizationLevel,
+            onUpdateStabilization = onUpdateStabilization,
+            onToggleHoldToSnap = onToggleHoldToSnap
+        )
+    }
+
+    if (showExportDialog) {
+        ExportDialog(
+            hasLassoSelection = !state.lassoSelection.isEmpty,
+            initialScope = exportInitialScope,
+            initialFormat = exportInitialFormat,
+            pageCount = notebook.pages.size,
+            isExporting = state.isExporting,
+            onDismiss = { showExportDialog = false },
+            onExecuteExport = { fmt, scope, action, includeBg ->
+                showExportDialog = false
+                onExport(fmt, scope, action, includeBg)
+            }
+        )
+    }
+}
+
+@Composable
+private fun ToolChipButton(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(16.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}

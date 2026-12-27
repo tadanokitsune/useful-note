@@ -1,0 +1,152 @@
+package com.usefulnote.app.engine
+
+import com.usefulnote.app.model.PageData
+import com.usefulnote.app.model.PageSnapshot
+import com.usefulnote.app.model.PastedImage
+import com.usefulnote.app.model.PenType
+import com.usefulnote.app.model.StabilizationConfig
+import com.usefulnote.app.model.StabilizationLevel
+import com.usefulnote.app.model.Stroke
+import com.usefulnote.app.model.StrokePoint
+import com.usefulnote.app.model.UndoHistory
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+class NoteEngineTest {
+
+    @Test
+    fun maxStabilizationReducesFingerJitter() {
+        val stabilizer = StrokeStabilizer(
+            config = StabilizationConfig.fromLevel(StabilizationLevel.MAX),
+            penType = PenType.FOUNTAIN,
+            baseWidth = 2.6f,
+            isStylusInput = false
+        )
+        // Simulate shaky bare-finger horizontal stroke with ±4pt vertical wobble
+        for (i in 0..30) {
+            val wobble = if (i % 2 == 0) 4.0f else -4.0f
+            stabilizer.addRawPoint(
+                x = 20f + i * 5f,
+                y = 100f + wobble,
+                pressure = 0.5f,
+                timestampMs = i * 16L
+            )
+        }
+        val finished = stabilizer.finishStroke()
+        assertTrue(finished.size >= 10)
+        // After MAX stabilization, interior vertical deviation from y=100 should be much smaller than ±4pt
+        val interior = finished.subList(finished.size / 5, finished.size * 4 / 5)
+        val maxInteriorDev = interior.maxOf { abs(it.y - 100f) }
+        assertTrue("Expected interior jitter < 1.5pt, got $maxInteriorDev", maxInteriorDev < 1.5f)
+    }
+
+    @Test
+    fun tailFlickCorrectionTrimsOvershootingHook() {
+        // Vertical stroke going down 60pt, then an exaggerated 55pt bare-finger hook shooting up-left
+        val raw = mutableListOf<StrokePoint>()
+        for (i in 0..12) {
+            raw.add(StrokePoint(x = 100f, y = 20f + i * 5f, timestamp = i * 16L, width = 2.5f))
+        }
+        // Overshooting hook tail
+        for (j in 1..6) {
+            raw.add(StrokePoint(x = 100f - j * 8f, y = 80f - j * 5f, timestamp = 208L + j * 12L, width = 2.5f))
+        }
+        val origLen = StrokeStabilizer.polylineLength(raw)
+        val corrected = StrokeStabilizer.correctTailFlickAndHook(raw, strength = 0.95f, baseWidth = 2.5f)
+        val correctedLen = StrokeStabilizer.polylineLength(corrected)
+        assertTrue("Hook should be shortened: orig=$origLen, corrected=$correctedLen", correctedLen < origLen - 15f)
+    }
+
+    @Test
+    fun shapeRecognizerSnapsStraightLine() {
+        val pts = List(20) { i ->
+            StrokePoint(x = 10f + i * 10f, y = 50f + (if (i % 2 == 0) 1.5f else -1.5f), width = 2.5f)
+        }
+        val shape = ShapeRecognizer.recognize(pts, 2.5f)
+        assertNotNull(shape)
+        assertEquals(RecognizedShapeKind.LINE, shape!!.kind)
+        // Angle snap near 0° should keep start and end y equal
+        assertEquals(shape.points.first().y, shape.points.last().y, 0.5f)
+    }
+
+    @Test
+    fun shapeRecognizerSnapsSmoothCurve() {
+        // Arched open stroke (quadratic arc)
+        val pts = List(25) { i ->
+            val t = i / 24f
+            val x = 20f + 160f * t
+            val y = 120f - 45f * sin(Math.PI * t).toFloat()
+            StrokePoint(x = x, y = y, width = 2.5f)
+        }
+        val shape = ShapeRecognizer.recognize(pts, 2.5f)
+        assertNotNull(shape)
+        assertEquals(RecognizedShapeKind.CURVE, shape!!.kind)
+        assertTrue(shape.points.size >= 20)
+    }
+
+    @Test
+    fun shapeRecognizerSnapsCircle() {
+        val pts = List(40) { i ->
+            val angle = (2.0 * Math.PI * i / 39.0).toFloat()
+            StrokePoint(x = 150f + 40f * cos(angle), y = 150f + 40f * sin(angle), width = 2.5f)
+        }
+        val shape = ShapeRecognizer.recognize(pts, 2.5f)
+        assertNotNull(shape)
+        assertEquals(RecognizedShapeKind.CIRCLE, shape!!.kind)
+    }
+
+    @Test
+    fun lassoSelectsStrokesAndPastedImagesInsidePolygon() {
+        val strokeInside = Stroke(
+            id = "s1",
+            penType = PenType.BALLPOINT,
+            colorArgb = 0xFF000000.toInt(),
+            baseWidth = 2f,
+            points = listOf(StrokePoint(50f, 50f), StrokePoint(60f, 60f))
+        )
+        val strokeOutside = Stroke(
+            id = "s2",
+            penType = PenType.BALLPOINT,
+            colorArgb = 0xFF000000.toInt(),
+            baseWidth = 2f,
+            points = listOf(StrokePoint(300f, 300f), StrokePoint(320f, 320f))
+        )
+        val imageInside = PastedImage(id = "img1", fileName = "a.png", x = 40f, y = 40f, width = 30f, height = 30f)
+        val page = PageData(strokes = listOf(strokeInside, strokeOutside), images = listOf(imageInside))
+
+        val polygon = listOf(20f to 20f, 120f to 20f, 120f to 120f, 20f to 120f)
+        val sel = LassoEngine.selectInPolygon(page, polygon)
+
+        assertTrue("s1" in sel.strokeIds)
+        assertFalse("s2" in sel.strokeIds)
+        assertTrue("img1" in sel.imageIds)
+        assertNotNull(sel.bounds)
+    }
+
+    @Test
+    fun undoRedoRestoresSnapshots() {
+        val history = UndoHistory()
+        val s1 = Stroke(id = "s1", penType = PenType.BALLPOINT, colorArgb = 0, baseWidth = 2f, points = listOf(StrokePoint(1f, 1f)))
+        val empty = PageSnapshot(0, emptyList(), emptyList())
+        val withOne = PageSnapshot(0, listOf(s1), emptyList())
+
+        history.recordBeforeChange(empty)
+        assertTrue(history.canUndo)
+        assertFalse(history.canRedo)
+
+        val undone = history.undo(withOne)
+        assertEquals(0, undone?.strokes?.size)
+        assertTrue(history.canRedo)
+
+        val redone = history.redo(empty)
+        assertEquals(1, redone?.strokes?.size)
+        assertEquals("s1", redone?.strokes?.first()?.id)
+    }
+}

@@ -1,0 +1,725 @@
+package com.usefulnote.app.ui.editor
+
+import android.app.Application
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.usefulnote.app.data.ExportAction
+import com.usefulnote.app.data.ExportFormat
+import com.usefulnote.app.data.ExportManager
+import com.usefulnote.app.data.ExportResult
+import com.usefulnote.app.data.ExportScope
+import com.usefulnote.app.data.NotebookRepository
+import com.usefulnote.app.data.PdfImporter
+import com.usefulnote.app.engine.LassoEngine
+import com.usefulnote.app.engine.LassoSelection
+import com.usefulnote.app.model.ActiveTool
+import com.usefulnote.app.model.AppPreferences
+import com.usefulnote.app.model.EraserMode
+import com.usefulnote.app.model.HighlighterSettings
+import com.usefulnote.app.model.InputMode
+import com.usefulnote.app.model.Notebook
+import com.usefulnote.app.model.PageData
+import com.usefulnote.app.model.PageSnapshot
+import com.usefulnote.app.model.PaperBackgroundColor
+import com.usefulnote.app.model.PaperOrientation
+import com.usefulnote.app.model.PaperSize
+import com.usefulnote.app.model.PaperTemplate
+import com.usefulnote.app.model.PastedImage
+import com.usefulnote.app.model.PenSettings
+import com.usefulnote.app.model.PenType
+import com.usefulnote.app.model.RectBounds
+import com.usefulnote.app.model.StabilizationConfig
+import com.usefulnote.app.model.StabilizationLevel
+import com.usefulnote.app.model.Stroke
+import com.usefulnote.app.model.UndoHistory
+import com.usefulnote.app.model.WritingGuideStyle
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+import kotlin.math.max
+import kotlin.math.min
+
+data class AppUiState(
+    val notebooks: List<Notebook> = emptyList(),
+    val currentNotebook: Notebook? = null,
+    val currentPageIndex: Int = 0,
+    val currentPdfBitmap: Bitmap? = null,
+
+    val activeTool: ActiveTool = ActiveTool.PEN,
+    val penSettings: PenSettings = PenSettings(),
+    val highlighterSettings: HighlighterSettings = HighlighterSettings(),
+    val eraserMode: EraserMode = EraserMode.STROKE,
+    val eraserRadiusPt: Float = 12f,
+
+    val preferences: AppPreferences = AppPreferences(),
+    val writingGuideStyle: WritingGuideStyle = WritingGuideStyle.NONE,
+
+    // Zoom Writing Box state
+    val isZoomBoxVisible: Boolean = false,
+    val zoomBoxAutoAdvance: Boolean = true,
+    val zoomBoxScalePreset: Int = 1, // 0=2.2x, 1=3.0x, 2=4.0x
+    val zoomBoxTargetRect: RectBounds = RectBounds(24f, 48f, 224f, 128f),
+
+    // Lasso selection state
+    val lassoSelection: LassoSelection = LassoSelection(),
+
+    // Undo / Redo availability
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+
+    // Transient UI feedback
+    val statusBanner: String? = null,
+    val isExporting: Boolean = false
+) {
+    val currentPage: PageData?
+        get() = currentNotebook?.pages?.getOrNull(currentPageIndex)
+
+    val zoomBoxLevelLabel: String
+        get() = when (zoomBoxScalePreset) {
+            0 -> "2.2×"
+            1 -> "3.0×"
+            else -> "4.0×"
+        }
+}
+
+class NoteAppViewModel(application: Application) : AndroidViewModel(application) {
+
+    val repository = NotebookRepository(application)
+    val pdfImporter = PdfImporter(application, repository)
+    val exportManager = ExportManager(application, repository, pdfImporter)
+
+    private val _uiState = MutableStateFlow(AppUiState())
+    val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
+
+    private val undoHistory = UndoHistory(maxHistory = 60)
+    private var eraseGestureRecordedUndo = false
+
+    init {
+        viewModelScope.launch {
+            val prefs = repository.loadPreferences()
+            val list = repository.listNotebooks()
+            _uiState.update { it.copy(notebooks = list, preferences = prefs) }
+        }
+    }
+
+    fun refreshNotebooks() {
+        viewModelScope.launch {
+            val list = repository.listNotebooks()
+            _uiState.update { it.copy(notebooks = list) }
+        }
+    }
+
+    fun createNotebook(
+        title: String,
+        size: PaperSize,
+        orientation: PaperOrientation,
+        template: PaperTemplate,
+        bgColor: PaperBackgroundColor
+    ) {
+        viewModelScope.launch {
+            val nb = repository.createNotebook(title, size, orientation, template, bgColor)
+            val list = repository.listNotebooks()
+            _uiState.update { it.copy(notebooks = list) }
+            openNotebook(nb)
+        }
+    }
+
+    fun importPdf(uri: Uri) {
+        viewModelScope.launch {
+            showBanner("PDFを読み込んでいます...")
+            val nb = pdfImporter.importPdfAsNotebook(uri)
+            if (nb != null) {
+                val list = repository.listNotebooks()
+                _uiState.update { it.copy(notebooks = list) }
+                openNotebook(nb)
+                showBanner("PDF (${nb.pages.size}ページ) を読み込みました")
+            } else {
+                showBanner("PDFの読み込みに失敗しました")
+            }
+        }
+    }
+
+    fun renameNotebook(id: String, newTitle: String) {
+        viewModelScope.launch {
+            repository.renameNotebook(id, newTitle)
+            refreshNotebooks()
+        }
+    }
+
+    fun deleteNotebook(id: String) {
+        viewModelScope.launch {
+            repository.deleteNotebook(id)
+            refreshNotebooks()
+        }
+    }
+
+    fun openNotebook(notebook: Notebook) {
+        undoHistory.clear()
+        val firstPage = notebook.pages.firstOrNull()
+        val defaultZoomRect = computeZoomRectForPreset(
+            pageWidth = firstPage?.widthPt ?: PaperSize.A4.widthPt,
+            pageHeight = firstPage?.heightPt ?: PaperSize.A4.heightPt,
+            preset = 1,
+            left = 24f,
+            top = 48f
+        )
+        _uiState.update {
+            it.copy(
+                currentNotebook = notebook,
+                currentPageIndex = 0,
+                currentPdfBitmap = null,
+                lassoSelection = LassoSelection(),
+                canUndo = false,
+                canRedo = false,
+                zoomBoxTargetRect = defaultZoomRect
+            )
+        }
+        loadCurrentPagePdfBitmap()
+    }
+
+    fun closeNotebook() {
+        persistCurrentNotebook()
+        undoHistory.clear()
+        _uiState.update {
+            it.copy(
+                currentNotebook = null,
+                currentPdfBitmap = null,
+                lassoSelection = LassoSelection(),
+                isZoomBoxVisible = false,
+                canUndo = false,
+                canRedo = false
+            )
+        }
+        refreshNotebooks()
+    }
+
+    fun selectPage(index: Int) {
+        val nb = _uiState.value.currentNotebook ?: return
+        val clamped = index.coerceIn(0, nb.pages.lastIndex)
+        if (clamped == _uiState.value.currentPageIndex) return
+        _uiState.update {
+            it.copy(
+                currentPageIndex = clamped,
+                currentPdfBitmap = null,
+                lassoSelection = LassoSelection()
+            )
+        }
+        loadCurrentPagePdfBitmap()
+    }
+
+    fun addNewPage() {
+        val nb = _uiState.value.currentNotebook ?: return
+        val (w, h) = nb.defaultPaperSize.dimensionsFor(nb.defaultOrientation)
+        val newPage = PageData(
+            widthPt = w,
+            heightPt = h,
+            template = nb.defaultTemplate,
+            backgroundColor = nb.defaultBackgroundColor
+        )
+        val newPages = nb.pages + newPage
+        val updated = nb.copy(pages = newPages)
+        _uiState.update {
+            it.copy(
+                currentNotebook = updated,
+                currentPageIndex = newPages.lastIndex,
+                currentPdfBitmap = null,
+                lassoSelection = LassoSelection()
+            )
+        }
+        persistCurrentNotebook()
+    }
+
+    private fun loadCurrentPagePdfBitmap() {
+        val state = _uiState.value
+        val nb = state.currentNotebook ?: return
+        val page = state.currentPage ?: return
+        val pdfFile = page.pdfFileName ?: return
+        val pdfPageIdx = page.pdfPageIndex ?: return
+        viewModelScope.launch {
+            val bmp = pdfImporter.renderPdfPage(nb.id, pdfFile, pdfPageIdx, scale = 2.5f)
+            if (_uiState.value.currentNotebook?.id == nb.id && _uiState.value.currentPageIndex == state.currentPageIndex) {
+                _uiState.update { it.copy(currentPdfBitmap = bmp) }
+            }
+        }
+    }
+
+    // ---- Tools & Pen Customization ----
+
+    fun setActiveTool(tool: ActiveTool) {
+        _uiState.update {
+            it.copy(
+                activeTool = tool,
+                lassoSelection = if (tool == ActiveTool.LASSO) it.lassoSelection else LassoSelection()
+            )
+        }
+    }
+
+    fun setPenType(penType: PenType) {
+        if (penType == PenType.HIGHLIGHTER) {
+            setActiveTool(ActiveTool.HIGHLIGHTER)
+            return
+        }
+        _uiState.update {
+            it.copy(
+                activeTool = ActiveTool.PEN,
+                penSettings = it.penSettings.copy(
+                    penType = penType,
+                    widthPt = penType.defaultWidthPt,
+                    alpha = penType.defaultAlpha
+                )
+            )
+        }
+    }
+
+    fun setPenColor(argb: Int) {
+        _uiState.update {
+            if (it.activeTool == ActiveTool.HIGHLIGHTER) {
+                it.copy(highlighterSettings = it.highlighterSettings.copy(colorArgb = argb))
+            } else {
+                it.copy(penSettings = it.penSettings.copy(colorArgb = argb))
+            }
+        }
+    }
+
+    fun setPenWidth(widthPt: Float) {
+        _uiState.update {
+            if (it.activeTool == ActiveTool.HIGHLIGHTER) {
+                it.copy(highlighterSettings = it.highlighterSettings.copy(widthPt = widthPt))
+            } else {
+                it.copy(penSettings = it.penSettings.copy(widthPt = widthPt))
+            }
+        }
+    }
+
+    fun setPenAlpha(alpha: Float) {
+        _uiState.update {
+            if (it.activeTool == ActiveTool.HIGHLIGHTER) {
+                it.copy(highlighterSettings = it.highlighterSettings.copy(alpha = alpha))
+            } else {
+                it.copy(penSettings = it.penSettings.copy(alpha = alpha))
+            }
+        }
+    }
+
+    fun addCustomColor(argb: Int) {
+        val current = _uiState.value.preferences.customColors
+        if (argb in current) return
+        val updatedPrefs = _uiState.value.preferences.copy(
+            customColors = (listOf(argb) + current).take(16)
+        )
+        updatePreferences(updatedPrefs)
+    }
+
+    fun setEraserMode(mode: EraserMode) {
+        _uiState.update { it.copy(eraserMode = mode) }
+    }
+
+    fun setEraserRadius(radius: Float) {
+        _uiState.update { it.copy(eraserRadiusPt = radius) }
+    }
+
+    fun setInputMode(mode: InputMode) {
+        val prefs = _uiState.value.preferences
+        val newStab = when (mode) {
+            InputMode.FINGER -> StabilizationConfig.fromLevel(StabilizationLevel.MAX, prefs.stabilization.velocityWidthDynamics)
+            InputMode.STYLUS -> StabilizationConfig.fromLevel(StabilizationLevel.LOW, prefs.stabilization.velocityWidthDynamics)
+            InputMode.AUTO -> prefs.stabilization
+        }
+        updatePreferences(prefs.copy(inputMode = mode, stabilization = newStab))
+    }
+
+    fun setStabilizationLevel(level: StabilizationLevel) {
+        val prefs = _uiState.value.preferences
+        updatePreferences(
+            prefs.copy(
+                stabilization = StabilizationConfig.fromLevel(level, prefs.stabilization.velocityWidthDynamics)
+            )
+        )
+    }
+
+    fun updateStabilizationConfig(transform: (StabilizationConfig) -> StabilizationConfig) {
+        val prefs = _uiState.value.preferences
+        val updated = transform(prefs.stabilization).copy(level = StabilizationLevel.CUSTOM)
+        updatePreferences(prefs.copy(stabilization = updated))
+    }
+
+    fun setHoldToSnapEnabled(enabled: Boolean) {
+        val prefs = _uiState.value.preferences
+        updatePreferences(prefs.copy(holdToSnapEnabled = enabled))
+    }
+
+    private fun updatePreferences(newPrefs: AppPreferences) {
+        _uiState.update { it.copy(preferences = newPrefs) }
+        viewModelScope.launch { repository.savePreferences(newPrefs) }
+    }
+
+    fun cycleWritingGuide() {
+        val entries = WritingGuideStyle.entries
+        val next = entries[(_uiState.value.writingGuideStyle.ordinal + 1) % entries.size]
+        _uiState.update { it.copy(writingGuideStyle = next) }
+        showBanner("補助ガイド: ${next.labelJa}")
+    }
+
+    // ---- Drawing, Erasing, Undo / Redo ----
+
+    fun addStroke(stroke: Stroke) {
+        mutateCurrentPage("ストローク追加") { page ->
+            page.copy(strokes = page.strokes + stroke)
+        }
+    }
+
+    fun eraseAt(pageX: Float, pageY: Float, radiusPt: Float, mode: EraserMode) {
+        val page = _uiState.value.currentPage ?: return
+        val newStrokes = mutableListOf<Stroke>()
+        var changed = false
+
+        for (stroke in page.strokes) {
+            if (LassoEngine.doesEraserHitStroke(stroke, pageX, pageY, radiusPt)) {
+                changed = true
+                if (mode == EraserMode.PARTIAL) {
+                    newStrokes.addAll(LassoEngine.eraseStrokePartially(stroke, pageX, pageY, radiusPt))
+                }
+            } else {
+                newStrokes.add(stroke)
+            }
+        }
+
+        if (changed) {
+            if (!eraseGestureRecordedUndo) {
+                recordUndoSnapshot("消しゴム")
+                eraseGestureRecordedUndo = true
+            }
+            replaceCurrentPage(page.copy(strokes = newStrokes), persist = false)
+        }
+    }
+
+    fun finishEraseGesture() {
+        if (eraseGestureRecordedUndo) {
+            eraseGestureRecordedUndo = false
+            persistCurrentNotebook()
+        }
+    }
+
+    fun undo() {
+        val state = _uiState.value
+        val page = state.currentPage ?: return
+        val currentSnap = PageSnapshot(state.currentPageIndex, page.strokes, page.images)
+        val prev = undoHistory.undo(currentSnap) ?: return
+        applySnapshot(prev)
+    }
+
+    fun redo() {
+        val state = _uiState.value
+        val page = state.currentPage ?: return
+        val currentSnap = PageSnapshot(state.currentPageIndex, page.strokes, page.images)
+        val next = undoHistory.redo(currentSnap) ?: return
+        applySnapshot(next)
+    }
+
+    private fun applySnapshot(snap: PageSnapshot) {
+        val nb = _uiState.value.currentNotebook ?: return
+        val idx = snap.pageIndex.coerceIn(nb.pages.indices)
+        val updatedPages = nb.pages.toMutableList()
+        updatedPages[idx] = updatedPages[idx].copy(strokes = snap.strokes, images = snap.images)
+        _uiState.update {
+            it.copy(
+                currentNotebook = nb.copy(pages = updatedPages),
+                currentPageIndex = idx,
+                lassoSelection = LassoSelection(),
+                canUndo = undoHistory.canUndo,
+                canRedo = undoHistory.canRedo
+            )
+        }
+        persistCurrentNotebook()
+    }
+
+    private fun recordUndoSnapshot(desc: String) {
+        val state = _uiState.value
+        val page = state.currentPage ?: return
+        undoHistory.recordBeforeChange(PageSnapshot(state.currentPageIndex, page.strokes, page.images, desc))
+    }
+
+    private fun mutateCurrentPage(desc: String, transform: (PageData) -> PageData) {
+        val page = _uiState.value.currentPage ?: return
+        recordUndoSnapshot(desc)
+        replaceCurrentPage(transform(page), persist = true)
+    }
+
+    private fun replaceCurrentPage(newPage: PageData, persist: Boolean) {
+        val state = _uiState.value
+        val nb = state.currentNotebook ?: return
+        val pages = nb.pages.toMutableList()
+        if (state.currentPageIndex !in pages.indices) return
+        pages[state.currentPageIndex] = newPage
+        _uiState.update {
+            it.copy(
+                currentNotebook = nb.copy(pages = pages),
+                canUndo = undoHistory.canUndo,
+                canRedo = undoHistory.canRedo
+            )
+        }
+        if (persist) persistCurrentNotebook()
+    }
+
+    private fun persistCurrentNotebook() {
+        val nb = _uiState.value.currentNotebook ?: return
+        viewModelScope.launch { repository.saveNotebook(nb) }
+    }
+
+    // ---- Lasso Operations ----
+
+    fun completeLassoPolygon(polygon: List<Pair<Float, Float>>) {
+        val page = _uiState.value.currentPage ?: return
+        val selection = LassoEngine.selectInPolygon(page, polygon)
+        _uiState.update { it.copy(lassoSelection = selection) }
+        if (!selection.isEmpty) {
+            val count = selection.strokeIds.size + selection.imageIds.size
+            showBanner("${count}件を選択しました（ドラッグで移動・スクショ可能）")
+        }
+    }
+
+    fun moveLassoSelection(dx: Float, dy: Float) {
+        val sel = _uiState.value.lassoSelection
+        if (sel.isEmpty) return
+        mutateCurrentPage("投げ縄移動") { page ->
+            val updatedStrokes = page.strokes.map { s ->
+                if (s.id in sel.strokeIds) s.translated(dx, dy) else s
+            }
+            val updatedImages = page.images.map { img ->
+                if (img.id in sel.imageIds) img.translated(dx, dy) else img
+            }
+            page.copy(strokes = updatedStrokes, images = updatedImages)
+        }
+        val page = _uiState.value.currentPage ?: return
+        val newBounds = LassoEngine.computeSelectionBounds(page, sel.strokeIds, sel.imageIds)
+        _uiState.update { it.copy(lassoSelection = sel.copy(bounds = newBounds)) }
+    }
+
+    fun duplicateLassoSelection() {
+        val sel = _uiState.value.lassoSelection
+        if (sel.isEmpty) return
+        val newStrokeIds = mutableSetOf<String>()
+        val newImageIds = mutableSetOf<String>()
+        mutateCurrentPage("複製") { page ->
+            val clonedStrokes = page.strokes.filter { it.id in sel.strokeIds }.map { s ->
+                val nid = UUID.randomUUID().toString()
+                newStrokeIds.add(nid)
+                s.copy(id = nid).translated(18f, 18f)
+            }
+            val clonedImages = page.images.filter { it.id in sel.imageIds }.map { img ->
+                val nid = UUID.randomUUID().toString()
+                newImageIds.add(nid)
+                img.copy(id = nid).translated(18f, 18f)
+            }
+            page.copy(strokes = page.strokes + clonedStrokes, images = page.images + clonedImages)
+        }
+        val page = _uiState.value.currentPage ?: return
+        val newBounds = LassoEngine.computeSelectionBounds(page, newStrokeIds, newImageIds)
+        _uiState.update { it.copy(lassoSelection = LassoSelection(newStrokeIds, newImageIds, newBounds)) }
+    }
+
+    fun deleteLassoSelection() {
+        val sel = _uiState.value.lassoSelection
+        if (sel.isEmpty) return
+        mutateCurrentPage("選択削除") { page ->
+            page.copy(
+                strokes = page.strokes.filterNot { it.id in sel.strokeIds },
+                images = page.images.filterNot { it.id in sel.imageIds }
+            )
+        }
+        _uiState.update { it.copy(lassoSelection = LassoSelection()) }
+    }
+
+    fun clearLassoSelection() {
+        _uiState.update { it.copy(lassoSelection = LassoSelection()) }
+    }
+
+    // ---- Image Paste / Insert ----
+
+    fun insertImageFromUri(uri: Uri) {
+        val nb = _uiState.value.currentNotebook ?: return
+        val page = _uiState.value.currentPage ?: return
+        viewModelScope.launch {
+            val imported = repository.importImageFromUri(nb.id, uri)
+            if (imported == null) {
+                showBanner("画像を読み込めませんでした")
+                return@launch
+            }
+            val (fileName, bmp) = imported
+            val maxW = page.widthPt * 0.55f
+            val aspect = bmp.height.toFloat() / max(1, bmp.width).toFloat()
+            val w = min(maxW, bmp.width.toFloat().coerceAtLeast(120f))
+            val h = (w * aspect).coerceAtMost(page.heightPt * 0.55f)
+            val pasted = PastedImage(
+                fileName = fileName,
+                x = (page.widthPt - w) * 0.5f,
+                y = (page.heightPt - h) * 0.3f,
+                width = w,
+                height = h
+            )
+            mutateCurrentPage("画像貼付") { p -> p.copy(images = p.images + pasted) }
+            // Auto-select pasted image with Lasso so user can immediately drag it into place!
+            _uiState.update {
+                it.copy(
+                    activeTool = ActiveTool.LASSO,
+                    lassoSelection = LassoSelection(
+                        imageIds = setOf(pasted.id),
+                        bounds = pasted.bounds().expanded(6f)
+                    )
+                )
+            }
+            showBanner("画像を貼り付けました（ドラッグで移動できます）")
+        }
+    }
+
+    fun pasteImageFromClipboard(): Boolean {
+        val clipboard = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = clipboard.primaryClip ?: return false
+        for (i in 0 until clip.itemCount) {
+            val uri = clip.getItemAt(i).uri
+            if (uri != null) {
+                insertImageFromUri(uri)
+                return true
+            }
+        }
+        return false
+    }
+
+    // ---- Zoom Writing Box ----
+
+    fun toggleZoomBox() {
+        val state = _uiState.value
+        val page = state.currentPage ?: return
+        val nextVisible = !state.isZoomBoxVisible
+        val rect = computeZoomRectForPreset(
+            pageWidth = page.widthPt,
+            pageHeight = page.heightPt,
+            preset = state.zoomBoxScalePreset,
+            left = state.zoomBoxTargetRect.left,
+            top = state.zoomBoxTargetRect.top
+        )
+        _uiState.update {
+            it.copy(
+                isZoomBoxVisible = nextVisible,
+                zoomBoxTargetRect = rect
+            )
+        }
+    }
+
+    fun toggleZoomBoxAutoAdvance() {
+        _uiState.update { it.copy(zoomBoxAutoAdvance = !it.zoomBoxAutoAdvance) }
+    }
+
+    fun cycleZoomBoxScale() {
+        val state = _uiState.value
+        val page = state.currentPage ?: return
+        val nextPreset = (state.zoomBoxScalePreset + 1) % 3
+        val rect = computeZoomRectForPreset(
+            pageWidth = page.widthPt,
+            pageHeight = page.heightPt,
+            preset = nextPreset,
+            left = state.zoomBoxTargetRect.left,
+            top = state.zoomBoxTargetRect.top
+        )
+        _uiState.update { it.copy(zoomBoxScalePreset = nextPreset, zoomBoxTargetRect = rect) }
+    }
+
+    fun updateZoomBoxTarget(rect: RectBounds) {
+        _uiState.update { it.copy(zoomBoxTargetRect = rect) }
+    }
+
+    fun stepZoomBoxRight() {
+        val state = _uiState.value
+        val page = state.currentPage ?: return
+        val zr = state.zoomBoxTargetRect
+        val step = zr.width * 0.62f
+        val margin = 24f
+        if (zr.right + step * 0.35f <= page.widthPt - margin) {
+            val newLeft = (zr.left + step).coerceAtMost(page.widthPt - zr.width)
+            _uiState.update { it.copy(zoomBoxTargetRect = RectBounds(newLeft, zr.top, newLeft + zr.width, zr.bottom)) }
+        } else {
+            stepZoomBoxNewLine()
+        }
+    }
+
+    fun stepZoomBoxLeft() {
+        val state = _uiState.value
+        val zr = state.zoomBoxTargetRect
+        val step = zr.width * 0.62f
+        val newLeft = (zr.left - step).coerceAtLeast(16f)
+        _uiState.update { it.copy(zoomBoxTargetRect = RectBounds(newLeft, zr.top, newLeft + zr.width, zr.bottom)) }
+    }
+
+    fun stepZoomBoxNewLine() {
+        val state = _uiState.value
+        val page = state.currentPage ?: return
+        val zr = state.zoomBoxTargetRect
+        val lineStep = (zr.height * 0.68f).coerceAtLeast(22f)
+        val newTop = (zr.top + lineStep).coerceAtMost(max(0f, page.heightPt - zr.height))
+        val newLeft = 24f
+        _uiState.update {
+            it.copy(zoomBoxTargetRect = RectBounds(newLeft, newTop, newLeft + zr.width, newTop + zr.height))
+        }
+    }
+
+    private fun computeZoomRectForPreset(
+        pageWidth: Float,
+        pageHeight: Float,
+        preset: Int,
+        left: Float,
+        top: Float
+    ): RectBounds {
+        val w = when (preset) {
+            0 -> min(pageWidth * 0.56f, 260f)
+            1 -> min(pageWidth * 0.42f, 195f)
+            else -> min(pageWidth * 0.30f, 145f)
+        }
+        val h = (w * 0.44f).coerceAtLeast(52f)
+        val clampedL = left.coerceIn(0f, max(0f, pageWidth - w))
+        val clampedT = top.coerceIn(0f, max(0f, pageHeight - h))
+        return RectBounds(clampedL, clampedT, clampedL + w, clampedT + h)
+    }
+
+    // ---- Export ----
+
+    fun exportNote(
+        format: ExportFormat,
+        scope: ExportScope,
+        action: ExportAction,
+        includePaperBackground: Boolean,
+        onResult: (ExportResult) -> Unit
+    ) {
+        val state = _uiState.value
+        val nb = state.currentNotebook ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true) }
+            val result = exportManager.export(
+                notebook = nb,
+                currentPageIndex = state.currentPageIndex,
+                format = format,
+                scope = scope,
+                action = action,
+                lassoSelection = if (scope == ExportScope.LASSO_SELECTION) state.lassoSelection else null,
+                includePaperBackground = includePaperBackground
+            )
+            _uiState.update { it.copy(isExporting = false) }
+            showBanner(result.message)
+            onResult(result)
+        }
+    }
+
+    fun showBanner(msg: String) {
+        _uiState.update { it.copy(statusBanner = msg) }
+    }
+
+    fun dismissBanner() {
+        _uiState.update { it.copy(statusBanner = null) }
+    }
+}
