@@ -502,6 +502,30 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(lassoSelection = sel.copy(bounds = newBounds)) }
     }
 
+    fun scaleLassoSelection(pivotX: Float, pivotY: Float, scale: Float) {
+        val sel = _uiState.value.lassoSelection
+        if (sel.isEmpty) return
+        val clamped = scale.coerceIn(0.25f, 4.0f)
+        if (kotlin.math.abs(clamped - 1f) < 0.01f) return
+        mutateCurrentPage("投げ縄リサイズ") { page ->
+            val updatedStrokes = page.strokes.map { s ->
+                if (s.id in sel.strokeIds) s.scaled(pivotX, pivotY, clamped) else s
+            }
+            val updatedImages = page.images.map { img ->
+                if (img.id in sel.imageIds) img.scaled(pivotX, pivotY, clamped) else img
+            }
+            page.copy(strokes = updatedStrokes, images = updatedImages)
+        }
+        val page = _uiState.value.currentPage ?: return
+        val newBounds = LassoEngine.computeSelectionBounds(page, sel.strokeIds, sel.imageIds)
+        _uiState.update { it.copy(lassoSelection = sel.copy(bounds = newBounds)) }
+    }
+
+    fun scaleLassoSelectionByFactor(factor: Float) {
+        val bounds = _uiState.value.lassoSelection.bounds ?: return
+        scaleLassoSelection(bounds.centerX, bounds.centerY, factor)
+    }
+
     fun duplicateLassoSelection() {
         val sel = _uiState.value.lassoSelection
         if (sel.isEmpty) return

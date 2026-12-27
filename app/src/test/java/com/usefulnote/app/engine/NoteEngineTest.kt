@@ -77,18 +77,81 @@ class NoteEngineTest {
     }
 
     @Test
-    fun shapeRecognizerSnapsSmoothCurve() {
-        // Arched open stroke (quadratic arc)
+    fun shapeRecognizerSnapsParabolaX2() {
+        // Arched open stroke (parabola y = -45*(1 - u^2))
         val pts = List(25) { i ->
-            val t = i / 24f
-            val x = 20f + 160f * t
-            val y = 120f - 45f * sin(Math.PI * t).toFloat()
+            val u = -1f + 2f * (i / 24f)
+            val x = 20f + 160f * (i / 24f)
+            val y = 120f - 45f * (1f - u * u)
             StrokePoint(x = x, y = y, width = 2.5f)
         }
         val shape = ShapeRecognizer.recognize(pts, 2.5f)
         assertNotNull(shape)
-        assertEquals(RecognizedShapeKind.CURVE, shape!!.kind)
+        assertEquals(RecognizedShapeKind.QUADRATIC, shape!!.kind)
         assertTrue(shape.points.size >= 20)
+    }
+
+    @Test
+    fun shapeRecognizerSnapsCubicX3() {
+        // Classic y = -x^3 S-shaped inflection curve (canvas y grows downward)
+        val pts = List(33) { i ->
+            val u = -1.0 + 2.0 * i / 32.0
+            val x = (40.0 + 180.0 * i / 32.0).toFloat()
+            val y = (150.0 - 55.0 * (u * u * u)).toFloat()
+            StrokePoint(x = x, y = y, width = 2.5f)
+        }
+        val shape = ShapeRecognizer.recognize(pts, 2.5f)
+        assertNotNull(shape)
+        assertEquals(RecognizedShapeKind.CUBIC, shape!!.kind)
+        assertTrue(shape.points.size >= 40)
+    }
+
+    @Test
+    fun shapeRecognizerSnapsSinWave() {
+        // Full 1.5-period sine wave starting at y = 0 crossing
+        val pts = List(45) { i ->
+            val t = i / 44.0
+            val x = (20.0 + 240.0 * t).toFloat()
+            val y = (150.0 - 40.0 * sin(3.0 * Math.PI * t)).toFloat()
+            StrokePoint(x = x, y = y, width = 2.5f)
+        }
+        val shape = ShapeRecognizer.recognize(pts, 2.5f)
+        assertNotNull(shape)
+        assertEquals(RecognizedShapeKind.SIN_WAVE, shape!!.kind)
+    }
+
+    @Test
+    fun shapeRecognizerSnapsCosWave() {
+        // Full 1.5-period cosine wave starting at peak
+        val pts = List(45) { i ->
+            val t = i / 44.0
+            val x = (20.0 + 240.0 * t).toFloat()
+            val y = (150.0 - 40.0 * cos(3.0 * Math.PI * t)).toFloat()
+            StrokePoint(x = x, y = y, width = 2.5f)
+        }
+        val shape = ShapeRecognizer.recognize(pts, 2.5f)
+        assertNotNull(shape)
+        assertEquals(RecognizedShapeKind.COS_WAVE, shape!!.kind)
+    }
+
+    @Test
+    fun lassoScalingResizesStrokesAndImages() {
+        val stroke = Stroke(
+            id = "s1",
+            penType = PenType.BALLPOINT,
+            colorArgb = 0xFF000000.toInt(),
+            baseWidth = 2f,
+            points = listOf(StrokePoint(40f, 40f, width = 2f), StrokePoint(60f, 60f, width = 2f))
+        )
+        val scaledStroke = stroke.scaled(cx = 50f, cy = 50f, scale = 2.0f)
+        assertEquals(30f, scaledStroke.points[0].x, 0.01f)
+        assertEquals(70f, scaledStroke.points[1].x, 0.01f)
+        assertEquals(4f, scaledStroke.baseWidth, 0.01f)
+
+        val img = PastedImage(id = "i1", fileName = "a.png", x = 40f, y = 40f, width = 20f, height = 20f)
+        val scaledImg = img.scaled(cx = 50f, cy = 50f, scale = 1.5f)
+        assertEquals(35f, scaledImg.x, 0.01f)
+        assertEquals(30f, scaledImg.width, 0.01f)
     }
 
     @Test

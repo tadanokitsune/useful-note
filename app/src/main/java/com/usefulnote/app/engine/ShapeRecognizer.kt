@@ -14,6 +14,10 @@ import kotlin.math.sqrt
 
 enum class RecognizedShapeKind(val labelJa: String) {
     LINE("直線"),
+    QUADRATIC("放物線 (x²)"),
+    CUBIC("3次曲線 (x³)"),
+    SIN_WAVE("sin曲線"),
+    COS_WAVE("cos曲線"),
     CURVE("曲線"),
     CIRCLE("円"),
     ELLIPSE("楕円"),
@@ -27,12 +31,16 @@ data class RecognizedShape(
     val startY: Float,
     val controlX: Float = 0f,
     val controlY: Float = 0f,
-    val baseWidth: Float = 2f
+    val baseWidth: Float = 2f,
+    val originalEndX: Float = 0f,
+    val originalEndY: Float = 0f,
+    val basePoints: List<StrokePoint> = points
 )
 
 /**
- * Recognizes geometric lines, smooth Bezier curves, circles/ellipses, and rectangles when the user
- * draws a stroke and holds their finger/stylus still for ~450ms.
+ * Recognizes geometric lines, mathematical curves (parabola x², cubic x³, sin, cos),
+ * smooth Bezier arcs, circles/ellipses, and rectangles when the user draws a stroke
+ * and holds their finger/stylus still for ~450ms.
  */
 object ShapeRecognizer {
 
@@ -52,59 +60,208 @@ object ShapeRecognizer {
             tryRecognizeClosedShape(rawPoints, baseWidth)?.let { return it }
         }
 
-        // 2. Open stroke: check straight line vs smooth quadratic Bezier curve
-        if (chordDist < 12f) return null
+        // 2. Open stroke: check straight line first
+        if (chordDist >= 12f) {
+            var maxDev = 0f
+            var maxDevIdx = rawPoints.size / 2
+            val ux = (last.x - first.x) / chordDist
+            val uy = (last.y - first.y) / chordDist
 
-        var maxDev = 0f
-        var maxDevSigned = 0f
-        var maxDevIdx = rawPoints.size / 2
-        val ux = (last.x - first.x) / chordDist
-        val uy = (last.y - first.y) / chordDist
-
-        for (i in 1 until rawPoints.size - 1) {
-            val px = rawPoints[i].x - first.x
-            val py = rawPoints[i].y - first.y
-            val cross = ux * py - uy * px // signed perpendicular distance
-            val d = abs(cross)
-            if (d > maxDev) {
-                maxDev = d
-                maxDevSigned = cross
-                maxDevIdx = i
+            for (i in 1 until rawPoints.size - 1) {
+                val px = rawPoints[i].x - first.x
+                val py = rawPoints[i].y - first.y
+                val d = abs(ux * py - uy * px)
+                if (d > maxDev) {
+                    maxDev = d
+                    maxDevIdx = i
+                }
             }
-        }
 
-        // Straight line threshold: deviation < 9% of chord (or < 7pt) and path isn't super wiggly
-        val linearity = chordDist / pathLen
-        if (maxDev < max(7f, chordDist * 0.09f) && linearity > 0.90f) {
-            val (snappedEndX, snappedEndY) = snapLineAngle(first.x, first.y, last.x, last.y)
-            val linePts = generateLinePoints(first.x, first.y, snappedEndX, snappedEndY, baseWidth)
+            val linearity = chordDist / pathLen
+            if (maxDev < max(6f, chordDist * 0.055f) && linearity > 0.90f) {
+                val (snappedEndX, snappedEndY) = snapLineAngle(first.x, first.y, last.x, last.y)
+                val linePts = generateLinePoints(first.x, first.y, snappedEndX, snappedEndY, baseWidth)
+                return RecognizedShape(
+                    kind = RecognizedShapeKind.LINE,
+                    points = linePts,
+                    startX = first.x,
+                    startY = first.y,
+                    baseWidth = baseWidth,
+                    originalEndX = snappedEndX,
+                    originalEndY = snappedEndY,
+                    basePoints = linePts
+                )
+            }
+
+            // 3. Try mathematical function curves (sin, cos, cubic x³, parabola x²) when stroke is mostly x-monotonic
+            tryRecognizeMathFunction(rawPoints, baseWidth)?.let { return it }
+
+            // 4. Fallback: smooth single-arch Quadratic Bezier curve (e.g. vertical or arbitrary arcs)
+            val midPt = rawPoints[maxDevIdx]
+            val ctrlX = 2f * midPt.x - 0.5f * (first.x + last.x)
+            val ctrlY = 2f * midPt.y - 0.5f * (first.y + last.y)
+            val curvePts = generateQuadBezierPoints(
+                first.x, first.y, ctrlX, ctrlY, last.x, last.y, baseWidth
+            )
             return RecognizedShape(
-                kind = RecognizedShapeKind.LINE,
-                points = linePts,
+                kind = RecognizedShapeKind.CURVE,
+                points = curvePts,
                 startX = first.x,
                 startY = first.y,
-                baseWidth = baseWidth
+                controlX = ctrlX,
+                controlY = ctrlY,
+                baseWidth = baseWidth,
+                originalEndX = last.x,
+                originalEndY = last.y,
+                basePoints = curvePts
             )
         }
 
-        // Smooth single-arch curve (Quadratic Bezier)
-        // Compute quadratic Bezier control point so curve passes through maxDev point at t=0.5:
-        // B(0.5) = 0.25*P0 + 0.5*C + 0.25*P2  =>  C = 2*M - 0.5*(P0 + P2)
-        val midPt = rawPoints[maxDevIdx]
-        val ctrlX = 2f * midPt.x - 0.5f * (first.x + last.x)
-        val ctrlY = 2f * midPt.y - 0.5f * (first.y + last.y)
+        // Try math function even if start and end happen to be vertically close
+        return tryRecognizeMathFunction(rawPoints, baseWidth)
+    }
 
-        val curvePts = generateQuadBezierPoints(
-            first.x, first.y, ctrlX, ctrlY, last.x, last.y, baseWidth
-        )
+    /**
+     * Fits mathematical curves y = f(x):
+     * - Parabola (x²): y = c0 + c1*u + c2*u²
+     * - Cubic (x³):    y = c0 + c1*u + c2*u² + c3*u³
+     * - Sine / Cosine: y = a*sin(ω*u) + b*cos(ω*u) + c
+     * Picks the best-fitting model with parsimony bias so simple curves stay simple and
+     * S-curves / waves snap cleanly to x³ / sin / cos.
+     */
+    private fun tryRecognizeMathFunction(rawPoints: List<StrokePoint>, baseWidth: Float): RecognizedShape? {
+        if (rawPoints.size < 8) return null
+
+        // Check x-monotonicity (allow small finger wobble backwards, require overall progression along X)
+        val xStart = rawPoints.first().x
+        val xEnd = rawPoints.last().x
+        val xSpan = abs(xEnd - xStart)
+        if (xSpan < 24f) return null
+
+        val dir = if (xEnd >= xStart) 1f else -1f
+        var monotonicSteps = 0
+        for (i in 1 until rawPoints.size) {
+            if ((rawPoints[i].x - rawPoints[i - 1].x) * dir >= -3.5f) {
+                monotonicSteps++
+            }
+        }
+        val monotonicRatio = monotonicSteps.toFloat() / (rawPoints.size - 1).toFloat()
+        if (monotonicRatio < 0.80f) return null
+
+        val minY = rawPoints.minOf { it.y }
+        val maxY = rawPoints.maxOf { it.y }
+        val ySpan = (maxY - minY).coerceAtLeast(1f)
+        if (ySpan < 8f) return null
+
+        val minX = min(xStart, xEnd)
+        val maxX = max(xStart, xEnd)
+        val rangeX = (maxX - minX).coerceAtLeast(1f)
+
+        // Normalize u in [-1, 1] for numerically stable polynomial fitting
+        val n = rawPoints.size
+        val us = DoubleArray(n) { i -> 2.0 * (rawPoints[i].x - minX) / rangeX - 1.0 }
+        val ys = DoubleArray(n) { i -> rawPoints[i].y.toDouble() }
+
+        // Fit Quadratic (degree 2)
+        val quadCoeffs = fitPolynomial(us, ys, degree = 2)
+        val quadRmse = quadCoeffs?.let { evalPolyRmse(us, ys, it) } ?: Double.POSITIVE_INFINITY
+
+        // Fit Cubic (degree 3)
+        val cubicCoeffs = fitPolynomial(us, ys, degree = 3)
+        val cubicRmse = cubicCoeffs?.let { evalPolyRmse(us, ys, it) } ?: Double.POSITIVE_INFINITY
+
+        // Fit Sinusoid: y = a*sin(w*u) + b*cos(w*u) + c, where u in [-1, 1] (span = 2)
+        val sinFit = fitSinusoid(us, ys)
+        val sinRmse = sinFit?.rmse ?: Double.POSITIVE_INFINITY
+
+        val normQuad = quadRmse / ySpan
+        val normCubic = cubicRmse / ySpan
+        val normSin = sinRmse / ySpan
+
+        // Count local extrema in smoothed y to help distinguish waves vs cubic vs parabola
+        val extremaCount = countSmoothedExtrema(ys)
+
+        val chosenKind: RecognizedShapeKind
+        val sampleCount = 72
+        val fittedPoints: List<StrokePoint>
+
+        // Decide best mathematical model:
+        // 1) Sin/Cos wins if it fits well AND (has >=2 extrema / >=0.85 full cycles OR clearly beats cubic)
+        val sinTotalCycles = sinFit?.let { (it.omega * 2.0) / (2.0 * PI) } ?: 0.0
+        val preferSin = sinFit != null &&
+            normSin < 0.14 &&
+            sinTotalCycles >= 0.72 &&
+            (
+                (extremaCount >= 2 && normSin < normCubic * 0.92) ||
+                    (sinTotalCycles >= 1.15 && normSin < normCubic * 1.05)
+                )
+
+        // 2) Cubic (x³) wins if it significantly improves over quadratic (inflection / S-shape)
+        val preferCubic = !preferSin &&
+            cubicCoeffs != null &&
+            normCubic < 0.13 &&
+            normCubic < normQuad * 0.68 &&
+            abs(cubicCoeffs[3]) > ySpan * 0.08
+
+        // 3) Quadratic (parabola x²) wins if it fits cleanly
+        val preferQuad = !preferSin && !preferCubic &&
+            quadCoeffs != null &&
+            normQuad < 0.12
+
+        when {
+            preferSin && sinFit != null -> {
+                // Distinguish sin vs cos by checking phase at the left endpoint (u = -1):
+                // y(u) = A * sin(omega * (u + 1) + phase0) + c
+                val u0 = -1.0
+                val sinAtStart = sinFit.a * sin(sinFit.omega * u0) + sinFit.b * cos(sinFit.omega * u0)
+                val amp = hypot(sinFit.a, sinFit.b).coerceAtLeast(1e-6)
+                val normalizedStart = abs(sinAtStart / amp) // ~0 for sin, ~1 for cos
+                chosenKind = if (normalizedStart > 0.58) RecognizedShapeKind.COS_WAVE else RecognizedShapeKind.SIN_WAVE
+
+                fittedPoints = List(sampleCount + 1) { i ->
+                    val frac = i.toDouble() / sampleCount
+                    val x = xStart + (xEnd - xStart) * frac
+                    val u = 2.0 * (x - minX) / rangeX - 1.0
+                    val y = sinFit.a * sin(sinFit.omega * u) + sinFit.b * cos(sinFit.omega * u) + sinFit.c
+                    StrokePoint(x = x.toFloat(), y = y.toFloat(), pressure = 0.5f, width = baseWidth)
+                }
+            }
+
+            preferCubic && cubicCoeffs != null -> {
+                chosenKind = RecognizedShapeKind.CUBIC
+                fittedPoints = List(sampleCount + 1) { i ->
+                    val frac = i.toDouble() / sampleCount
+                    val x = xStart + (xEnd - xStart) * frac
+                    val u = 2.0 * (x - minX) / rangeX - 1.0
+                    val y = evalPoly(cubicCoeffs, u)
+                    StrokePoint(x = x.toFloat(), y = y.toFloat(), pressure = 0.5f, width = baseWidth)
+                }
+            }
+
+            preferQuad && quadCoeffs != null -> {
+                chosenKind = RecognizedShapeKind.QUADRATIC
+                fittedPoints = List(sampleCount + 1) { i ->
+                    val frac = i.toDouble() / sampleCount
+                    val x = xStart + (xEnd - xStart) * frac
+                    val u = 2.0 * (x - minX) / rangeX - 1.0
+                    val y = evalPoly(quadCoeffs, u)
+                    StrokePoint(x = x.toFloat(), y = y.toFloat(), pressure = 0.5f, width = baseWidth)
+                }
+            }
+
+            else -> return null
+        }
+
+        val endPt = fittedPoints.last()
         return RecognizedShape(
-            kind = RecognizedShapeKind.CURVE,
-            points = curvePts,
-            startX = first.x,
-            startY = first.y,
-            controlX = ctrlX,
-            controlY = ctrlY,
-            baseWidth = baseWidth
+            kind = chosenKind,
+            points = fittedPoints,
+            startX = fittedPoints.first().x,
+            startY = fittedPoints.first().y,
+            baseWidth = baseWidth,
+            originalEndX = endPt.x,
+            originalEndY = endPt.y,
+            basePoints = fittedPoints
         )
     }
 
@@ -129,8 +286,204 @@ object ShapeRecognizer {
                     )
                 )
             }
+            RecognizedShapeKind.QUADRATIC,
+            RecognizedShapeKind.CUBIC,
+            RecognizedShapeKind.SIN_WAVE,
+            RecognizedShapeKind.COS_WAVE -> {
+                // Stretch/scale the snapped math curve from its start anchor toward the dragged finger
+                val origDx = (shape.originalEndX - shape.startX)
+                val scaleX = if (abs(origDx) > 10f) ((newEndX - shape.startX) / origDx).coerceIn(0.25f, 3.0f) else 1f
+                val dyShift = newEndY - shape.originalEndY
+                val stretched = shape.basePoints.mapIndexed { idx, p ->
+                    val frac = idx.toFloat() / max(1, shape.basePoints.lastIndex).toFloat()
+                    p.copy(
+                        x = shape.startX + (p.x - shape.startX) * scaleX,
+                        y = p.y + dyShift * frac
+                    )
+                }
+                shape.copy(points = stretched)
+            }
             else -> shape
         }
+    }
+
+    private data class SinusoidFit(
+        val a: Double,
+        val b: Double,
+        val c: Double,
+        val omega: Double,
+        val rmse: Double
+    )
+
+    private fun fitSinusoid(us: DoubleArray, ys: DoubleArray): SinusoidFit? {
+        var best: SinusoidFit? = null
+
+        // Coarse grid search: omega in [0.7*PI .. 5.5*PI] for u in [-1, 1] (0.7 to 5.5 half-waves)
+        val steps = 48
+        val minW = 0.70 * PI
+        val maxW = 5.50 * PI
+        for (k in 0..steps) {
+            val w = minW + (maxW - minW) * k / steps
+            val candidate = solveSinusoidForOmega(us, ys, w) ?: continue
+            if (best == null || candidate.rmse < best.rmse) {
+                best = candidate
+            }
+        }
+
+        // Local fine refinement around best omega
+        val centerW = best?.omega ?: return null
+        val stepSize = (maxW - minW) / steps
+        for (k in -8..8) {
+            val w = (centerW + stepSize * k / 8.0).coerceIn(minW, maxW)
+            val candidate = solveSinusoidForOmega(us, ys, w) ?: continue
+            if (candidate.rmse < best!!.rmse) {
+                best = candidate
+            }
+        }
+        return best
+    }
+
+    private fun solveSinusoidForOmega(us: DoubleArray, ys: DoubleArray, omega: Double): SinusoidFit? {
+        val m = Array(3) { DoubleArray(3) }
+        val rhs = DoubleArray(3)
+        for (i in us.indices) {
+            val s = sin(omega * us[i])
+            val c = cos(omega * us[i])
+            val y = ys[i]
+            m[0][0] += s * s
+            m[0][1] += s * c
+            m[0][2] += s
+            m[1][1] += c * c
+            m[1][2] += c
+            m[2][2] += 1.0
+            rhs[0] += s * y
+            rhs[1] += c * y
+            rhs[2] += y
+        }
+        m[1][0] = m[0][1]
+        m[2][0] = m[0][2]
+        m[2][1] = m[1][2]
+
+        val sol = solveLinearSystem(m, rhs) ?: return null
+        val a = sol[0]
+        val b = sol[1]
+        val c = sol[2]
+        var errSq = 0.0
+        for (i in us.indices) {
+            val pred = a * sin(omega * us[i]) + b * cos(omega * us[i]) + c
+            val d = pred - ys[i]
+            errSq += d * d
+        }
+        return SinusoidFit(a, b, c, omega, sqrt(errSq / us.size))
+    }
+
+    private fun fitPolynomial(us: DoubleArray, ys: DoubleArray, degree: Int): DoubleArray? {
+        val dim = degree + 1
+        val m = Array(dim) { DoubleArray(dim) }
+        val rhs = DoubleArray(dim)
+
+        val powCache = DoubleArray(2 * degree + 1)
+        for (i in us.indices) {
+            var p = 1.0
+            for (k in 0..2 * degree) {
+                powCache[k] = p
+                p *= us[i]
+            }
+            for (r in 0 until dim) {
+                rhs[r] += powCache[r] * ys[i]
+                for (c in 0 until dim) {
+                    m[r][c] += powCache[r + c]
+                }
+            }
+        }
+        return solveLinearSystem(m, rhs)
+    }
+
+    private fun evalPoly(coeffs: DoubleArray, u: Double): Double {
+        var acc = 0.0
+        var p = 1.0
+        for (c in coeffs) {
+            acc += c * p
+            p *= u
+        }
+        return acc
+    }
+
+    private fun evalPolyRmse(us: DoubleArray, ys: DoubleArray, coeffs: DoubleArray): Double {
+        var errSq = 0.0
+        for (i in us.indices) {
+            val d = evalPoly(coeffs, us[i]) - ys[i]
+            errSq += d * d
+        }
+        return sqrt(errSq / us.size)
+    }
+
+    /**
+     * Gaussian elimination with partial pivoting for small dense systems (3x3 / 4x4).
+     */
+    private fun solveLinearSystem(matrix: Array<DoubleArray>, rhs: DoubleArray): DoubleArray? {
+        val n = rhs.size
+        val a = Array(n) { r -> matrix[r].copyOf() }
+        val b = rhs.copyOf()
+
+        for (col in 0 until n) {
+            var pivot = col
+            for (row in col + 1 until n) {
+                if (abs(a[row][col]) > abs(a[pivot][col])) pivot = row
+            }
+            if (abs(a[pivot][col]) < 1e-9) return null
+            if (pivot != col) {
+                val tmpRow = a[col]; a[col] = a[pivot]; a[pivot] = tmpRow
+                val tmpVal = b[col]; b[col] = b[pivot]; b[pivot] = tmpVal
+            }
+            val diag = a[col][col]
+            for (row in col + 1 until n) {
+                val factor = a[row][col] / diag
+                for (k in col until n) {
+                    a[row][k] -= factor * a[col][k]
+                }
+                b[row] -= factor * b[col]
+            }
+        }
+
+        val x = DoubleArray(n)
+        for (row in n - 1 downTo 0) {
+            var sum = b[row]
+            for (k in row + 1 until n) {
+                sum -= a[row][k] * x[k]
+            }
+            x[row] = sum / a[row][row]
+        }
+        return x
+    }
+
+    private fun countSmoothedExtrema(ys: DoubleArray): Int {
+        if (ys.size < 7) return 0
+        // Simple 3-point moving average to ignore noise
+        val smooth = DoubleArray(ys.size) { i ->
+            val l = ys[max(0, i - 1)]
+            val m = ys[i]
+            val r = ys[min(ys.lastIndex, i + 1)]
+            (l + 2.0 * m + r) * 0.25
+        }
+        val minY = smooth.minOrNull() ?: 0.0
+        val maxY = smooth.maxOrNull() ?: 0.0
+        val threshold = (maxY - minY) * 0.06
+        var count = 0
+        var lastDir = 0
+        var lastVal = smooth[0]
+        for (i in 1 until smooth.size) {
+            val diff = smooth[i] - lastVal
+            if (abs(diff) >= threshold) {
+                val dir = if (diff > 0) 1 else -1
+                if (lastDir != 0 && dir != lastDir) {
+                    count++
+                }
+                lastDir = dir
+                lastVal = smooth[i]
+            }
+        }
+        return count
     }
 
     private fun tryRecognizeClosedShape(points: List<StrokePoint>, baseWidth: Float): RecognizedShape? {
@@ -153,7 +506,6 @@ object ShapeRecognizer {
         val rx = w * 0.5f
         val ry = h * 0.5f
 
-        // Compare error against ellipse vs rectangle
         var ellipseErrSum = 0f
         var rectErrSum = 0f
         for (p in points) {

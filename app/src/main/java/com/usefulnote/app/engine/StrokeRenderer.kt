@@ -42,6 +42,9 @@ object StrokeRenderer {
         selectedImageIds: Set<String> = emptySet(),
         selectionOffsetX: Float = 0f,
         selectionOffsetY: Float = 0f,
+        selectionScale: Float = 1f,
+        selectionPivotX: Float = 0f,
+        selectionPivotY: Float = 0f,
         includePaperBackground: Boolean = true
     ) {
         // 1. Paper background & templates (or PDF background)
@@ -54,33 +57,52 @@ object StrokeRenderer {
             drawWritingGuide(canvas, page.widthPt, page.heightPt, guideStyle, page.backgroundColor)
         }
 
+        val hasSelectionTransform = selectionScale != 1f || selectionOffsetX != 0f || selectionOffsetY != 0f
+
         // 3. Pasted images
         for (img in page.images) {
             val bmp = imageProvider(img.fileName) ?: continue
             val isSel = img.id in selectedImageIds
-            val dx = if (isSel) selectionOffsetX else 0f
-            val dy = if (isSel) selectionOffsetY else 0f
-            val dst = RectF(img.x + dx, img.y + dy, img.x + img.width + dx, img.y + img.height + dy)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawBitmap(bmp, null, dst, paint)
+            if (isSel && hasSelectionTransform) {
+                canvas.save()
+                canvas.translate(selectionOffsetX, selectionOffsetY)
+                canvas.scale(selectionScale, selectionScale, selectionPivotX, selectionPivotY)
+                canvas.drawBitmap(bmp, null, RectF(img.x, img.y, img.x + img.width, img.y + img.height), paint)
+                canvas.restore()
+            } else {
+                canvas.drawBitmap(bmp, null, RectF(img.x, img.y, img.x + img.width, img.y + img.height), paint)
+            }
         }
 
         // 4. Highlighters first (so black ink stays crisp on top)
         for (stroke in page.strokes) {
             if (stroke.penType != PenType.HIGHLIGHTER) continue
             val isSel = stroke.id in selectedStrokeIds
-            val dx = if (isSel) selectionOffsetX else 0f
-            val dy = if (isSel) selectionOffsetY else 0f
-            drawStroke(canvas, stroke, dx, dy, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
+            if (isSel && hasSelectionTransform) {
+                canvas.save()
+                canvas.translate(selectionOffsetX, selectionOffsetY)
+                canvas.scale(selectionScale, selectionScale, selectionPivotX, selectionPivotY)
+                drawStroke(canvas, stroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
+                canvas.restore()
+            } else {
+                drawStroke(canvas, stroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
+            }
         }
 
         // 5. All ink strokes
         for (stroke in page.strokes) {
             if (stroke.penType == PenType.HIGHLIGHTER) continue
             val isSel = stroke.id in selectedStrokeIds
-            val dx = if (isSel) selectionOffsetX else 0f
-            val dy = if (isSel) selectionOffsetY else 0f
-            drawStroke(canvas, stroke, dx, dy, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
+            if (isSel && hasSelectionTransform) {
+                canvas.save()
+                canvas.translate(selectionOffsetX, selectionOffsetY)
+                canvas.scale(selectionScale, selectionScale, selectionPivotX, selectionPivotY)
+                drawStroke(canvas, stroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
+                canvas.restore()
+            } else {
+                drawStroke(canvas, stroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
+            }
         }
 
         // 6. Currently active (in-progress) stroke

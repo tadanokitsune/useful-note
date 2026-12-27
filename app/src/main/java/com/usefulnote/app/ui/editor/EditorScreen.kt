@@ -113,6 +113,8 @@ fun EditorScreen(
     onEraseFinished: () -> Unit,
     onLassoCompleted: (List<Pair<Float, Float>>) -> Unit,
     onSelectionMoved: (Float, Float) -> Unit,
+    onSelectionScaled: (Float, Float, Float) -> Unit,
+    onQuickScaleSelection: (Float) -> Unit,
     onSelectionCleared: () -> Unit,
     onDuplicateSelection: () -> Unit,
     onDeleteSelection: () -> Unit,
@@ -148,6 +150,8 @@ fun EditorScreen(
             override fun onEraseGestureFinished() = onEraseFinished()
             override fun onLassoCompleted(polygon: List<Pair<Float, Float>>) = onLassoCompleted(polygon)
             override fun onSelectionMoved(dx: Float, dy: Float) = onSelectionMoved(dx, dy)
+            override fun onSelectionScaled(pivotX: Float, pivotY: Float, scale: Float) =
+                onSelectionScaled(pivotX, pivotY, scale)
             override fun onSelectionCleared() = onSelectionCleared()
             override fun onShapeSnappedFeedback(labelJa: String) = onShapeSnappedFeedback("${labelJa}に補正しました")
             override fun onZoomTargetMoved(newRect: RectBounds) = onZoomTargetMoved(newRect)
@@ -477,10 +481,22 @@ fun EditorScreen(
                         shadowElevation = 8.dp
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
+                            IconButton(
+                                onClick = { onQuickScaleSelection(0.85f) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Text("−", style = MaterialTheme.typography.titleMedium)
+                            }
+                            IconButton(
+                                onClick = { onQuickScaleSelection(1.18f) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Text("＋", style = MaterialTheme.typography.titleMedium)
+                            }
                             TextButton(
                                 onClick = {
                                     exportInitialScope = ExportScope.LASSO_SELECTION

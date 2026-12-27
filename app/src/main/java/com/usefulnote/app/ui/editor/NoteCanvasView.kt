@@ -40,6 +40,7 @@ interface NoteCanvasCallbacks {
     fun onEraseGestureFinished()
     fun onLassoCompleted(polygon: List<Pair<Float, Float>>)
     fun onSelectionMoved(dx: Float, dy: Float)
+    fun onSelectionScaled(pivotX: Float, pivotY: Float, scale: Float)
     fun onSelectionCleared()
     fun onShapeSnappedFeedback(labelJa: String)
     fun onZoomTargetMoved(newRect: RectBounds)
@@ -92,6 +93,8 @@ class NoteCanvasView(context: Context) : View(context) {
             field = value
             selectionDragOffsetX = 0f
             selectionDragOffsetY = 0f
+            selectionScale = 1f
+            isResizingSelection = false
             invalidate()
         }
 
@@ -126,10 +129,15 @@ class NoteCanvasView(context: Context) : View(context) {
     private val lassoPolygon = mutableListOf<Pair<Float, Float>>()
     private var isDraggingLassoPolygon = false
     private var isDraggingSelection = false
+    private var isResizingSelection = false
     private var selectionDragStartX = 0f
     private var selectionDragStartY = 0f
     private var selectionDragOffsetX = 0f
     private var selectionDragOffsetY = 0f
+    private var selectionScale = 1f
+    private var selectionPivotX = 0f
+    private var selectionPivotY = 0f
+    private var resizeStartDist = 1f
 
     // Zoom target box drag state
     private var isDraggingZoomTarget = false
@@ -178,6 +186,27 @@ class NoteCanvasView(context: Context) : View(context) {
     private val lassoFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x1A2563EB
         style = Paint.Style.FILL
+    }
+    private val handleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        style = Paint.Style.FILL
+    }
+    private val handleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF2563EB.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2.2f
+    }
+    private val handleAccentFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF2563EB.toInt()
+        style = Paint.Style.FILL
+    }
+    private val scaleBadgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xDD1E293B.toInt()
+        style = Paint.Style.FILL
+    }
+    private val scaleBadgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        textAlign = Paint.Align.CENTER
     }
     private val zoomTargetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF2563EB.toInt()
@@ -250,6 +279,9 @@ class NoteCanvasView(context: Context) : View(context) {
             selectedImageIds = lassoSelection.imageIds,
             selectionOffsetX = selectionDragOffsetX,
             selectionOffsetY = selectionDragOffsetY,
+            selectionScale = selectionScale,
+            selectionPivotX = selectionPivotX,
+            selectionPivotY = selectionPivotY,
             includePaperBackground = true
         )
         canvas.restore()
@@ -270,17 +302,60 @@ class NoteCanvasView(context: Context) : View(context) {
             canvas.drawPath(lp, lassoPaint)
         }
 
-        // Current lasso selection bounding box
+        // Current lasso selection bounding box + 4 corner resize handles
         lassoSelection.bounds?.let { b ->
-            val rect = RectF(
-                b.left + selectionDragOffsetX,
-                b.top + selectionDragOffsetY,
-                b.right + selectionDragOffsetX,
-                b.bottom + selectionDragOffsetY
-            )
+            val rect = if (isResizingSelection) {
+                RectF(
+                    selectionPivotX + (b.left - selectionPivotX) * selectionScale,
+                    selectionPivotY + (b.top - selectionPivotY) * selectionScale,
+                    selectionPivotX + (b.right - selectionPivotX) * selectionScale,
+                    selectionPivotY + (b.bottom - selectionPivotY) * selectionScale
+                )
+            } else {
+                RectF(
+                    b.left + selectionDragOffsetX,
+                    b.top + selectionDragOffsetY,
+                    b.right + selectionDragOffsetX,
+                    b.bottom + selectionDragOffsetY
+                )
+            }
             lassoPaint.strokeWidth = 1.8f / zoomScale
             canvas.drawRect(rect, lassoFillPaint)
             canvas.drawRect(rect, lassoPaint)
+
+            val handleR = (8.5f / zoomScale).coerceIn(3f, 16f)
+            handleStrokePaint.strokeWidth = 2f / zoomScale
+            val corners = listOf(
+                rect.left to rect.top,
+                rect.right to rect.top,
+                rect.left to rect.bottom,
+                rect.right to rect.bottom
+            )
+            corners.forEachIndexed { idx, (cx, cy) ->
+                if (idx == 3) {
+                    canvas.drawCircle(cx, cy, handleR * 1.15f, handleAccentFillPaint)
+                    canvas.drawCircle(cx, cy, handleR * 0.52f, handleFillPaint)
+                } else {
+                    canvas.drawCircle(cx, cy, handleR, handleFillPaint)
+                    canvas.drawCircle(cx, cy, handleR, handleStrokePaint)
+                }
+            }
+
+            if (isResizingSelection) {
+                val label = "${(selectionScale * 100).toInt()}%"
+                scaleBadgeTextPaint.textSize = (13f / zoomScale).coerceIn(6f, 22f)
+                val bw = (48f / zoomScale)
+                val bh = (22f / zoomScale)
+                val bx = rect.centerX()
+                val by = rect.top - bh * 0.8f
+                canvas.drawRoundRect(
+                    RectF(bx - bw * 0.5f, by - bh * 0.5f, bx + bw * 0.5f, by + bh * 0.5f),
+                    bh * 0.4f,
+                    bh * 0.4f,
+                    scaleBadgeBgPaint
+                )
+                canvas.drawText(label, bx, by + scaleBadgeTextPaint.textSize * 0.35f, scaleBadgeTextPaint)
+            }
         }
 
         // Zoom Writing Box target frame indicator on the page
@@ -292,6 +367,17 @@ class NoteCanvasView(context: Context) : View(context) {
         }
 
         canvas.restore()
+    }
+
+    private fun isNearAnyCornerHandle(px: Float, py: Float, b: RectBounds): Boolean {
+        val hitRadius = (24f / zoomScale).coerceIn(10f, 36f)
+        val corners = listOf(
+            b.left to b.top,
+            b.right to b.top,
+            b.left to b.bottom,
+            b.right to b.bottom
+        )
+        return corners.any { (cx, cy) -> hypot(px - cx, py - cy) <= hitRadius }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -368,7 +454,13 @@ class NoteCanvasView(context: Context) : View(context) {
                     }
                     ActiveTool.LASSO -> {
                         val bounds = lassoSelection.bounds
-                        if (!lassoSelection.isEmpty && bounds != null && bounds.contains(px, py)) {
+                        if (!lassoSelection.isEmpty && bounds != null && isNearAnyCornerHandle(px, py, bounds)) {
+                            isResizingSelection = true
+                            selectionPivotX = bounds.centerX
+                            selectionPivotY = bounds.centerY
+                            resizeStartDist = hypot(px - selectionPivotX, py - selectionPivotY).coerceAtLeast(8f)
+                            selectionScale = 1f
+                        } else if (!lassoSelection.isEmpty && bounds != null && bounds.contains(px, py)) {
                             isDraggingSelection = true
                             selectionDragStartX = px
                             selectionDragStartY = py
@@ -411,6 +503,11 @@ class NoteCanvasView(context: Context) : View(context) {
                         }
                         callbacks?.onEraseAt(px, py, eraserRadiusPt, eraserMode)
                     }
+                    isResizingSelection -> {
+                        val curDist = hypot(px - selectionPivotX, py - selectionPivotY).coerceAtLeast(4f)
+                        selectionScale = (curDist / resizeStartDist).coerceIn(0.25f, 4.0f)
+                        invalidate()
+                    }
                     isDraggingSelection -> {
                         selectionDragOffsetX = px - selectionDragStartX
                         selectionDragOffsetY = py - selectionDragStartY
@@ -438,6 +535,15 @@ class NoteCanvasView(context: Context) : View(context) {
                 if (isErasing) {
                     isErasing = false
                     callbacks?.onEraseGestureFinished()
+                }
+                if (isResizingSelection) {
+                    isResizingSelection = false
+                    val committedScale = selectionScale
+                    selectionScale = 1f
+                    if (kotlin.math.abs(committedScale - 1f) > 0.015f) {
+                        callbacks?.onSelectionScaled(selectionPivotX, selectionPivotY, committedScale)
+                    }
+                    invalidate()
                 }
                 if (isDraggingSelection) {
                     isDraggingSelection = false

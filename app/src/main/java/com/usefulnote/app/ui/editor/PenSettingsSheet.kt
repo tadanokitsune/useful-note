@@ -299,9 +299,9 @@ fun PenSettingsSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("図形自動補正（長押しスナップ）", style = MaterialTheme.typography.bodyMedium)
+                        Text("図形・数式曲線 自動補正（長押し）", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "線を描いて少し止めると直線・滑らかな曲線・円に変換",
+                            "線を描いて少し止めると直線・放物線・x³・sin・cos・円に変換",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -104,6 +104,8 @@ class MainActivity : ComponentActivity() {
                         onEraseFinished = { viewModel.finishEraseGesture() },
                         onLassoCompleted = { viewModel.completeLassoPolygon(it) },
                         onSelectionMoved = { dx, dy -> viewModel.moveLassoSelection(dx, dy) },
+                        onSelectionScaled = { px, py, s -> viewModel.scaleLassoSelection(px, py, s) },
+                        onQuickScaleSelection = { factor -> viewModel.scaleLassoSelectionByFactor(factor) },
                         onSelectionCleared = { viewModel.clearLassoSelection() },
                         onDuplicateSelection = { viewModel.duplicateLassoSelection() },
                         onDeleteSelection = { viewModel.deleteLassoSelection() },
