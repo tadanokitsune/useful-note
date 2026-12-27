@@ -90,20 +90,35 @@ class ExportManager(
 
                 ExportFormat.JPEG, ExportFormat.PNG -> {
                     val page = notebook.pages[currentPageIndex.coerceIn(notebook.pages.indices)]
-                    val pdfBg = page.pdfFileName?.let { fn ->
-                        page.pdfPageIndex?.let { idx -> pdfImporter.renderPdfPage(notebook.id, fn, idx, 3.0f) }
-                    }
                     val bitmap = if (scope == ExportScope.LASSO_SELECTION && lassoSelection != null && !lassoSelection.isEmpty) {
+                        val pdfFn = page.pdfFileName
+                        val pdfIdx = page.pdfPageIndex
+                        val pdfCropRenderer: ((com.usefulnote.app.model.RectBounds, Int, Int) -> Bitmap?)? =
+                            if (pdfFn != null && pdfIdx != null) {
+                                { rect, w, h -> pdfImporter.renderPdfCropSync(notebook.id, pdfFn, pdfIdx, rect, w, h) }
+                            } else {
+                                null
+                            }
                         LassoEngine.captureSelectionBitmap(
                             page = page,
                             selection = lassoSelection,
-                            pdfBackground = pdfBg,
+                            pdfBackground = null,
                             imageProvider = { repository.getImageBitmapSync(notebook.id, it) },
                             includePaperBackground = includePaperBackground || format == ExportFormat.JPEG,
-                            scaleFactor = 3.0f
+                            scaleFactor = null,
+                            pdfCropRenderer = pdfCropRenderer
                         ) ?: error("選択範囲の画像を作成できませんでした")
                     } else {
-                        renderPageBitmap(notebook.id, page, pdfBg, scaleFactor = 3.0f, includePaperBackground = includePaperBackground || format == ExportFormat.JPEG)
+                        val pdfBg = page.pdfFileName?.let { fn ->
+                            page.pdfPageIndex?.let { idx -> pdfImporter.renderPdfPage(notebook.id, fn, idx, 4.0f) }
+                        }
+                        renderPageBitmap(
+                            notebookId = notebook.id,
+                            page = page,
+                            pdfBackground = pdfBg,
+                            scaleFactor = 4.0f,
+                            includePaperBackground = includePaperBackground || format == ExportFormat.JPEG
+                        )
                     }
 
                     FileOutputStream(tempFile).use { fos ->
@@ -112,7 +127,7 @@ class ExportManager(
                         } else {
                             Bitmap.CompressFormat.PNG
                         }
-                        bitmap.compress(compressFormat, 95, fos)
+                        bitmap.compress(compressFormat, 98, fos)
                     }
                     bitmap.recycle()
                 }

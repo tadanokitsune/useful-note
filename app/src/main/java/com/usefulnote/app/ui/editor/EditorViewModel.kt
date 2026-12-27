@@ -563,7 +563,11 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(lassoSelection = selection) }
         if (!selection.isEmpty) {
             val count = selection.strokeIds.size + selection.imageIds.size
-            showBanner("${count}件を選択しました（ドラッグで移動・角で拡大縮小）")
+            if (count > 0) {
+                showBanner("${count}件を選択しました（移動・拡大縮小・スクショ可）")
+            } else {
+                showBanner("範囲を選択しました（PDF/背景を含めて高画質スクショ可）")
+            }
         }
     }
 
@@ -573,25 +577,36 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(lassoSelection = selection) }
         if (!selection.isEmpty) {
             val count = selection.strokeIds.size + selection.imageIds.size
-            showBanner("${count}件を選択しました（ドラッグで移動・角で拡大縮小）")
+            if (count > 0) {
+                showBanner("${count}件を選択しました（移動・拡大縮小・スクショ可）")
+            } else {
+                showBanner("範囲を選択しました（PDF/背景を含めて高画質スクショ可）")
+            }
         }
     }
 
     fun moveLassoSelection(dx: Float, dy: Float) {
         val sel = _uiState.value.lassoSelection
         if (sel.isEmpty) return
-        mutateCurrentPage("投げ縄移動") { page ->
-            val updatedStrokes = page.strokes.map { s ->
-                if (s.id in sel.strokeIds) s.translated(dx, dy) else s
-            }
-            val updatedImages = page.images.map { img ->
-                if (img.id in sel.imageIds) img.translated(dx, dy) else img
-            }
-            page.copy(strokes = updatedStrokes, images = updatedImages)
+        val shiftedRegion = sel.regionBounds?.let { r ->
+            RectBounds(r.left + dx, r.top + dy, r.right + dx, r.bottom + dy)
         }
-        val page = _uiState.value.currentPage ?: return
-        val newBounds = LassoEngine.computeSelectionBounds(page, sel.strokeIds, sel.imageIds)
-        _uiState.update { it.copy(lassoSelection = sel.copy(bounds = newBounds)) }
+        if (sel.hasElements) {
+            mutateCurrentPage("投げ縄移動") { page ->
+                val updatedStrokes = page.strokes.map { s ->
+                    if (s.id in sel.strokeIds) s.translated(dx, dy) else s
+                }
+                val updatedImages = page.images.map { img ->
+                    if (img.id in sel.imageIds) img.translated(dx, dy) else img
+                }
+                page.copy(strokes = updatedStrokes, images = updatedImages)
+            }
+            val page = _uiState.value.currentPage ?: return
+            val newBounds = LassoEngine.computeSelectionBounds(page, sel.strokeIds, sel.imageIds)
+            _uiState.update { it.copy(lassoSelection = sel.copy(bounds = newBounds, regionBounds = shiftedRegion)) }
+        } else if (shiftedRegion != null) {
+            _uiState.update { it.copy(lassoSelection = sel.copy(bounds = shiftedRegion, regionBounds = shiftedRegion)) }
+        }
     }
 
     fun scaleLassoSelection(pivotX: Float, pivotY: Float, scale: Float) {
@@ -599,18 +614,30 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         if (sel.isEmpty) return
         val clamped = scale.coerceIn(0.25f, 4.0f)
         if (kotlin.math.abs(clamped - 1f) < 0.01f) return
-        mutateCurrentPage("投げ縄リサイズ") { page ->
-            val updatedStrokes = page.strokes.map { s ->
-                if (s.id in sel.strokeIds) s.scaled(pivotX, pivotY, clamped) else s
-            }
-            val updatedImages = page.images.map { img ->
-                if (img.id in sel.imageIds) img.scaled(pivotX, pivotY, clamped) else img
-            }
-            page.copy(strokes = updatedStrokes, images = updatedImages)
+        val scaledRegion = sel.regionBounds?.let { r ->
+            RectBounds(
+                left = pivotX + (r.left - pivotX) * clamped,
+                top = pivotY + (r.top - pivotY) * clamped,
+                right = pivotX + (r.right - pivotX) * clamped,
+                bottom = pivotY + (r.bottom - pivotY) * clamped
+            )
         }
-        val page = _uiState.value.currentPage ?: return
-        val newBounds = LassoEngine.computeSelectionBounds(page, sel.strokeIds, sel.imageIds)
-        _uiState.update { it.copy(lassoSelection = sel.copy(bounds = newBounds)) }
+        if (sel.hasElements) {
+            mutateCurrentPage("投げ縄リサイズ") { page ->
+                val updatedStrokes = page.strokes.map { s ->
+                    if (s.id in sel.strokeIds) s.scaled(pivotX, pivotY, clamped) else s
+                }
+                val updatedImages = page.images.map { img ->
+                    if (img.id in sel.imageIds) img.scaled(pivotX, pivotY, clamped) else img
+                }
+                page.copy(strokes = updatedStrokes, images = updatedImages)
+            }
+            val page = _uiState.value.currentPage ?: return
+            val newBounds = LassoEngine.computeSelectionBounds(page, sel.strokeIds, sel.imageIds)
+            _uiState.update { it.copy(lassoSelection = sel.copy(bounds = newBounds, regionBounds = scaledRegion)) }
+        } else if (scaledRegion != null) {
+            _uiState.update { it.copy(lassoSelection = sel.copy(bounds = scaledRegion, regionBounds = scaledRegion)) }
+        }
     }
 
     fun scaleLassoSelectionByFactor(factor: Float) {

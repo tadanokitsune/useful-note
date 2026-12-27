@@ -551,7 +551,7 @@ fun EditorScreen(
                             TextButton(
                                 onClick = {
                                     exportInitialScope = ExportScope.LASSO_SELECTION
-                                    exportInitialFormat = ExportFormat.JPEG
+                                    exportInitialFormat = ExportFormat.PNG
                                     showExportDialog = true
                                 }
                             ) {
@@ -559,15 +559,17 @@ fun EditorScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text("スクショ")
                             }
-                            TextButton(onClick = onDuplicateSelection) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("複製")
-                            }
-                            TextButton(onClick = onDeleteSelection) {
-                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("削除")
+                            if (state.lassoSelection.hasElements) {
+                                TextButton(onClick = onDuplicateSelection) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("複製")
+                                }
+                                TextButton(onClick = onDeleteSelection) {
+                                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("削除")
+                                }
                             }
                             IconButton(onClick = onSelectionCleared, modifier = Modifier.size(34.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "選択解除", modifier = Modifier.size(18.dp))

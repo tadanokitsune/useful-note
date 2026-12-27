@@ -199,6 +199,16 @@ class NoteEngineTest {
         assertTrue("s1" in rectSel.strokeIds)
         assertFalse("s2" in rectSel.strokeIds)
         assertTrue("img1" in rectSel.imageIds)
+
+        // PDF/background-only region with no handwritten strokes should still be selectable for screenshot
+        val emptyPage = PageData()
+        val pdfRegionSel = LassoEngine.selectInRect(
+            emptyPage,
+            com.usefulnote.app.model.RectBounds(30f, 40f, 220f, 180f)
+        )
+        assertFalse(pdfRegionSel.isEmpty)
+        assertFalse(pdfRegionSel.hasElements)
+        assertNotNull(pdfRegionSel.screenshotBounds)
     }
 
     @Test

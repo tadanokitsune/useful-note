@@ -109,6 +109,46 @@ class PdfImporter(
         }.getOrNull()
     }
 
+    /**
+     * Renders a specific cropped region of a PDF page directly at ultra-high resolution
+     * using RENDER_MODE_FOR_PRINT so PDF text and diagrams stay razor-sharp in screenshots.
+     */
+    fun renderPdfCropSync(
+        notebookId: String,
+        pdfFileName: String,
+        pageIndex: Int,
+        cropRectPt: com.usefulnote.app.model.RectBounds,
+        outWidthPx: Int,
+        outHeightPx: Int
+    ): Bitmap? {
+        val file = repository.pdfFile(notebookId, pdfFileName)
+        if (!file.exists()) return null
+
+        return runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    if (pageIndex !in 0 until renderer.pageCount) return null
+                    renderer.openPage(pageIndex).use { page ->
+                        val bmp = Bitmap.createBitmap(
+                            outWidthPx.coerceIn(32, 4096),
+                            outHeightPx.coerceIn(32, 4096),
+                            Bitmap.Config.ARGB_8888
+                        )
+                        bmp.eraseColor(Color.WHITE)
+                        val scaleX = bmp.width.toFloat() / cropRectPt.width.coerceAtLeast(1f)
+                        val scaleY = bmp.height.toFloat() / cropRectPt.height.coerceAtLeast(1f)
+                        val matrix = android.graphics.Matrix().apply {
+                            postTranslate(-cropRectPt.left, -cropRectPt.top)
+                            postScale(scaleX, scaleY)
+                        }
+                        page.render(bmp, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        bmp
+                    }
+                }
+            }
+        }.getOrNull()
+    }
+
     private fun queryDisplayName(uri: Uri): String? {
         return runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)

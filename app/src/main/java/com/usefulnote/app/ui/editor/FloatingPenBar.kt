@@ -113,14 +113,43 @@ fun FloatingPenBar(
         tonalElevation = 6.dp,
         shadowElevation = 8.dp
     ) {
-        val dragModifier = Modifier.pointerInput(containerSize, barSize) {
-            detectDragGestures { change, dragAmount ->
-                change.consume()
-                val mx = (containerSize.width - barSize.width).coerceAtLeast(0).toFloat()
-                val my = (containerSize.height - barSize.height).coerceAtLeast(0).toFloat()
-                offsetX = (offsetX + dragAmount.x).coerceIn(0f, mx)
-                offsetY = (offsetY + dragAmount.y).coerceIn(0f, my)
-            }
+        val dragModifier = Modifier.pointerInput(containerSize, barSize, isVertical) {
+            detectDragGestures(
+                onDrag = { change, dragAmount ->
+                    change.consume()
+                    val cw = containerSize.width.toFloat().coerceAtLeast(1f)
+                    val ch = containerSize.height.toFloat().coerceAtLeast(1f)
+                    val mx = (containerSize.width - barSize.width).coerceAtLeast(0).toFloat()
+                    val my = (containerSize.height - barSize.height).coerceAtLeast(0).toFloat()
+                    val newX = (offsetX + dragAmount.x).coerceIn(0f, mx)
+                    val newY = (offsetY + dragAmount.y).coerceIn(0f, my)
+                    offsetX = newX
+                    offsetY = newY
+
+                    // GoodNotes-style auto orientation: switch to vertical near left/right edges,
+                    // switch back to horizontal when dragged into the center zone
+                    val centerX = newX + barSize.width * 0.5f
+                    if (!isVertical && (centerX < cw * 0.18f || centerX > cw * 0.82f)) {
+                        isVertical = true
+                        offsetX = if (centerX < cw * 0.5f) 8f else (cw - 56f).coerceAtLeast(0f)
+                        offsetY = newY.coerceIn(0f, (ch - 260f).coerceAtLeast(0f))
+                    } else if (isVertical && centerX in (cw * 0.26f)..(cw * 0.74f)) {
+                        isVertical = false
+                    }
+                },
+                onDragEnd = {
+                    val cw = containerSize.width.toFloat().coerceAtLeast(1f)
+                    val centerX = offsetX + barSize.width * 0.5f
+                    if (isVertical) {
+                        // Snap cleanly to the nearest side edge when vertical
+                        offsetX = if (centerX < cw * 0.5f) {
+                            8f
+                        } else {
+                            (containerSize.width - barSize.width - 8).coerceAtLeast(0).toFloat()
+                        }
+                    }
+                }
+            )
         }
 
         if (!isVertical) {

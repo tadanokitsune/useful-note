@@ -16,14 +16,22 @@ import kotlin.math.min
 data class LassoSelection(
     val strokeIds: Set<String> = emptySet(),
     val imageIds: Set<String> = emptySet(),
-    val bounds: RectBounds? = null
+    val bounds: RectBounds? = null,
+    val regionBounds: RectBounds? = null
 ) {
-    val isEmpty: Boolean get() = strokeIds.isEmpty() && imageIds.isEmpty()
+    val hasElements: Boolean get() = strokeIds.isNotEmpty() || imageIds.isNotEmpty()
+    val isEmpty: Boolean get() = !hasElements && regionBounds == null
+    val screenshotBounds: RectBounds?
+        get() = when {
+            regionBounds != null && bounds != null -> regionBounds.union(bounds)
+            regionBounds != null -> regionBounds
+            else -> bounds
+        }
 }
 
 /**
- * Handles lasso polygon hit-testing, eraser hit-testing (whole stroke & partial split),
- * and high-resolution cropped screenshot capture of the selected area.
+ * Handles lasso polygon/rectangle hit-testing (including PDF/background-only regions),
+ * eraser hit-testing (whole stroke & partial split), and ultra-HD cropped screenshot capture.
  */
 object LassoEngine {
 
@@ -52,6 +60,24 @@ object LassoEngine {
         polygon: List<Pair<Float, Float>>
     ): LassoSelection {
         if (polygon.size < 3) return LassoSelection()
+
+        var minX = Float.POSITIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        for ((px, py) in polygon) {
+            if (px < minX) minX = px
+            if (py < minY) minY = py
+            if (px > maxX) maxX = px
+            if (py > maxY) maxY = py
+        }
+        val polyBounds = RectBounds(
+            left = minX.coerceIn(0f, page.widthPt),
+            top = minY.coerceIn(0f, page.heightPt),
+            right = maxX.coerceIn(0f, page.widthPt),
+            bottom = maxY.coerceIn(0f, page.heightPt)
+        )
+        val hasValidRegion = polyBounds.width >= 10f && polyBounds.height >= 10f
 
         val selectedStrokes = mutableSetOf<String>()
         val selectedImages = mutableSetOf<String>()
@@ -90,10 +116,12 @@ object LassoEngine {
             }
         }
 
+        val finalBounds = combinedBounds?.expanded(6f) ?: if (hasValidRegion) polyBounds else null
         return LassoSelection(
             strokeIds = selectedStrokes,
             imageIds = selectedImages,
-            bounds = combinedBounds?.expanded(6f)
+            bounds = finalBounds,
+            regionBounds = if (hasValidRegion) polyBounds else null
         )
     }
 
@@ -101,7 +129,13 @@ object LassoEngine {
         page: PageData,
         rect: RectBounds
     ): LassoSelection {
-        if (rect.width < 2f && rect.height < 2f) return LassoSelection()
+        val clamped = RectBounds(
+            left = rect.left.coerceIn(0f, page.widthPt),
+            top = rect.top.coerceIn(0f, page.heightPt),
+            right = rect.right.coerceIn(0f, page.widthPt),
+            bottom = rect.bottom.coerceIn(0f, page.heightPt)
+        )
+        if (clamped.width < 6f || clamped.height < 6f) return LassoSelection()
 
         val selectedStrokes = mutableSetOf<String>()
         val selectedImages = mutableSetOf<String>()
@@ -111,11 +145,11 @@ object LassoEngine {
             if (stroke.points.isEmpty()) continue
             var insideCount = 0
             for (pt in stroke.points) {
-                if (rect.contains(pt.x, pt.y)) insideCount++
+                if (clamped.contains(pt.x, pt.y)) insideCount++
             }
             val ratio = insideCount.toFloat() / stroke.points.size.toFloat()
             val b = stroke.bounds()
-            val centerInside = b != null && rect.contains(b.centerX, b.centerY)
+            val centerInside = b != null && clamped.contains(b.centerX, b.centerY)
             if (ratio >= 0.30f || centerInside) {
                 selectedStrokes.add(stroke.id)
                 if (b != null) {
@@ -126,8 +160,8 @@ object LassoEngine {
 
         for (img in page.images) {
             val b = img.bounds()
-            val intersects = b.left <= rect.right && b.right >= rect.left &&
-                b.top <= rect.bottom && b.bottom >= rect.top
+            val intersects = b.left <= clamped.right && b.right >= clamped.left &&
+                b.top <= clamped.bottom && b.bottom >= clamped.top
             if (intersects) {
                 selectedImages.add(img.id)
                 combinedBounds = combinedBounds?.union(b) ?: b
@@ -137,7 +171,8 @@ object LassoEngine {
         return LassoSelection(
             strokeIds = selectedStrokes,
             imageIds = selectedImages,
-            bounds = combinedBounds?.expanded(6f)
+            bounds = combinedBounds?.expanded(6f) ?: clamped,
+            regionBounds = clamped
         )
     }
 
@@ -219,7 +254,9 @@ object LassoEngine {
     }
 
     /**
-     * Captures a high-resolution cropped screenshot of the lasso-selected area.
+     * Captures an ultra-high-resolution cropped screenshot of the lasso-selected area.
+     * Supports capturing original PDF content, paper templates, pasted images, and handwriting
+     * at adaptive 4x..8x DPI (up to 4096px).
      */
     fun captureSelectionBitmap(
         page: PageData,
@@ -227,18 +264,28 @@ object LassoEngine {
         pdfBackground: Bitmap?,
         imageProvider: (String) -> Bitmap?,
         includePaperBackground: Boolean = true,
-        scaleFactor: Float = 3.0f
+        scaleFactor: Float? = null,
+        pdfCropRenderer: ((RectBounds, Int, Int) -> Bitmap?)? = null
     ): Bitmap? {
-        val bounds = selection.bounds ?: return null
-        val cropLeft = max(0f, bounds.left - 8f)
-        val cropTop = max(0f, bounds.top - 8f)
-        val cropRight = min(page.widthPt, bounds.right + 8f)
-        val cropBottom = min(page.heightPt, bounds.bottom + 8f)
+        val bounds = selection.screenshotBounds ?: return null
+        val pad = if (selection.regionBounds != null) 2f else 8f
+        val cropLeft = max(0f, bounds.left - pad)
+        val cropTop = max(0f, bounds.top - pad)
+        val cropRight = min(page.widthPt, bounds.right + pad)
+        val cropBottom = min(page.heightPt, bounds.bottom + pad)
         val cropW = (cropRight - cropLeft).coerceAtLeast(16f)
         val cropH = (cropBottom - cropTop).coerceAtLeast(16f)
 
-        val bmpW = ceil(cropW * scaleFactor).toInt().coerceIn(32, 4096)
-        val bmpH = ceil(cropH * scaleFactor).toInt().coerceIn(32, 4096)
+        // Adaptive ultra-HD scale: targets ~2600px on the longer side (4x..8x, i.e. 288..576 DPI)
+        val chosenScale = scaleFactor ?: (2600f / max(cropW, cropH)).coerceIn(4.0f, 8.0f)
+        val rawW = ceil(cropW * chosenScale).toInt()
+        val rawH = ceil(cropH * chosenScale).toInt()
+        val maxDim = 4096f
+        val fitFactor = min(1f, maxDim / max(rawW, rawH).coerceAtLeast(1).toFloat())
+        val finalScale = chosenScale * fitFactor
+        val bmpW = ceil(cropW * finalScale).toInt().coerceIn(32, 4096)
+        val bmpH = ceil(cropH * finalScale).toInt().coerceIn(32, 4096)
+
         val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
@@ -246,21 +293,39 @@ object LassoEngine {
             canvas.drawColor(Color.TRANSPARENT)
         }
 
+        val cropRect = RectBounds(cropLeft, cropTop, cropRight, cropBottom)
+        val directPdfCrop = if (includePaperBackground && pdfCropRenderer != null) {
+            pdfCropRenderer(cropRect, bmpW, bmpH)
+        } else {
+            null
+        }
+
+        if (directPdfCrop != null) {
+            canvas.drawBitmap(directPdfCrop, 0f, 0f, null)
+            directPdfCrop.recycle()
+        }
+
         canvas.save()
-        canvas.scale(scaleFactor, scaleFactor)
+        canvas.scale(finalScale, finalScale)
         canvas.translate(-cropLeft, -cropTop)
 
-        val filteredPage = page.copy(
-            strokes = page.strokes.filter { it.id in selection.strokeIds },
-            images = page.images.filter { it.id in selection.imageIds }
-        )
+        // When including background/PDF, capture everything visible in the cropped region
+        // (PDF content + all strokes + all images). When transparent, capture only selected items.
+        val pageToRender = if (includePaperBackground) {
+            page
+        } else {
+            page.copy(
+                strokes = page.strokes.filter { it.id in selection.strokeIds },
+                images = page.images.filter { it.id in selection.imageIds }
+            )
+        }
 
         StrokeRenderer.renderPage(
             canvas = canvas,
-            page = filteredPage,
-            pdfBackground = if (includePaperBackground) pdfBackground else null,
+            page = pageToRender,
+            pdfBackground = if (includePaperBackground && directPdfCrop == null) pdfBackground else null,
             imageProvider = imageProvider,
-            includePaperBackground = includePaperBackground
+            includePaperBackground = includePaperBackground && directPdfCrop == null
         )
         canvas.restore()
         return bitmap
