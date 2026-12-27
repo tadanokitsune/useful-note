@@ -106,7 +106,10 @@ fun PenSettingsSheet(
             if (selectedTab == 0) {
                 if (activeTool == ActiveTool.ERASER) {
                     Text("消しゴムモード", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         EraserMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = eraserMode == mode,
@@ -115,11 +118,11 @@ fun PenSettingsSheet(
                             )
                         }
                     }
-                    Text("消しゴムサイズ: ${eraserRadiusPt.roundToInt()} pt", style = MaterialTheme.typography.labelLarge)
+                    Text("消しゴムサイズ（ズーム連動）: ${eraserRadiusPt.roundToInt()} pt", style = MaterialTheme.typography.labelLarge)
                     Slider(
                         value = eraserRadiusPt,
                         onValueChange = onChangeEraserRadius,
-                        valueRange = 5f..32f
+                        valueRange = 5f..36f
                     )
                 } else {
                     Text("ペンの種類", style = MaterialTheme.typography.labelLarge)

@@ -126,6 +126,8 @@ class NoteCanvasView(context: Context) : View(context) {
     private var activeStroke: Stroke? = null
     private var isDrawing = false
     private var isErasing = false
+    private var eraserCursorX = 0f
+    private var eraserCursorY = 0f
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
     private var straightLineStartX = 0f
     private var straightLineStartY = 0f
@@ -456,7 +458,33 @@ class NoteCanvasView(context: Context) : View(context) {
             )
         }
 
+        // Live zoom-scaled eraser circle indicator
+        if (isErasing) {
+            val r = effectiveEraserRadiusPt()
+            val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0x262563EB
+                style = Paint.Style.FILL
+            }
+            val outerP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xCCFFFFFF.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 3.2f / zoomScale
+            }
+            val ringP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xEE1E293B.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 1.6f / zoomScale
+            }
+            canvas.drawCircle(eraserCursorX, eraserCursorY, r, fillP)
+            canvas.drawCircle(eraserCursorX, eraserCursorY, r, outerP)
+            canvas.drawCircle(eraserCursorX, eraserCursorY, r, ringP)
+        }
+
         canvas.restore()
+    }
+
+    private fun effectiveEraserRadiusPt(): Float {
+        return (eraserRadiusPt / zoomScale.coerceAtLeast(0.35f)).coerceIn(1.5f, 80f)
     }
 
     private fun isNearZoomTargetBox(px: Float, py: Float, zr: RectBounds): Boolean {
@@ -576,7 +604,10 @@ class NoteCanvasView(context: Context) : View(context) {
                     }
                     ActiveTool.ERASER -> {
                         isErasing = true
-                        callbacks?.onEraseAt(px, py, eraserRadiusPt, eraserMode)
+                        eraserCursorX = px
+                        eraserCursorY = py
+                        callbacks?.onEraseAt(px, py, effectiveEraserRadiusPt(), eraserMode)
+                        invalidate()
                     }
                     ActiveTool.TEXT -> {
                         callbacks?.onTextBoxTap(px, py)
@@ -656,11 +687,15 @@ class NoteCanvasView(context: Context) : View(context) {
                 when {
                     isDrawing -> continueDrawing(event)
                     isErasing -> {
+                        val r = effectiveEraserRadiusPt()
                         for (h in 0 until event.historySize) {
                             val (hx, hy) = viewToPage(event.getHistoricalX(0, h), event.getHistoricalY(0, h))
-                            callbacks?.onEraseAt(hx, hy, eraserRadiusPt, eraserMode)
+                            callbacks?.onEraseAt(hx, hy, r, eraserMode)
                         }
-                        callbacks?.onEraseAt(px, py, eraserRadiusPt, eraserMode)
+                        eraserCursorX = px
+                        eraserCursorY = py
+                        callbacks?.onEraseAt(px, py, r, eraserMode)
+                        invalidate()
                     }
                     isDraggingTape -> {
                         tapeEndX = px
@@ -715,6 +750,7 @@ class NoteCanvasView(context: Context) : View(context) {
                 if (isErasing) {
                     isErasing = false
                     callbacks?.onEraseGestureFinished()
+                    invalidate()
                 }
                 if (isDraggingTape) {
                     isDraggingTape = false

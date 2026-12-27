@@ -13,6 +13,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,11 +24,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -36,10 +40,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.usefulnote.app.engine.RecognizedShape
@@ -64,7 +75,8 @@ import kotlin.math.max
  * Native magnified canvas rendered inside the docked ZoomWritingBox at the bottom of the screen.
  * Supports:
  * - High-magnification writing (4x..15x) with optional auto-advance zone
- * - 2-finger pinch zoom & 2-finger pan directly inside the zoom box!
+ * - 2-finger pinch zoom & 2-finger pan directly inside the zoom box
+ * - Zoom-scaled live eraser circle cursor
  * - Respects user's writingGuideStyle (no unwanted automatic guide lines)
  */
 class ZoomBoxCanvasView(context: Context) : View(context) {
@@ -89,6 +101,7 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
     var penSettings: PenSettings = PenSettings()
     var highlighterSettings: HighlighterSettings = HighlighterSettings()
     var eraserMode: EraserMode = EraserMode.STROKE
+    var eraserRadiusPt: Float = 12f
     var inputMode: InputMode = InputMode.AUTO
     var stabilizationConfig: StabilizationConfig = StabilizationConfig()
     var holdToSnapEnabled: Boolean = true
@@ -112,6 +125,8 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
     private var snappedShape: RecognizedShape? = null
     private var isDrawing = false
     private var isErasing = false
+    private var eraserCursorX = 0f
+    private var eraserCursorY = 0f
 
     // Two-finger pinch zoom & pan state inside the Zoom Box
     private var isTwoFingerGesture = false
@@ -124,12 +139,11 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val factor = detector.scaleFactor
                 if (factor <= 0.01f) return false
-                // Pinching OUT (factor > 1) zooms IN -> smaller targetRect on page
                 val minW = 28f
                 val maxW = (page.widthPt * 0.65f).coerceAtLeast(100f)
                 val newW = (targetRect.width / factor).coerceIn(minW, maxW)
                 val aspect = if (width > 0 && height > 0) {
-                    (height.toFloat() / width.toFloat()).coerceIn(0.32f, 0.75f)
+                    (height.toFloat() / width.toFloat()).coerceIn(0.32f, 0.95f)
                 } else {
                     0.50f
                 }
@@ -167,6 +181,10 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
     private fun scaleY(): Float = if (targetRect.height > 0f) height / targetRect.height else 1f
     private fun uniformScale(): Float = minOf(scaleX(), scaleY()).coerceAtLeast(0.5f)
 
+    private fun effectiveEraserRadiusPt(): Float {
+        return (eraserRadiusPt / uniformScale()).coerceIn(1.2f, 40f)
+    }
+
     private fun viewToPage(vx: Float, vy: Float): Pair<Float, Float> {
         val s = uniformScale()
         return (targetRect.left + vx / s) to (targetRect.top + vy / s)
@@ -189,6 +207,28 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
             activeStroke = activeStroke,
             includePaperBackground = true
         )
+
+        // Live zoom-scaled eraser circle indicator inside Zoom Box
+        if (isErasing) {
+            val r = effectiveEraserRadiusPt()
+            val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0x262563EB
+                style = Paint.Style.FILL
+            }
+            val outerP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xCCFFFFFF.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 3.2f / s
+            }
+            val ringP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xEE1E293B.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 1.6f / s
+            }
+            canvas.drawCircle(eraserCursorX, eraserCursorY, r, fillP)
+            canvas.drawCircle(eraserCursorX, eraserCursorY, r, outerP)
+            canvas.drawCircle(eraserCursorX, eraserCursorY, r, ringP)
+        }
         canvas.restore()
 
         // Draw subtle Auto-Advance zone on the right 28%
@@ -245,7 +285,9 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
                 mainHandler.removeCallbacks(autoAdvanceRunnable)
                 if (activeTool == ActiveTool.ERASER) {
                     isErasing = true
-                    onEraseAt?.invoke(px, py, 8f, eraserMode)
+                    eraserCursorX = px
+                    eraserCursorY = py
+                    onEraseAt?.invoke(px, py, effectiveEraserRadiusPt(), eraserMode)
                 } else {
                     isDrawing = true
                     snappedShape = null
@@ -277,7 +319,10 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
 
             MotionEvent.ACTION_MOVE -> {
                 if (isErasing) {
-                    onEraseAt?.invoke(px, py, 8f, eraserMode)
+                    eraserCursorX = px
+                    eraserCursorY = py
+                    onEraseAt?.invoke(px, py, effectiveEraserRadiusPt(), eraserMode)
+                    invalidate()
                 } else if (isDrawing) {
                     val stab = stabilizer ?: return true
                     val stroke = activeStroke ?: return true
@@ -332,8 +377,8 @@ class ZoomBoxCanvasView(context: Context) : View(context) {
                             }
                         }
                     }
-                    invalidate()
                 }
+                invalidate()
             }
         }
         return true
@@ -371,12 +416,17 @@ fun ZoomWritingBoxPanel(
     penSettings: PenSettings,
     highlighterSettings: HighlighterSettings,
     eraserMode: EraserMode,
+    eraserRadiusPt: Float,
     inputMode: InputMode,
     stabilizationConfig: StabilizationConfig,
     holdToSnapEnabled: Boolean,
     writingGuideStyle: WritingGuideStyle,
     autoAdvanceEnabled: Boolean,
     zoomLevelLabel: String,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onToggleAutoAdvance: () -> Unit,
     onCycleZoomLevel: () -> Unit,
     onStepLeft: () -> Unit,
@@ -390,22 +440,50 @@ fun ZoomWritingBoxPanel(
     onShapeSnappedFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Resizable panel height (user drags top handle bar up/down to resize the box itself!)
+    var panelHeightDp by remember { mutableFloatStateOf(260f) }
+    val density = LocalDensity.current
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .height(255.dp),
+            .height(panelHeightDp.dp),
         tonalElevation = 6.dp,
         shadowElevation = 10.dp,
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Compact Zoom Box control header
+            // Draggable top resize handle bar to adjust Zoom Box frame height
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures { change, dragAmount ->
+                            change.consume()
+                            val deltaDp = with(density) { dragAmount.toDp().value }
+                            panelHeightDp = (panelHeightDp - deltaDp).coerceIn(160f, 460f)
+                        }
+                    }
+                    .padding(vertical = 5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(44.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
+                )
+            }
+
+            // Compact Zoom Box control header with ↩ Undo / ↪ Redo + navigation
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -413,11 +491,6 @@ fun ZoomWritingBoxPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "拡大筆記",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
                     FilterChip(
                         selected = autoAdvanceEnabled,
                         onClick = onToggleAutoAdvance,
@@ -433,17 +506,23 @@ fun ZoomWritingBoxPanel(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onStepLeft, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "左へ")
+                    IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "1つ戻る", modifier = Modifier.size(18.dp))
                     }
-                    IconButton(onClick = onStepRight, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "右へ")
+                    IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "1つ進む", modifier = Modifier.size(18.dp))
                     }
-                    IconButton(onClick = onNewLine, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardReturn, contentDescription = "改行")
+                    IconButton(onClick = onStepLeft, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "左へ", modifier = Modifier.size(18.dp))
                     }
-                    IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "閉じる")
+                    IconButton(onClick = onStepRight, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "右へ", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onNewLine, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardReturn, contentDescription = "改行", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "閉じる", modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -467,6 +546,7 @@ fun ZoomWritingBoxPanel(
                         view.penSettings = penSettings
                         view.highlighterSettings = highlighterSettings
                         view.eraserMode = eraserMode
+                        view.eraserRadiusPt = eraserRadiusPt
                         view.inputMode = inputMode
                         view.stabilizationConfig = stabilizationConfig
                         view.holdToSnapEnabled = holdToSnapEnabled

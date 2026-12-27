@@ -251,37 +251,140 @@ object LassoEngine {
     }
 
     /**
-     * Splits a stroke into remaining sub-strokes by removing points within eraserRadiusPt.
+     * Splits a stroke around the eraser circle:
+     * - exactInsideOnly = true: computes exact geometric circle-segment intersections so ONLY
+     *   the portion strictly inside eraserRadiusPt is removed.
+     * - exactInsideOnly = false: expands slightly beyond the circle (+ half stroke width) and
+     *   softly tapers/rounds the newly cut endpoints.
      */
     fun eraseStrokePartially(
         stroke: Stroke,
         eraserX: Float,
         eraserY: Float,
-        eraserRadiusPt: Float
+        eraserRadiusPt: Float,
+        exactInsideOnly: Boolean = true
     ): List<Stroke> {
-        val threshold = eraserRadiusPt + stroke.baseWidth * 0.35f
+        val pts = stroke.points
+        if (pts.size < 2) return emptyList()
+
+        val effectiveR = if (exactInsideOnly) {
+            eraserRadiusPt.coerceAtLeast(0.5f)
+        } else {
+            (eraserRadiusPt + stroke.baseWidth * 0.55f + 1.2f).coerceAtLeast(1.0f)
+        }
+
         val segments = mutableListOf<MutableList<StrokePoint>>()
         var current = mutableListOf<StrokePoint>()
 
-        for (pt in stroke.points) {
-            if (hypot(pt.x - eraserX, pt.y - eraserY) > threshold) {
-                current.add(pt)
-            } else {
-                if (current.size >= 2) {
-                    segments.add(current)
+        fun isInside(p: StrokePoint): Boolean = hypot(p.x - eraserX, p.y - eraserY) < effectiveR
+
+        if (!isInside(pts[0])) {
+            current.add(pts[0])
+        }
+
+        for (i in 0 until pts.size - 1) {
+            val a = pts[i]
+            val b = pts[i + 1]
+            val aIn = isInside(a)
+            val bIn = isInside(b)
+
+            when {
+                !aIn && !bIn -> {
+                    // Check if segment passes through the circle even though both endpoints are outside
+                    val hits = segmentCircleIntersections(a, b, eraserX, eraserY, effectiveR)
+                    if (hits.size == 2) {
+                        current.add(hits[0])
+                        if (current.size >= 2) segments.add(current)
+                        current = mutableListOf(hits[1], b)
+                    } else {
+                        current.add(b)
+                    }
                 }
-                current = mutableListOf()
+                !aIn && bIn -> {
+                    val hits = segmentCircleIntersections(a, b, eraserX, eraserY, effectiveR)
+                    if (hits.isNotEmpty()) {
+                        current.add(hits.first())
+                    }
+                    if (current.size >= 2) segments.add(current)
+                    current = mutableListOf()
+                }
+                aIn && !bIn -> {
+                    val hits = segmentCircleIntersections(a, b, eraserX, eraserY, effectiveR)
+                    current = mutableListOf()
+                    if (hits.isNotEmpty()) {
+                        current.add(hits.last())
+                    }
+                    current.add(b)
+                }
+                else -> {
+                    // Both inside: skip
+                }
             }
         }
         if (current.size >= 2) {
             segments.add(current)
         }
-        return segments.mapIndexed { idx, pts ->
+
+        return segments.mapIndexed { idx, segPts ->
+            val finalPts = if (!exactInsideOnly && segPts.size >= 3) {
+                // Softly round/taper cut endpoints for PARTIAL_ROUNDED mode
+                segPts.mapIndexed { pi, pt ->
+                    val wScale = when {
+                        pi == 0 || pi == segPts.lastIndex -> 0.55f
+                        pi == 1 || pi == segPts.lastIndex - 1 -> 0.82f
+                        else -> 1.0f
+                    }
+                    pt.copy(width = (pt.width * wScale).coerceAtLeast(0.4f))
+                }
+            } else {
+                segPts
+            }
             stroke.copy(
                 id = if (idx == 0) stroke.id else "${stroke.id}_p$idx",
-                points = pts
+                points = finalPts
             )
         }
+    }
+
+    /**
+     * Returns sorted intersection points (0, 1, or 2) of line segment a->b with circle (cx, cy, r).
+     */
+    private fun segmentCircleIntersections(
+        a: StrokePoint,
+        b: StrokePoint,
+        cx: Float,
+        cy: Float,
+        r: Float
+    ): List<StrokePoint> {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val fx = a.x - cx
+        val fy = a.y - cy
+        val qa = dx * dx + dy * dy
+        if (qa < 1e-6f) return emptyList()
+        val qb = 2f * (fx * dx + fy * dy)
+        val qc = fx * fx + fy * fy - r * r
+        val disc = qb * qb - 4f * qa * qc
+        if (disc < 0f) return emptyList()
+        val sqrtDisc = kotlin.math.sqrt(disc)
+        val t1 = (-qb - sqrtDisc) / (2f * qa)
+        val t2 = (-qb + sqrtDisc) / (2f * qa)
+        val result = mutableListOf<StrokePoint>()
+        for (t in listOf(t1, t2)) {
+            if (t in 0.001f..0.999f) {
+                result.add(
+                    StrokePoint(
+                        x = a.x + dx * t,
+                        y = a.y + dy * t,
+                        pressure = a.pressure + (b.pressure - a.pressure) * t,
+                        timestamp = a.timestamp + ((b.timestamp - a.timestamp) * t).toLong(),
+                        tilt = a.tilt,
+                        width = a.width + (b.width - a.width) * t
+                    )
+                )
+            }
+        }
+        return result
     }
 
     /**

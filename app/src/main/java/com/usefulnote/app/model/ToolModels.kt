@@ -13,8 +13,9 @@ enum class ActiveTool(val labelJa: String) {
 }
 
 enum class EraserMode(val labelJa: String) {
-    STROKE("ストローク消し"),
-    PARTIAL("部分消し"),
+    STROKE("線ごと消す"),
+    PARTIAL_EXACT("円内を正確に消す"),
+    PARTIAL_ROUNDED("少し外も消し角を丸く"),
     HIGHLIGHTER_ONLY("マーカーのみ")
 }
 

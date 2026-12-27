@@ -280,4 +280,23 @@ class NoteEngineTest {
         assertEquals(100f, rotated.points[0].x, 0.05f)
         assertEquals(110f, rotated.points[0].y, 0.05f)
     }
+
+    @Test
+    fun partialEraserExactAndRoundedModes() {
+        // Straight horizontal stroke from x=50 to x=150 at y=100
+        val pts = List(21) { i -> StrokePoint(x = 50f + i * 5f, y = 100f, width = 4f) }
+        val stroke = Stroke(id = "e1", penType = PenType.FOUNTAIN, colorArgb = 0, baseWidth = 4f, points = pts)
+
+        // Exact inside-only erase with circle (100, 100, r=10) should split cleanly near x=90 and x=110
+        val exactSegs = LassoEngine.eraseStrokePartially(stroke, 100f, 100f, 10f, exactInsideOnly = true)
+        assertEquals(2, exactSegs.size)
+        assertEquals(90f, exactSegs[0].points.last().x, 0.5f)
+        assertEquals(110f, exactSegs[1].points.first().x, 0.5f)
+
+        // Rounded mode erases slightly outside the circle and tapers the cut ends
+        val roundedSegs = LassoEngine.eraseStrokePartially(stroke, 100f, 100f, 10f, exactInsideOnly = false)
+        assertEquals(2, roundedSegs.size)
+        assertTrue(roundedSegs[0].points.last().x < 89f)
+        assertTrue(roundedSegs[0].points.last().width < 4f)
+    }
 }

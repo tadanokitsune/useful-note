@@ -633,10 +633,18 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
 
         for (stroke in page.strokes) {
             val canEraseStroke = mode != EraserMode.HIGHLIGHTER_ONLY || stroke.penType == PenType.HIGHLIGHTER
-            if (canEraseStroke && LassoEngine.doesEraserHitStroke(stroke, pageX, pageY, radiusPt)) {
+            val hitRadius = when (mode) {
+                EraserMode.PARTIAL_EXACT -> (radiusPt - stroke.baseWidth * 0.45f).coerceAtLeast(radiusPt * 0.5f)
+                else -> radiusPt
+            }
+            if (canEraseStroke && LassoEngine.doesEraserHitStroke(stroke, pageX, pageY, hitRadius)) {
                 changed = true
-                if (mode == EraserMode.PARTIAL) {
-                    newStrokes.addAll(LassoEngine.eraseStrokePartially(stroke, pageX, pageY, radiusPt))
+                when (mode) {
+                    EraserMode.PARTIAL_EXACT ->
+                        newStrokes.addAll(LassoEngine.eraseStrokePartially(stroke, pageX, pageY, radiusPt, exactInsideOnly = true))
+                    EraserMode.PARTIAL_ROUNDED ->
+                        newStrokes.addAll(LassoEngine.eraseStrokePartially(stroke, pageX, pageY, radiusPt, exactInsideOnly = false))
+                    EraserMode.STROKE, EraserMode.HIGHLIGHTER_ONLY -> Unit
                 }
             } else {
                 newStrokes.add(stroke)
