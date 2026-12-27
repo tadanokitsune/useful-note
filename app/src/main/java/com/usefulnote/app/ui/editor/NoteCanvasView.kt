@@ -115,6 +115,26 @@ class NoteCanvasView(context: Context) : View(context) {
             invalidate()
         }
 
+    var rulerVisible: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                if (value && rulerCenterX == 0f && rulerCenterY == 0f) {
+                    rulerCenterX = page.widthPt * 0.5f
+                    rulerCenterY = page.heightPt * 0.45f
+                }
+                invalidate()
+            }
+        }
+
+    var fitToScreenVersion: Int = 0
+        set(value) {
+            if (field != value) {
+                field = value
+                fitPageToView()
+            }
+        }
+
     // Viewport transform: page coordinates -> view coordinates
     private var zoomScale: Float = 1f
     private var panX: Float = 0f
@@ -131,6 +151,18 @@ class NoteCanvasView(context: Context) : View(context) {
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
     private var straightLineStartX = 0f
     private var straightLineStartY = 0f
+
+    // Ruler state (in page pt)
+    private var rulerCenterX = 0f
+    private var rulerCenterY = 0f
+    private var rulerAngleDeg = 0f
+    private val rulerHalfLen = 150f
+    private val rulerHalfThickness = 18f
+    private var isDraggingRuler = false
+    private var isRotatingRuler = false
+    private var rulerDragLastX = 0f
+    private var rulerDragLastY = 0f
+    private var isSnappingToRulerEdge = false
 
     // Study mask tape drag state
     private var isDraggingTape = false
@@ -169,8 +201,9 @@ class NoteCanvasView(context: Context) : View(context) {
     private var selectionPivotY = 0f
     private var resizeStartDist = 1f
 
-    // Zoom target box drag state
+    // Zoom target box drag & width resize state
     private var isDraggingZoomTarget = false
+    private var isResizingZoomTargetWidth = false
     private var zoomDragLastX = 0f
     private var zoomDragLastY = 0f
 
@@ -439,7 +472,7 @@ class NoteCanvasView(context: Context) : View(context) {
             }
         }
 
-        // Zoom Writing Box target frame indicator + easy-to-grab bottom pill handle
+        // Zoom Writing Box target frame indicator + bottom drag pill + right-edge width resize knob
         zoomBoxTargetRect?.let { zr ->
             val rect = RectF(zr.left, zr.top, zr.right, zr.bottom)
             zoomTargetPaint.strokeWidth = 2f / zoomScale
@@ -456,6 +489,17 @@ class NoteCanvasView(context: Context) : View(context) {
                 pillH * 0.5f,
                 handleAccentFillPaint
             )
+
+            // Right-edge width resize handle
+            val knobR = (7.5f / zoomScale).coerceIn(3f, 14f)
+            canvas.drawCircle(rect.right, rect.centerY(), knobR, handleFillPaint)
+            handleStrokePaint.strokeWidth = 2f / zoomScale
+            canvas.drawCircle(rect.right, rect.centerY(), knobR, handleStrokePaint)
+        }
+
+        // Translucent graduated Ruler overlay with angle readout and right-end rotation knob
+        if (rulerVisible) {
+            drawRulerOverlay(canvas)
         }
 
         // Live zoom-scaled eraser circle indicator
@@ -483,8 +527,81 @@ class NoteCanvasView(context: Context) : View(context) {
         canvas.restore()
     }
 
+    private fun drawRulerOverlay(canvas: Canvas) {
+        canvas.save()
+        canvas.translate(rulerCenterX, rulerCenterY)
+        canvas.rotate(rulerAngleDeg)
+
+        val bodyRect = RectF(-rulerHalfLen, -rulerHalfThickness, rulerHalfLen, rulerHalfThickness)
+        val bodyFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xD8F8FAFC.toInt()
+            style = Paint.Style.FILL
+        }
+        val bodyBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF2563EB.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f / zoomScale
+        }
+        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF334155.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 1.0f / zoomScale
+        }
+        canvas.drawRoundRect(bodyRect, 4f, 4f, bodyFill)
+        canvas.drawRoundRect(bodyRect, 4f, 4f, bodyBorder)
+
+        // Millimeter / 5mm ticks along top edge (1 mm ≈ 2.835 pt)
+        val step = 5.67f
+        var x = -rulerHalfLen + 10f
+        var idx = 0
+        while (x <= rulerHalfLen - 10f) {
+            val tickH = if (idx % 5 == 0) 9f else 5f
+            canvas.drawLine(x, -rulerHalfThickness, x, -rulerHalfThickness + tickH, tickPaint)
+            x += step
+            idx++
+        }
+
+        // Angle readout in center
+        val degText = "${((rulerAngleDeg % 360f + 360f) % 360f).toInt()}°"
+        val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF1E3A8A.toInt()
+            textSize = 11f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(degText, 0f, 6f, txtP)
+
+        // Right-end circular rotation knob
+        val knobX = rulerHalfLen - 12f
+        val knobR = (7.5f / zoomScale).coerceIn(4f, 12f)
+        canvas.drawCircle(knobX, 2f, knobR, handleAccentFillPaint)
+        canvas.drawCircle(knobX, 2f, knobR * 0.45f, handleFillPaint)
+
+        canvas.restore()
+    }
+
+    private fun pageToRulerLocal(px: Float, py: Float): Pair<Float, Float> {
+        val dx = px - rulerCenterX
+        val dy = py - rulerCenterY
+        val rad = Math.toRadians(-rulerAngleDeg.toDouble())
+        val cosA = kotlin.math.cos(rad).toFloat()
+        val sinA = kotlin.math.sin(rad).toFloat()
+        return (dx * cosA - dy * sinA) to (dx * sinA + dy * cosA)
+    }
+
+    private fun rulerLocalToPage(lx: Float, ly: Float): Pair<Float, Float> {
+        val rad = Math.toRadians(rulerAngleDeg.toDouble())
+        val cosA = kotlin.math.cos(rad).toFloat()
+        val sinA = kotlin.math.sin(rad).toFloat()
+        return (rulerCenterX + lx * cosA - ly * sinA) to (rulerCenterY + lx * sinA + ly * cosA)
+    }
+
     private fun effectiveEraserRadiusPt(): Float {
         return (eraserRadiusPt / zoomScale.coerceAtLeast(0.35f)).coerceIn(1.5f, 80f)
+    }
+
+    private fun isNearZoomTargetRightEdge(px: Float, py: Float, zr: RectBounds): Boolean {
+        val hit = (20f / zoomScale).coerceIn(10f, 32f)
+        return hypot(px - zr.right, py - zr.centerY) <= hit
     }
 
     private fun isNearZoomTargetBox(px: Float, py: Float, zr: RectBounds): Boolean {
@@ -588,8 +705,30 @@ class NoteCanvasView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 activePointerId = event.getPointerId(0)
 
-                // Always allow dragging the Zoom Box target frame on the page with a finger
+                // Check Ruler interaction first when ruler is visible
+                if (rulerVisible) {
+                    val (lx, ly) = pageToRulerLocal(px, py)
+                    val knobHit = (20f / zoomScale).coerceIn(10f, 30f)
+                    if (hypot(lx - (rulerHalfLen - 12f), ly - 2f) <= knobHit) {
+                        isRotatingRuler = true
+                        return true
+                    }
+                    // Inside ruler body (below the top drawing edge) drags the ruler
+                    if (lx in -rulerHalfLen..rulerHalfLen && ly in (-rulerHalfThickness + 5f)..rulerHalfThickness) {
+                        isDraggingRuler = true
+                        rulerDragLastX = px
+                        rulerDragLastY = py
+                        return true
+                    }
+                }
+
+                // Always allow resizing width or dragging the Zoom Box target frame on the page
                 zoomBoxTargetRect?.let { zr ->
+                    if (isNearZoomTargetRightEdge(px, py, zr)) {
+                        isResizingZoomTargetWidth = true
+                        zoomDragLastX = px
+                        return true
+                    }
                     if (isNearZoomTargetBox(px, py, zr)) {
                         isDraggingZoomTarget = true
                         zoomDragLastX = px
@@ -669,6 +808,33 @@ class NoteCanvasView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (isRotatingRuler) {
+                    var deg = Math.toDegrees(
+                        kotlin.math.atan2((py - rulerCenterY).toDouble(), (px - rulerCenterX).toDouble())
+                    ).toFloat()
+                    val nearest15 = kotlin.math.round(deg / 15f) * 15f
+                    if (kotlin.math.abs(deg - nearest15) <= 3.5f) deg = nearest15
+                    rulerAngleDeg = deg
+                    invalidate()
+                    return true
+                }
+                if (isDraggingRuler) {
+                    rulerCenterX = (rulerCenterX + (px - rulerDragLastX)).coerceIn(0f, page.widthPt)
+                    rulerCenterY = (rulerCenterY + (py - rulerDragLastY)).coerceIn(0f, page.heightPt)
+                    rulerDragLastX = px
+                    rulerDragLastY = py
+                    invalidate()
+                    return true
+                }
+                if (isResizingZoomTargetWidth) {
+                    val dx = px - zoomDragLastX
+                    zoomDragLastX = px
+                    zoomBoxTargetRect?.let { zr ->
+                        val newW = (zr.width + dx).coerceIn(32f, (page.widthPt - zr.left).coerceAtLeast(36f))
+                        callbacks?.onZoomTargetMoved(RectBounds(zr.left, zr.top, zr.left + newW, zr.bottom))
+                    }
+                    return true
+                }
                 if (isDraggingZoomTarget) {
                     val dx = px - zoomDragLastX
                     val dy = py - zoomDragLastY
@@ -740,7 +906,10 @@ class NoteCanvasView(context: Context) : View(context) {
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 mainHandler.removeCallbacks(holdSnapRunnable)
-                if (isDraggingZoomTarget) {
+                if (isRotatingRuler || isDraggingRuler || isResizingZoomTargetWidth || isDraggingZoomTarget) {
+                    isRotatingRuler = false
+                    isDraggingRuler = false
+                    isResizingZoomTargetWidth = false
                     isDraggingZoomTarget = false
                     return true
                 }
@@ -878,7 +1047,21 @@ class NoteCanvasView(context: Context) : View(context) {
             isStylusInput = isStylus && inputMode != InputMode.FINGER
         )
 
-        val (px, py) = viewToPage(event.x, event.y)
+        val (rawPx, rawPy) = viewToPage(event.x, event.y)
+        isSnappingToRulerEdge = false
+        val (px, py) = if (rulerVisible) {
+            val (lx, ly) = pageToRulerLocal(rawPx, rawPy)
+            if (lx in (-rulerHalfLen - 10f)..(rulerHalfLen + 10f) &&
+                kotlin.math.abs(ly - (-rulerHalfThickness)) <= 16f
+            ) {
+                isSnappingToRulerEdge = true
+                rulerLocalToPage(lx, -rulerHalfThickness - width * 0.5f)
+            } else {
+                rawPx to rawPy
+            }
+        } else {
+            rawPx to rawPy
+        }
         straightLineStartX = px
         straightLineStartY = py
         val pts = stabilizer!!.addRawPoint(px, py, event.pressure, event.eventTime)
@@ -899,6 +1082,20 @@ class NoteCanvasView(context: Context) : View(context) {
         val stab = stabilizer ?: return
         val stroke = activeStroke ?: return
         val (px, py) = viewToPage(event.x, event.y)
+
+        // Snap cleanly along the ruler's top edge when drawing against the ruler
+        if (isSnappingToRulerEdge && rulerVisible) {
+            val (lx, _) = pageToRulerLocal(px, py)
+            val (ex, ey) = rulerLocalToPage(lx, -rulerHalfThickness - stroke.baseWidth * 0.5f)
+            activeStroke = stroke.copy(
+                points = ShapeRecognizer.generateLinePoints(
+                    straightLineStartX, straightLineStartY, ex, ey, stroke.baseWidth
+                ),
+                isShapeSnapped = true
+            )
+            invalidate()
+            return
+        }
 
         // Straight-line lock mode for Highlighter
         if (activeTool == ActiveTool.HIGHLIGHTER && highlighterSettings.straightLineMode) {
@@ -982,8 +1179,10 @@ class NoteCanvasView(context: Context) : View(context) {
 
     private fun finishDrawing() {
         isDrawing = false
+        val wasRulerSnap = isSnappingToRulerEdge
+        isSnappingToRulerEdge = false
         val stroke = activeStroke ?: return
-        val finalStroke = if (snappedShape != null || (activeTool == ActiveTool.HIGHLIGHTER && highlighterSettings.straightLineMode)) {
+        val finalStroke = if (snappedShape != null || wasRulerSnap || (activeTool == ActiveTool.HIGHLIGHTER && highlighterSettings.straightLineMode)) {
             stroke
         } else {
             val finalPts = stabilizer?.finishStroke() ?: stroke.points

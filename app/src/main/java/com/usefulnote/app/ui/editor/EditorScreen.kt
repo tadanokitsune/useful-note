@@ -38,6 +38,9 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.IosShare
@@ -45,6 +48,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Screenshot
+import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
@@ -175,6 +179,9 @@ fun EditorScreen(
     var showPageManager by remember { mutableStateOf(false) }
     var showRecolorDialog by remember { mutableStateOf(false) }
     var pendingTextTap by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    var rulerVisible by remember { mutableStateOf(false) }
+    var isFullscreen by remember { mutableStateOf(false) }
+    var fitToScreenVersion by remember { mutableIntStateOf(0) }
     var exportInitialScope by remember { mutableStateOf(ExportScope.CURRENT_PAGE) }
     var exportInitialFormat by remember { mutableStateOf(ExportFormat.PDF) }
     var showPasteMenu by remember { mutableStateOf(false) }
@@ -386,6 +393,20 @@ fun EditorScreen(
                 onClick = onCycleWritingGuide
             )
 
+            ToolChipButton(
+                icon = Icons.Default.Straighten,
+                label = "定規",
+                selected = rulerVisible,
+                onClick = { rulerVisible = !rulerVisible }
+            )
+
+            ToolChipButton(
+                icon = Icons.Default.FitScreen,
+                label = "全体表示",
+                selected = false,
+                onClick = { fitToScreenVersion++ }
+            )
+
             Box {
                 ToolChipButton(
                     icon = Icons.Default.AddPhotoAlternate,
@@ -417,105 +438,114 @@ fun EditorScreen(
 
     Scaffold(
         topBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .statusBarsPadding()
-            ) {
-                Row(
+            if (!isFullscreen) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .background(MaterialTheme.colorScheme.surface)
+                        .statusBarsPadding()
                 ) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
-                    }
-                    Text(
-                        text = notebook.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
+                        }
+                        Text(
+                            text = notebook.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
 
-                    IconButton(
-                        onClick = onUndo,
-                        enabled = state.canUndo,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "1つ戻る")
-                    }
-                    IconButton(
-                        onClick = onRedo,
-                        enabled = state.canRedo,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "1つ進む")
-                    }
+                        IconButton(
+                            onClick = onUndo,
+                            enabled = state.canUndo,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "1つ戻る", modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(
+                            onClick = onRedo,
+                            enabled = state.canRedo,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "1つ進む", modifier = Modifier.size(20.dp))
+                        }
 
-                    // Page Switcher (tapping the number opens Page Manager!)
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = { onSelectPage(state.currentPageIndex - 1) },
-                                enabled = state.currentPageIndex > 0,
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(Icons.Default.ChevronLeft, contentDescription = "前のページ", modifier = Modifier.size(18.dp))
+                        // Page Switcher (tapping the number opens Page Manager!)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { onSelectPage(state.currentPageIndex - 1) },
+                                    enabled = state.currentPageIndex > 0,
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Icon(Icons.Default.ChevronLeft, contentDescription = "前のページ", modifier = Modifier.size(18.dp))
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clickable { showPageManager = true }
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(Icons.Default.Layers, contentDescription = "ページ管理", modifier = Modifier.size(13.dp))
+                                    Text(
+                                        text = "${state.currentPageIndex + 1}/${notebook.pages.size}",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onSelectPage(state.currentPageIndex + 1) },
+                                    enabled = state.currentPageIndex < notebook.pages.lastIndex,
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Icon(Icons.Default.ChevronRight, contentDescription = "次のページ", modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = onAddPage,
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = "ページ追加", modifier = Modifier.size(18.dp))
+                                }
                             }
-                            Row(
-                                modifier = Modifier
-                                    .clickable { showPageManager = true }
-                                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(Icons.Default.Layers, contentDescription = "ページ管理", modifier = Modifier.size(13.dp))
-                                Text(
-                                    text = "${state.currentPageIndex + 1}/${notebook.pages.size}",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
-                            IconButton(
-                                onClick = { onSelectPage(state.currentPageIndex + 1) },
-                                enabled = state.currentPageIndex < notebook.pages.lastIndex,
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(Icons.Default.ChevronRight, contentDescription = "次のページ", modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(
-                                onClick = onAddPage,
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = "ページ追加", modifier = Modifier.size(18.dp))
-                            }
+                        }
+
+                        IconButton(
+                            onClick = { isFullscreen = true },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Default.Fullscreen, contentDescription = "集中モード", modifier = Modifier.size(20.dp))
+                        }
+
+                        IconButton(
+                            onClick = {
+                                exportInitialScope = ExportScope.CURRENT_PAGE
+                                exportInitialFormat = ExportFormat.PDF
+                                showExportDialog = true
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Default.IosShare, contentDescription = "書き出し", modifier = Modifier.size(20.dp))
                         }
                     }
 
-                    IconButton(
-                        onClick = {
-                            exportInitialScope = ExportScope.CURRENT_PAGE
-                            exportInitialFormat = ExportFormat.PDF
-                            showExportDialog = true
-                        },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(Icons.Default.IosShare, contentDescription = "書き出し")
+                    if (!state.preferences.bottomToolbarMode) {
+                        toolStrip(Modifier)
                     }
-                }
-
-                if (!state.preferences.bottomToolbarMode) {
-                    toolStrip(Modifier)
                 }
             }
         },
         bottomBar = {
-            if (state.preferences.bottomToolbarMode && !state.isZoomBoxVisible) {
+            if (!isFullscreen && state.preferences.bottomToolbarMode && !state.isZoomBoxVisible) {
                 Surface(
                     tonalElevation = 4.dp,
                     shadowElevation = 6.dp
@@ -556,10 +586,34 @@ fun EditorScreen(
                         view.writingGuideStyle = state.writingGuideStyle
                         view.lassoSelection = state.lassoSelection
                         view.zoomBoxTargetRect = if (state.isZoomBoxVisible) state.zoomBoxTargetRect else null
+                        view.rulerVisible = rulerVisible
+                        view.fitToScreenVersion = fitToScreenVersion
                         view.callbacks = canvasCallbacks
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                // Floating compact exit-fullscreen pill in Zen mode
+                if (isFullscreen) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onUndo, enabled = state.canUndo, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "1つ戻る", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { isFullscreen = false }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Default.FullscreenExit, contentDescription = "通常表示に戻る", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
 
                 // GoodNotes-style movable floating bar for current pen presets & editable color palette
                 if (state.activeTool == ActiveTool.PEN || state.activeTool == ActiveTool.HIGHLIGHTER) {

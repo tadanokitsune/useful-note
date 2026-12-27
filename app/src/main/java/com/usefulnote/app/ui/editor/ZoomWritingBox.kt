@@ -13,6 +13,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -440,127 +441,160 @@ fun ZoomWritingBoxPanel(
     onShapeSnappedFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Resizable panel height (user drags top handle bar up/down to resize the box itself!)
+    // Resizable panel height AND width (drag top bar for height, right edge bar for width!)
     var panelHeightDp by remember { mutableFloatStateOf(260f) }
+    var panelWidthFraction by remember { mutableFloatStateOf(1.0f) }
     val density = LocalDensity.current
 
-    Surface(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .height(panelHeightDp.dp),
-        tonalElevation = 6.dp,
-        shadowElevation = 10.dp,
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.BottomCenter
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Draggable top resize handle bar to adjust Zoom Box frame height
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures { change, dragAmount ->
-                            change.consume()
-                            val deltaDp = with(density) { dragAmount.toDp().value }
-                            panelHeightDp = (panelHeightDp - deltaDp).coerceIn(160f, 460f)
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(panelWidthFraction)
+                .height(panelHeightDp.dp),
+            tonalElevation = 6.dp,
+            shadowElevation = 10.dp,
+            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+        ) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    // Draggable top resize handle bar to adjust Zoom Box frame height
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .pointerInput(Unit) {
+                                detectVerticalDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val deltaDp = with(density) { dragAmount.toDp().value }
+                                    panelHeightDp = (panelHeightDp - deltaDp).coerceIn(160f, 460f)
+                                }
+                            }
+                            .padding(vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(44.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
+                        )
+                    }
+
+                    // Compact Zoom Box control header with ↩ Undo / ↪ Redo + navigation
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = autoAdvanceEnabled,
+                                onClick = onToggleAutoAdvance,
+                                label = { Text("自動送り", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.height(28.dp)
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = onCycleZoomLevel,
+                                label = { Text(zoomLevelLabel, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.height(28.dp)
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "1つ戻る", modifier = Modifier.size(17.dp))
+                            }
+                            IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "1つ進む", modifier = Modifier.size(17.dp))
+                            }
+                            IconButton(onClick = onStepLeft, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "左へ", modifier = Modifier.size(17.dp))
+                            }
+                            IconButton(onClick = onStepRight, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "右へ", modifier = Modifier.size(17.dp))
+                            }
+                            IconButton(onClick = onNewLine, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.KeyboardReturn, contentDescription = "改行", modifier = Modifier.size(17.dp))
+                            }
+                            IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "閉じる", modifier = Modifier.size(17.dp))
+                            }
                         }
                     }
-                    .padding(vertical = 5.dp),
-                contentAlignment = Alignment.Center
-            ) {
+
+                    // Magnified writing area (supports 2-finger pinch zoom & pan, strictly clipped to bounds)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clipToBounds()
+                            .border(1.dp, Color(0x332563EB))
+                    ) {
+                        AndroidView(
+                            factory = { ctx -> ZoomBoxCanvasView(ctx) },
+                            update = { view ->
+                                view.page = page
+                                view.pdfBackground = pdfBackground
+                                view.imageProvider = imageProvider
+                                view.targetRect = targetRect
+                                view.activeTool = activeTool
+                                view.penSettings = penSettings
+                                view.highlighterSettings = highlighterSettings
+                                view.eraserMode = eraserMode
+                                view.eraserRadiusPt = eraserRadiusPt
+                                view.inputMode = inputMode
+                                view.stabilizationConfig = stabilizationConfig
+                                view.holdToSnapEnabled = holdToSnapEnabled
+                                view.writingGuideStyle = writingGuideStyle
+                                view.autoAdvanceEnabled = autoAdvanceEnabled
+                                view.onTargetRectChanged = onTargetRectChanged
+                                view.onStrokeCompleted = onStrokeCompleted
+                                view.onEraseAt = onEraseAt
+                                view.onEraseFinished = onEraseFinished
+                                view.onAutoAdvanceTriggered = onStepRight
+                                view.onShapeSnappedFeedback = onShapeSnappedFeedback
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                // Right-edge draggable width resize handle bar
                 Box(
                     modifier = Modifier
-                        .width(44.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
-                )
-            }
-
-            // Compact Zoom Box control header with ↩ Undo / ↪ Redo + navigation
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .width(14.dp)
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures { change, dragAmount ->
+                                change.consume()
+                                val deltaFrac = dragAmount / 520f
+                                panelWidthFraction = (panelWidthFraction + deltaFrac).coerceIn(0.62f, 1.0f)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    FilterChip(
-                        selected = autoAdvanceEnabled,
-                        onClick = onToggleAutoAdvance,
-                        label = { Text("自動送り", style = MaterialTheme.typography.labelSmall) },
-                        modifier = Modifier.height(28.dp)
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = onCycleZoomLevel,
-                        label = { Text(zoomLevelLabel, style = MaterialTheme.typography.labelSmall) },
-                        modifier = Modifier.height(28.dp)
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
                     )
                 }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "1つ戻る", modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "1つ進む", modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = onStepLeft, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "左へ", modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = onStepRight, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "右へ", modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = onNewLine, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardReturn, contentDescription = "改行", modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "閉じる", modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-
-            // Magnified writing area (supports 2-finger pinch zoom & pan, strictly clipped to bounds)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .clipToBounds()
-                    .border(1.dp, Color(0x332563EB))
-            ) {
-                AndroidView(
-                    factory = { ctx -> ZoomBoxCanvasView(ctx) },
-                    update = { view ->
-                        view.page = page
-                        view.pdfBackground = pdfBackground
-                        view.imageProvider = imageProvider
-                        view.targetRect = targetRect
-                        view.activeTool = activeTool
-                        view.penSettings = penSettings
-                        view.highlighterSettings = highlighterSettings
-                        view.eraserMode = eraserMode
-                        view.eraserRadiusPt = eraserRadiusPt
-                        view.inputMode = inputMode
-                        view.stabilizationConfig = stabilizationConfig
-                        view.holdToSnapEnabled = holdToSnapEnabled
-                        view.writingGuideStyle = writingGuideStyle
-                        view.autoAdvanceEnabled = autoAdvanceEnabled
-                        view.onTargetRectChanged = onTargetRectChanged
-                        view.onStrokeCompleted = onStrokeCompleted
-                        view.onEraseAt = onEraseAt
-                        view.onEraseFinished = onEraseFinished
-                        view.onAutoAdvanceTriggered = onStepRight
-                        view.onShapeSnappedFeedback = onShapeSnappedFeedback
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
             }
         }
     }

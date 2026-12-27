@@ -93,6 +93,7 @@ fun FloatingPenBar(
     var offsetY by remember { mutableFloatStateOf(14f) }
     var barSize by remember { mutableStateOf(IntSize.Zero) }
     var isVertical by remember { mutableStateOf(false) }
+    var isCollapsed by remember { mutableStateOf(false) }
 
     var editingWidthSlot by remember { mutableIntStateOf(-1) }
     var showPaletteDialog by remember { mutableStateOf(false) }
@@ -107,13 +108,13 @@ fun FloatingPenBar(
         modifier = modifier
             .offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) }
             .onSizeChanged { barSize = it }
-            .widthIn(max = if (isVertical) 64.dp else 360.dp),
-        shape = RoundedCornerShape(22.dp),
+            .widthIn(max = if (isCollapsed) 48.dp else if (isVertical) 64.dp else 360.dp),
+        shape = if (isCollapsed) CircleShape else RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
         tonalElevation = 6.dp,
         shadowElevation = 8.dp
     ) {
-        val dragModifier = Modifier.pointerInput(containerSize, barSize, isVertical) {
+        val dragModifier = Modifier.pointerInput(containerSize, barSize, isVertical, isCollapsed) {
             detectDragGestures(
                 onDrag = { change, dragAmount ->
                     change.consume()
@@ -126,22 +127,21 @@ fun FloatingPenBar(
                     offsetX = newX
                     offsetY = newY
 
-                    // GoodNotes-style auto orientation: switch to vertical near left/right edges,
-                    // switch back to horizontal when dragged into the center zone
-                    val centerX = newX + barSize.width * 0.5f
-                    if (!isVertical && (centerX < cw * 0.18f || centerX > cw * 0.82f)) {
-                        isVertical = true
-                        offsetX = if (centerX < cw * 0.5f) 8f else (cw - 56f).coerceAtLeast(0f)
-                        offsetY = newY.coerceIn(0f, (ch - 260f).coerceAtLeast(0f))
-                    } else if (isVertical && centerX in (cw * 0.26f)..(cw * 0.74f)) {
-                        isVertical = false
+                    if (!isCollapsed) {
+                        val centerX = newX + barSize.width * 0.5f
+                        if (!isVertical && (centerX < cw * 0.18f || centerX > cw * 0.82f)) {
+                            isVertical = true
+                            offsetX = if (centerX < cw * 0.5f) 8f else (cw - 56f).coerceAtLeast(0f)
+                            offsetY = newY.coerceIn(0f, (ch - 260f).coerceAtLeast(0f))
+                        } else if (isVertical && centerX in (cw * 0.26f)..(cw * 0.74f)) {
+                            isVertical = false
+                        }
                     }
                 },
                 onDragEnd = {
-                    val cw = containerSize.width.toFloat().coerceAtLeast(1f)
-                    val centerX = offsetX + barSize.width * 0.5f
-                    if (isVertical) {
-                        // Snap cleanly to the nearest side edge when vertical
+                    if (!isCollapsed && isVertical) {
+                        val cw = containerSize.width.toFloat().coerceAtLeast(1f)
+                        val centerX = offsetX + barSize.width * 0.5f
                         offsetX = if (centerX < cw * 0.5f) {
                             8f
                         } else {
@@ -152,23 +152,40 @@ fun FloatingPenBar(
             )
         }
 
-        if (!isVertical) {
+        if (isCollapsed) {
+            // Compact mini-bubble: tap to expand, drag to move!
+            Box(
+                modifier = dragModifier
+                    .size(40.dp)
+                    .clickable { isCollapsed = false },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color(currentColorArgb))
+                        .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                )
+            }
+        } else if (!isVertical) {
             Row(
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Drag handle
+                // Drag handle (tap to collapse to mini-bubble!)
                 Box(
                     modifier = dragModifier
                         .size(26.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { isCollapsed = true },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Default.DragIndicator,
-                        contentDescription = "バーを移動",
+                        contentDescription = "移動（タップで折りたたみ）",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
@@ -253,12 +270,13 @@ fun FloatingPenBar(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                // Drag handle
+                // Drag handle (tap to collapse to mini-bubble!)
                 Box(
                     modifier = dragModifier
                         .size(28.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { isCollapsed = true },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
