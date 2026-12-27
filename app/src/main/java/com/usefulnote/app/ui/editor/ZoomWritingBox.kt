@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -300,7 +301,8 @@ fun ZoomWritingBoxPanel(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(235.dp),
+            .navigationBarsPadding()
+            .height(255.dp),
         tonalElevation = 6.dp,
         shadowElevation = 10.dp,
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)

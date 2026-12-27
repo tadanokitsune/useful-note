@@ -83,9 +83,10 @@ data class AppUiState(
 
     val zoomBoxLevelLabel: String
         get() = when (zoomBoxScalePreset) {
-            0 -> "2.2×"
-            1 -> "3.0×"
-            else -> "4.0×"
+            0 -> "4×"
+            1 -> "6×"
+            2 -> "8×"
+            else -> "10×"
         }
 }
 
@@ -100,6 +101,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
 
     private val undoHistory = UndoHistory(maxHistory = 60)
     private var eraseGestureRecordedUndo = false
+    private var previousToolBeforeEraser: ActiveTool = ActiveTool.PEN
 
     init {
         viewModelScope.launch {
@@ -253,6 +255,10 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     // ---- Tools & Pen Customization ----
 
     fun setActiveTool(tool: ActiveTool) {
+        val current = _uiState.value.activeTool
+        if (tool == ActiveTool.ERASER && current != ActiveTool.ERASER) {
+            previousToolBeforeEraser = current
+        }
         _uiState.update {
             it.copy(
                 activeTool = tool,
@@ -404,6 +410,9 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         if (eraseGestureRecordedUndo) {
             eraseGestureRecordedUndo = false
             persistCurrentNotebook()
+        }
+        if (_uiState.value.activeTool == ActiveTool.ERASER) {
+            _uiState.update { it.copy(activeTool = previousToolBeforeEraser) }
         }
     }
 
@@ -644,7 +653,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     fun cycleZoomBoxScale() {
         val state = _uiState.value
         val page = state.currentPage ?: return
-        val nextPreset = (state.zoomBoxScalePreset + 1) % 3
+        val nextPreset = (state.zoomBoxScalePreset + 1) % 4
         val rect = computeZoomRectForPreset(
             pageWidth = page.widthPt,
             pageHeight = page.heightPt,
@@ -663,8 +672,8 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         val state = _uiState.value
         val page = state.currentPage ?: return
         val zr = state.zoomBoxTargetRect
-        val step = zr.width * 0.62f
-        val margin = 24f
+        val step = zr.width * 0.65f
+        val margin = 16f
         if (zr.right + step * 0.35f <= page.widthPt - margin) {
             val newLeft = (zr.left + step).coerceAtMost(page.widthPt - zr.width)
             _uiState.update { it.copy(zoomBoxTargetRect = RectBounds(newLeft, zr.top, newLeft + zr.width, zr.bottom)) }
@@ -676,8 +685,8 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     fun stepZoomBoxLeft() {
         val state = _uiState.value
         val zr = state.zoomBoxTargetRect
-        val step = zr.width * 0.62f
-        val newLeft = (zr.left - step).coerceAtLeast(16f)
+        val step = zr.width * 0.65f
+        val newLeft = (zr.left - step).coerceAtLeast(12f)
         _uiState.update { it.copy(zoomBoxTargetRect = RectBounds(newLeft, zr.top, newLeft + zr.width, zr.bottom)) }
     }
 
@@ -685,7 +694,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         val state = _uiState.value
         val page = state.currentPage ?: return
         val zr = state.zoomBoxTargetRect
-        val lineStep = (zr.height * 0.68f).coerceAtLeast(22f)
+        val lineStep = (zr.height * 0.78f).coerceAtLeast(18f)
         val newTop = (zr.top + lineStep).coerceAtMost(max(0f, page.heightPt - zr.height))
         val newLeft = 24f
         _uiState.update {
@@ -700,12 +709,15 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         left: Float,
         top: Float
     ): RectBounds {
+        // High-magnification target slices (approx 4x, 6x, 8x, 10x on a smartphone screen)
         val w = when (preset) {
-            0 -> min(pageWidth * 0.56f, 260f)
-            1 -> min(pageWidth * 0.42f, 195f)
-            else -> min(pageWidth * 0.30f, 145f)
-        }
-        val h = (w * 0.44f).coerceAtLeast(52f)
+            0 -> min(pageWidth * 0.25f, 132f) // 4x
+            1 -> min(pageWidth * 0.17f, 92f)  // 6x (default)
+            2 -> min(pageWidth * 0.125f, 68f) // 8x
+            else -> min(pageWidth * 0.095f, 52f) // 10x
+        }.coerceAtLeast(36f)
+        // Match the wide ZoomBoxCanvasView aspect ratio (~2.0:1) so it fills edge-to-edge
+        val h = (w * 0.50f).coerceAtLeast(22f)
         val clampedL = left.coerceIn(0f, max(0f, pageWidth - w))
         val clampedT = top.coerceIn(0f, max(0f, pageHeight - h))
         return RectBounds(clampedL, clampedT, clampedL + w, clampedT + h)

@@ -358,15 +358,31 @@ class NoteCanvasView(context: Context) : View(context) {
             }
         }
 
-        // Zoom Writing Box target frame indicator on the page
+        // Zoom Writing Box target frame indicator + easy-to-grab bottom pill handle
         zoomBoxTargetRect?.let { zr ->
             val rect = RectF(zr.left, zr.top, zr.right, zr.bottom)
             zoomTargetPaint.strokeWidth = 2f / zoomScale
             canvas.drawRect(rect, zoomTargetFillPaint)
             canvas.drawRect(rect, zoomTargetPaint)
+
+            val pillW = (28f / zoomScale).coerceIn(10f, 44f)
+            val pillH = (10f / zoomScale).coerceIn(4f, 16f)
+            val cx = rect.centerX()
+            val cy = rect.bottom + pillH * 0.65f
+            canvas.drawRoundRect(
+                RectF(cx - pillW * 0.5f, cy - pillH * 0.5f, cx + pillW * 0.5f, cy + pillH * 0.5f),
+                pillH * 0.5f,
+                pillH * 0.5f,
+                handleAccentFillPaint
+            )
         }
 
         canvas.restore()
+    }
+
+    private fun isNearZoomTargetBox(px: Float, py: Float, zr: RectBounds): Boolean {
+        val margin = (22f / zoomScale).coerceIn(12f, 40f)
+        return zr.expanded(margin).contains(px, py)
     }
 
     private fun isNearAnyCornerHandle(px: Float, py: Float, b: RectBounds): Boolean {
@@ -434,9 +450,9 @@ class NoteCanvasView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 activePointerId = event.getPointerId(0)
 
-                // Check if user tapped inside the Zoom Box target frame to reposition it
+                // Always allow dragging the Zoom Box target frame on the page with a finger
                 zoomBoxTargetRect?.let { zr ->
-                    if (zr.contains(px, py) && activeTool == ActiveTool.HAND) {
+                    if (isNearZoomTargetBox(px, py, zr)) {
                         isDraggingZoomTarget = true
                         zoomDragLastX = px
                         zoomDragLastY = py
@@ -574,7 +590,7 @@ class NoteCanvasView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val zr = zoomBoxTargetRect
-                if (zr != null && zr.contains(px, py)) {
+                if (zr != null && isNearZoomTargetBox(px, py, zr)) {
                     isDraggingZoomTarget = true
                     zoomDragLastX = px
                     zoomDragLastY = py

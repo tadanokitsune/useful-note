@@ -74,9 +74,9 @@ data class PenSettings(
 
 @Serializable
 data class HighlighterSettings(
-    val colorArgb: Int = 0xFFFFEB3B.toInt(),
+    val colorArgb: Int = 0xFFFFF026.toInt(),
     val widthPt: Float = 15.0f,
-    val alpha: Float = 0.36f
+    val alpha: Float = 0.45f
 )
 
 @Serializable
@@ -105,12 +105,12 @@ object DefaultPalettes {
     )
 
     val highlighterColors: List<Int> = listOf(
-        0xFFFFEB3B.toInt(), // Classic Yellow
+        0xFFFFF026.toInt(), // Bright Neon Yellow
         0xFF4ADE80.toInt(), // Mint Green
         0xFF38BDF8.toInt(), // Sky Blue
         0xFFFB7185.toInt(), // Coral Pink
         0xFFC084FC.toInt(), // Lavender
-        0xFFFB923C.toInt()  // Peach Orange
+        0xFFFFB020.toInt()  // Bright Orange
     )
 
     val initialCustomColors: List<Int> = listOf(

@@ -325,13 +325,22 @@ object StrokeRenderer {
     ) {
         val path = buildSmoothPath(stroke, dx, dy)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = color
             style = Paint.Style.STROKE
             strokeWidth = stroke.baseWidth
             strokeCap = Paint.Cap.SQUARE
             strokeJoin = Paint.Join.ROUND
             if (!isDarkPaper) {
+                // Blend color with white at full opacity (alpha=255) before MULTIPLY so Android's
+                // hardware canvas produces pure bright yellow (not muddy green-brown) while keeping
+                // dark PDF text underneath 100% sharp and readable.
+                val a = stroke.alpha.coerceIn(0.15f, 0.75f)
+                val r = (255f * (1f - a) + Color.red(stroke.colorArgb) * a).toInt().coerceIn(0, 255)
+                val g = (255f * (1f - a) + Color.green(stroke.colorArgb) * a).toInt().coerceIn(0, 255)
+                val b = (255f * (1f - a) + Color.blue(stroke.colorArgb) * a).toInt().coerceIn(0, 255)
+                this.color = Color.argb(255, r, g, b)
                 xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+            } else {
+                this.color = color
             }
         }
         canvas.drawPath(path, paint)
