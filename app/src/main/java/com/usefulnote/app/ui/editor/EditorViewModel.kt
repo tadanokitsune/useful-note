@@ -96,7 +96,10 @@ data class AppUiState(
     // On-device OCR / Handwriting-to-Text state
     val isRecognizingText: Boolean = false,
     val ocrProgressLabel: String? = null,
-    val pendingOcrConvertText: String? = null
+    val pendingOcrConvertText: String? = null,
+
+    // Custom & preset stickers (handwriting + text)
+    val stickers: List<com.usefulnote.app.model.StickerItem> = emptyList()
 ) {
     val currentPage: PageData?
         get() = currentNotebook?.pages?.getOrNull(currentPageIndex)
@@ -131,7 +134,8 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val prefs = repository.loadPreferences()
             val list = repository.listNotebooks()
-            _uiState.update { it.copy(notebooks = list, preferences = prefs) }
+            val loadedStickers = repository.loadStickers()
+            _uiState.update { it.copy(notebooks = list, preferences = prefs, stickers = loadedStickers) }
             if (prefs.cloudSync.autoSyncEnabled && !prefs.cloudSync.folderUri.isNullOrBlank()) {
                 syncCloudNow(silentIfNotConfigured = true)
             }
@@ -1202,6 +1206,183 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             }
             showBanner("画像をトリミングしました")
         }
+    }
+
+    fun selectImageById(imageId: String) {
+        val page = _uiState.value.currentPage ?: return
+        val img = page.images.firstOrNull { it.id == imageId } ?: return
+        val strokeIds = mutableSetOf<String>()
+        val imageIds = mutableSetOf(img.id)
+        val textBoxIds = mutableSetOf<String>()
+        img.groupId?.let { gid ->
+            page.strokes.filter { it.groupId == gid }.forEach { strokeIds.add(it.id) }
+            page.images.filter { it.groupId == gid }.forEach { imageIds.add(it.id) }
+            page.textBoxes.filter { it.groupId == gid }.forEach { textBoxIds.add(it.id) }
+        }
+        val bounds = LassoEngine.computeSelectionBounds(page, strokeIds, imageIds, textBoxIds)
+        _uiState.update {
+            it.copy(
+                activeTool = ActiveTool.LASSO,
+                lassoSelection = LassoSelection(strokeIds, imageIds, textBoxIds, bounds)
+            )
+        }
+    }
+
+    fun reorderSelectionLayer(action: com.usefulnote.app.model.LayerOrderAction) {
+        val sel = _uiState.value.lassoSelection
+        if (sel.imageIds.isEmpty() && sel.textBoxIds.isEmpty()) return
+        reorderLayer(sel.imageIds, sel.textBoxIds, action)
+    }
+
+    fun reorderTextBoxLayer(textBoxId: String, action: com.usefulnote.app.model.LayerOrderAction) {
+        reorderLayer(emptySet(), setOf(textBoxId), action)
+    }
+
+    private fun reorderLayer(
+        imageIds: Set<String>,
+        textBoxIds: Set<String>,
+        action: com.usefulnote.app.model.LayerOrderAction
+    ) {
+        val page = _uiState.value.currentPage ?: return
+        val allZ = page.images.map { it.zIndex } + page.textBoxes.map { it.zIndex }
+        val maxZ = (allZ.maxOrNull() ?: 0).coerceAtLeast(0)
+        val minZ = (allZ.minOrNull() ?: 0).coerceAtMost(0)
+
+        mutateCurrentPage(action.labelJa) { p ->
+            fun nextZ(cur: Int): Int = when (action) {
+                com.usefulnote.app.model.LayerOrderAction.BRING_TO_FRONT -> maxZ + 1
+                com.usefulnote.app.model.LayerOrderAction.SEND_TO_BACK -> minZ - 1
+                com.usefulnote.app.model.LayerOrderAction.BRING_FORWARD -> cur + 1
+                com.usefulnote.app.model.LayerOrderAction.SEND_BACKWARD -> cur - 1
+            }
+            p.copy(
+                images = p.images.map { img ->
+                    if (img.id in imageIds) img.copy(zIndex = nextZ(img.zIndex)) else img
+                },
+                textBoxes = p.textBoxes.map { tb ->
+                    if (tb.id in textBoxIds) tb.copy(zIndex = nextZ(tb.zIndex)) else tb
+                }
+            )
+        }
+        showBanner("レイヤーを${action.labelJa}移動しました")
+    }
+
+    // ---- Stickers (Handwriting + Text) ----
+
+    fun saveSelectionAsSticker(name: String, category: String = "マイステッカー") {
+        val state = _uiState.value
+        val page = state.currentPage ?: return
+        val sel = state.lassoSelection
+        val selectedStrokes = page.strokes.filter { it.id in sel.strokeIds }
+        val selectedTexts = page.textBoxes.filter { it.id in sel.textBoxIds }
+        if (selectedStrokes.isEmpty() && selectedTexts.isEmpty()) {
+            showBanner("手書きまたはテキストを選択してください")
+            return
+        }
+        val bounds = LassoEngine.computeSelectionBounds(page, sel.strokeIds, emptySet(), sel.textBoxIds)
+            ?: return
+        val pad = 4f
+        val ox = bounds.left - pad
+        val oy = bounds.top - pad
+        val normStrokes = selectedStrokes.map { s ->
+            s.copy(id = UUID.randomUUID().toString(), groupId = null).translated(-ox, -oy)
+        }
+        val normTexts = selectedTexts.map { tb ->
+            tb.copy(id = UUID.randomUUID().toString(), groupId = null).translated(-ox, -oy)
+        }
+        val sticker = com.usefulnote.app.model.StickerItem(
+            name = name.trim().ifEmpty { "ステッカー" },
+            category = category.trim().ifEmpty { "マイステッカー" },
+            widthPt = (bounds.width + pad * 2f).coerceAtLeast(24f),
+            heightPt = (bounds.height + pad * 2f).coerceAtLeast(24f),
+            strokes = normStrokes,
+            textBoxes = normTexts
+        )
+        val updated = listOf(sticker) + state.stickers
+        _uiState.update { it.copy(stickers = updated) }
+        viewModelScope.launch { repository.saveStickers(updated) }
+        showBanner("ステッカー「${sticker.name}」を登録しました")
+    }
+
+    fun createTextSticker(
+        name: String,
+        text: String,
+        fontSizePt: Float,
+        colorArgb: Int,
+        isVertical: Boolean,
+        category: String = "マイステッカー"
+    ) {
+        val trimmedText = text.trim()
+        if (trimmedText.isEmpty()) return
+        val tb = com.usefulnote.app.model.TextBoxItem(
+            text = trimmedText,
+            x = 4f,
+            y = 4f,
+            width = 180f,
+            fontSizePt = fontSizePt,
+            colorArgb = colorArgb,
+            isVertical = isVertical
+        )
+        val b = tb.tightTextBounds()
+        val sticker = com.usefulnote.app.model.StickerItem(
+            name = name.trim().ifEmpty { trimmedText.take(10) },
+            category = category.trim().ifEmpty { "マイステッカー" },
+            widthPt = (b.width + 8f).coerceAtLeast(28f),
+            heightPt = (b.height + 8f).coerceAtLeast(28f),
+            textBoxes = listOf(tb)
+        )
+        val updated = listOf(sticker) + _uiState.value.stickers
+        _uiState.update { it.copy(stickers = updated) }
+        viewModelScope.launch { repository.saveStickers(updated) }
+        showBanner("テキストステッカー「${sticker.name}」を作成しました")
+    }
+
+    fun deleteSticker(stickerId: String) {
+        val updated = _uiState.value.stickers.filterNot { it.id == stickerId }
+        _uiState.update { it.copy(stickers = updated) }
+        viewModelScope.launch { repository.saveStickers(updated) }
+        showBanner("ステッカーを削除しました")
+    }
+
+    fun insertStickerToPage(sticker: com.usefulnote.app.model.StickerItem) {
+        val page = _uiState.value.currentPage ?: return
+        val targetX = ((page.widthPt - sticker.widthPt) * 0.5f).coerceAtLeast(16f)
+        val targetY = ((page.heightPt - sticker.heightPt) * 0.38f).coerceAtLeast(24f)
+        val totalElems = sticker.strokes.size + sticker.textBoxes.size
+        val sharedGroupId = if (totalElems >= 2) UUID.randomUUID().toString() else null
+
+        val newStrokeIds = mutableSetOf<String>()
+        val newTextIds = mutableSetOf<String>()
+
+        mutateCurrentPage("ステッカー配置: ${sticker.name}") { p ->
+            val placedStrokes = sticker.strokes.map { s ->
+                val nid = UUID.randomUUID().toString()
+                newStrokeIds.add(nid)
+                s.copy(id = nid, groupId = sharedGroupId).translated(targetX, targetY)
+            }
+            val placedTexts = sticker.textBoxes.map { tb ->
+                val nid = UUID.randomUUID().toString()
+                newTextIds.add(nid)
+                tb.copy(id = nid, groupId = sharedGroupId).translated(targetX, targetY)
+            }
+            p.copy(
+                strokes = p.strokes + placedStrokes,
+                textBoxes = p.textBoxes + placedTexts
+            )
+        }
+        val updatedPage = _uiState.value.currentPage ?: return
+        val bounds = LassoEngine.computeSelectionBounds(updatedPage, newStrokeIds, emptySet(), newTextIds)
+        _uiState.update {
+            it.copy(
+                activeTool = ActiveTool.LASSO,
+                lassoSelection = LassoSelection(
+                    strokeIds = newStrokeIds,
+                    textBoxIds = newTextIds,
+                    bounds = bounds
+                )
+            )
+        }
+        showBanner("ステッカー「${sticker.name}」を配置しました")
     }
 
     fun deleteLassoSelection() {

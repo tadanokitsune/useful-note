@@ -67,9 +67,8 @@ object StrokeRenderer {
             selectionOffsetX != 0f ||
             selectionOffsetY != 0f
 
-        // 3. Pasted images
-        for (img in page.images) {
-            val bmp = imageProvider(img.fileName) ?: continue
+        fun drawSingleImage(img: PastedImage) {
+            val bmp = imageProvider(img.fileName) ?: return
             val isSel = img.id in selectedImageIds
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             canvas.save()
@@ -84,6 +83,28 @@ object StrokeRenderer {
             canvas.drawBitmap(bmp, null, RectF(img.x, img.y, img.x + img.width, img.y + img.height), paint)
             canvas.restore()
         }
+
+        fun drawSingleTextBox(tb: com.usefulnote.app.model.TextBoxItem) {
+            val isSel = tb.id in selectedTextBoxIds
+            canvas.save()
+            if (isSel && hasSelectionTransform) {
+                canvas.translate(selectionOffsetX, selectionOffsetY)
+                canvas.rotate(selectionRotationDeg, selectionPivotX, selectionPivotY)
+                canvas.scale(selectionScaleX, selectionScaleY, selectionPivotX, selectionPivotY)
+            }
+            drawTextBox(canvas, tb)
+            canvas.restore()
+        }
+
+        // 3a. Back layer (zIndex < 0): images & text boxes explicitly sent behind ink/default layer
+        val backItems = buildList<Pair<Int, () -> Unit>> {
+            page.images.filter { it.zIndex < 0 }.forEach { img -> add(img.zIndex to { drawSingleImage(img) }) }
+            page.textBoxes.filter { it.zIndex < 0 }.forEach { tb -> add(tb.zIndex to { drawSingleTextBox(tb) }) }
+        }.sortedBy { it.first }
+        backItems.forEach { it.second() }
+
+        // 3b. Default-layer pasted images (zIndex == 0, underneath handwriting ink)
+        page.images.filter { it.zIndex == 0 }.forEach { drawSingleImage(it) }
 
         // 4. Highlighters first (so black ink stays crisp on top)
         for (stroke in page.strokes) {
@@ -117,18 +138,15 @@ object StrokeRenderer {
             }
         }
 
-        // 6. Text boxes
-        for (tb in page.textBoxes) {
-            val isSel = tb.id in selectedTextBoxIds
-            canvas.save()
-            if (isSel && hasSelectionTransform) {
-                canvas.translate(selectionOffsetX, selectionOffsetY)
-                canvas.rotate(selectionRotationDeg, selectionPivotX, selectionPivotY)
-                canvas.scale(selectionScaleX, selectionScaleY, selectionPivotX, selectionPivotY)
-            }
-            drawTextBox(canvas, tb)
-            canvas.restore()
-        }
+        // 6a. Default-layer text boxes (zIndex == 0, above handwriting ink)
+        page.textBoxes.filter { it.zIndex == 0 }.forEach { drawSingleTextBox(it) }
+
+        // 6b. Front layer (zIndex > 0): images & text boxes explicitly brought forward/to front
+        val frontItems = buildList<Pair<Int, () -> Unit>> {
+            page.images.filter { it.zIndex > 0 }.forEach { img -> add(img.zIndex to { drawSingleImage(img) }) }
+            page.textBoxes.filter { it.zIndex > 0 }.forEach { tb -> add(tb.zIndex to { drawSingleTextBox(tb) }) }
+        }.sortedBy { it.first }
+        frontItems.forEach { it.second() }
 
         // 7. Study Masking Tapes (暗記テープ) rendered on top so they hide ink/text underneath
         for (tape in page.maskTapes) {

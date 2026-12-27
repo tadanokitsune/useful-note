@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -213,6 +214,13 @@ fun EditorScreen(
     onSwitchTab: (String) -> Unit = {},
     onOpenNotebookInTab: (String) -> Unit = {},
     onCloseTab: (String) -> Unit = {},
+    onImageTapped: (String) -> Unit = {},
+    onReorderSelectionLayer: (com.usefulnote.app.model.LayerOrderAction) -> Unit = {},
+    onReorderTextBoxLayer: (String, com.usefulnote.app.model.LayerOrderAction) -> Unit = { _, _ -> },
+    onInsertSticker: (com.usefulnote.app.model.StickerItem) -> Unit = {},
+    onSaveSelectionAsSticker: (String, String) -> Unit = { _, _ -> },
+    onCreateTextSticker: (String, String, Float, Int, Boolean, String) -> Unit = { _, _, _, _, _, _ -> },
+    onDeleteSticker: (String) -> Unit = {},
     onExport: (ExportFormat, ExportScope, ExportAction, Boolean, Set<Int>) -> Unit
 ) {
     val notebook = state.currentNotebook ?: return
@@ -228,6 +236,9 @@ fun EditorScreen(
     var showTabMenu by remember { mutableStateOf(false) }
     var showAddTabDialog by remember { mutableStateOf(false) }
     var showMarginExpandDialog by remember { mutableStateOf(false) }
+    var showStickerSheet by remember { mutableStateOf(false) }
+    var showSaveStickerDialog by remember { mutableStateOf(false) }
+    var showLayerMenu by remember { mutableStateOf(false) }
     var pendingTextTap by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var editingTextBox by remember { mutableStateOf<com.usefulnote.app.model.TextBoxItem?>(null) }
     var showNotebookSearch by remember { mutableStateOf(false) }
@@ -282,6 +293,7 @@ fun EditorScreen(
                 onSetActiveTool(ActiveTool.TEXT)
                 editingTextBox = textBox
             }
+            override fun onImageTapped(imageId: String) = onImageTapped(imageId)
             override fun onHyperlinkTapped(linkTarget: String) = onOpenHyperlink(linkTarget)
             override fun onMaskTapeCreated(rect: RectBounds) = onMaskTapeCreated(rect)
             override fun onMaskTapeToggle(tapeId: String) = onMaskTapeToggle(tapeId)
@@ -525,6 +537,13 @@ fun EditorScreen(
                 label = "余白拡張",
                 selected = showMarginExpandDialog,
                 onClick = { showMarginExpandDialog = true }
+            )
+
+            ToolChipButton(
+                icon = Icons.Default.AutoAwesome,
+                label = "ステッカー",
+                selected = showStickerSheet,
+                onClick = { showStickerSheet = true }
             )
 
             ToolChipButton(
@@ -1241,6 +1260,36 @@ fun EditorScreen(
                                     Text("グループ化", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
+                            if (state.lassoSelection.imageIds.isNotEmpty() || state.lassoSelection.textBoxIds.isNotEmpty()) {
+                                Box {
+                                    TextButton(onClick = { showLayerMenu = true }) {
+                                        Icon(Icons.Default.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text("順序", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    DropdownMenu(
+                                        expanded = showLayerMenu,
+                                        onDismissRequest = { showLayerMenu = false }
+                                    ) {
+                                        com.usefulnote.app.model.LayerOrderAction.entries.forEach { act ->
+                                            DropdownMenuItem(
+                                                text = { Text(act.labelJa) },
+                                                onClick = {
+                                                    showLayerMenu = false
+                                                    onReorderSelectionLayer(act)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (state.lassoSelection.strokeIds.isNotEmpty() || state.lassoSelection.textBoxIds.isNotEmpty()) {
+                                TextButton(onClick = { showSaveStickerDialog = true }) {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("ステッカー登録", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                             if (hasGroupedInSelection) {
                                 TextButton(onClick = onUngroupSelection) {
                                     Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1721,6 +1770,22 @@ fun EditorScreen(
                             )
                         }
                     }
+                    Text("レイヤー順序", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        com.usefulnote.app.model.LayerOrderAction.entries.forEach { act ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    onReorderTextBoxLayer(target.id, act)
+                                    editingTextBox = null
+                                },
+                                label = { Text(act.labelJa, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -1761,6 +1826,60 @@ fun EditorScreen(
         } else {
             showImageCropDialog = false
         }
+    }
+
+    if (showStickerSheet) {
+        StickerPickerSheet(
+            stickers = state.stickers,
+            onDismiss = { showStickerSheet = false },
+            onSelectSticker = onInsertSticker,
+            onCreateTextSticker = onCreateTextSticker,
+            onDeleteSticker = onDeleteSticker
+        )
+    }
+
+    if (showSaveStickerDialog) {
+        var stickerName by remember { mutableStateOf("") }
+        var stickerCategory by remember { mutableStateOf("マイステッカー") }
+        AlertDialog(
+            onDismissRequest = { showSaveStickerDialog = false },
+            title = { Text("ステッカーとして登録") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "選択中の手書き・テキストをステッカーに保存します。他のノートでも何度でも貼り付けられます。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = stickerName,
+                        onValueChange = { stickerName = it },
+                        label = { Text("ステッカー名") },
+                        placeholder = { Text("例: グラフ枠、重要スタンプ") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = stickerCategory,
+                        onValueChange = { stickerCategory = it },
+                        label = { Text("カテゴリ") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveSelectionAsSticker(stickerName, stickerCategory)
+                        showSaveStickerDialog = false
+                    }
+                ) { Text("登録") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveStickerDialog = false }) { Text("キャンセル") }
+            }
+        )
     }
 
     if (showNotebookSearch) {

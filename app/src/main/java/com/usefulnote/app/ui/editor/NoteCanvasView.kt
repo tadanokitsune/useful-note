@@ -50,6 +50,7 @@ interface NoteCanvasCallbacks {
     fun onZoomTargetMoved(newRect: RectBounds)
     fun onTextBoxTap(pageX: Float, pageY: Float)
     fun onTextBoxSelected(textBox: com.usefulnote.app.model.TextBoxItem)
+    fun onImageTapped(imageId: String) {}
     fun onHyperlinkTapped(linkTarget: String) {}
     fun onMaskTapeCreated(rect: RectBounds)
     fun onMaskTapeToggle(tapeId: String)
@@ -1360,6 +1361,15 @@ class NoteCanvasView(context: Context) : View(context) {
                     )
                     if (rect.width > 4f && rect.height > 4f) {
                         callbacks?.onLassoRectCompleted(rect)
+                    } else {
+                        val hitText = page.textBoxes.sortedBy { it.zIndex }.lastOrNull { it.tightTextBounds().expanded(4f).contains(px, py) }
+                        val hitImg = page.images.sortedBy { it.zIndex }.lastOrNull { it.bounds().expanded(3f).contains(px, py) }
+                        when {
+                            hitText != null && (hitImg == null || hitText.zIndex >= hitImg.zIndex) ->
+                                callbacks?.onTextBoxSelected(hitText)
+                            hitImg != null ->
+                                callbacks?.onImageTapped(hitImg.id)
+                        }
                     }
                     invalidate()
                 }
@@ -1369,6 +1379,15 @@ class NoteCanvasView(context: Context) : View(context) {
                     lassoPolygon.clear()
                     if (poly.size >= 3) {
                         callbacks?.onLassoCompleted(poly)
+                    } else {
+                        val hitText = page.textBoxes.sortedBy { it.zIndex }.lastOrNull { it.tightTextBounds().expanded(4f).contains(px, py) }
+                        val hitImg = page.images.sortedBy { it.zIndex }.lastOrNull { it.bounds().expanded(3f).contains(px, py) }
+                        when {
+                            hitText != null && (hitImg == null || hitText.zIndex >= hitImg.zIndex) ->
+                                callbacks?.onTextBoxSelected(hitText)
+                            hitImg != null ->
+                                callbacks?.onImageTapped(hitImg.id)
+                        }
                     }
                     invalidate()
                 }
@@ -1430,11 +1449,18 @@ class NoteCanvasView(context: Context) : View(context) {
                 isDraggingZoomTarget = false
                 val tapTb = tapCandidateTextBox
                 tapCandidateTextBox = null
-                if (tapTb != null && event.actionMasked == MotionEvent.ACTION_UP) {
+                if (!isReadOnlyMode && event.actionMasked == MotionEvent.ACTION_UP) {
                     val dist = hypot(event.x - tapDownViewX, event.y - tapDownViewY)
                     val dur = event.eventTime - tapDownTimeMs
                     if (dist < 12f && dur < 260L) {
-                        callbacks?.onTextBoxSelected(tapTb)
+                        if (tapTb != null) {
+                            callbacks?.onTextBoxSelected(tapTb)
+                        } else {
+                            val hitImg = page.images.sortedBy { it.zIndex }.lastOrNull { it.bounds().contains(px, py) }
+                            if (hitImg != null) {
+                                callbacks?.onImageTapped(hitImg.id)
+                            }
+                        }
                     }
                 }
             }

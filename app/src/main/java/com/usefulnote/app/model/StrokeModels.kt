@@ -165,7 +165,8 @@ data class PastedImage(
     val width: Float,
     val height: Float,
     val rotationDeg: Float = 0f,
-    val groupId: String? = null
+    val groupId: String? = null,
+    val zIndex: Int = 0
 ) {
     fun bounds(): RectBounds = RectBounds(x, y, x + width, y + height)
 
@@ -212,7 +213,8 @@ data class TextBoxItem(
     val rotationDeg: Float = 0f,
     val isVertical: Boolean = false,
     val linkUrl: String? = null,
-    val groupId: String? = null
+    val groupId: String? = null,
+    val zIndex: Int = 0
 ) {
     /**
      * Returns the explicit [linkUrl] if set, or the first http(s) URL embedded in [text].
@@ -450,3 +452,165 @@ data class Notebook(
     val isPinned: Boolean = false,
     val pages: List<PageData> = listOf(PageData())
 )
+
+enum class LayerOrderAction(val labelJa: String) {
+    BRING_TO_FRONT("最前面へ"),
+    BRING_FORWARD("前面へ"),
+    SEND_BACKWARD("背面へ"),
+    SEND_TO_BACK("最背面へ")
+}
+
+@Serializable
+data class StickerItem(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val category: String = "マイステッカー",
+    val widthPt: Float = 80f,
+    val heightPt: Float = 40f,
+    val strokes: List<Stroke> = emptyList(),
+    val textBoxes: List<TextBoxItem> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+object DefaultStickers {
+    fun presets(): List<StickerItem> {
+        val starPts = listOf(
+            30f to 4f, 37f to 22f, 56f to 22f, 41f to 33f, 47f to 52f,
+            30f to 41f, 13f to 52f, 19f to 33f, 4f to 22f, 23f to 22f, 30f to 4f
+        ).map { (x, y) -> StrokePoint(x = x, y = y, width = 2.6f) }
+
+        val checkPts = listOf(
+            6f to 28f, 20f to 44f, 52f to 10f
+        ).map { (x, y) -> StrokePoint(x = x, y = y, width = 3.5f) }
+
+        val arrowShaft = listOf(4f to 22f, 56f to 22f).map { (x, y) -> StrokePoint(x = x, y = y, width = 3.0f) }
+        val arrowHead = listOf(42f to 10f, 56f to 22f, 42f to 34f).map { (x, y) -> StrokePoint(x = x, y = y, width = 3.0f) }
+
+        val boxPts = listOf(
+            4f to 4f, 116f to 4f, 116f to 44f, 4f to 44f, 4f to 4f
+        ).map { (x, y) -> StrokePoint(x = x, y = y, width = 2.2f) }
+
+        return listOf(
+            StickerItem(
+                id = "preset-important",
+                name = "重要!",
+                category = "プリセット",
+                widthPt = 92f,
+                heightPt = 32f,
+                textBoxes = listOf(
+                    TextBoxItem(
+                        id = "preset-tb-1",
+                        text = "★ 重要!",
+                        x = 4f,
+                        y = 4f,
+                        width = 88f,
+                        fontSizePt = 16f,
+                        colorArgb = 0xFFDC2626.toInt()
+                    )
+                )
+            ),
+            StickerItem(
+                id = "preset-exam",
+                name = "テストに出る",
+                category = "プリセット",
+                widthPt = 120f,
+                heightPt = 48f,
+                strokes = listOf(
+                    Stroke(
+                        id = "preset-st-box",
+                        penType = PenType.BALLPOINT,
+                        colorArgb = 0xFFEF4444.toInt(),
+                        baseWidth = 2.2f,
+                        points = boxPts
+                    )
+                ),
+                textBoxes = listOf(
+                    TextBoxItem(
+                        id = "preset-tb-2",
+                        text = "テストに出る",
+                        x = 14f,
+                        y = 14f,
+                        width = 100f,
+                        fontSizePt = 14f,
+                        colorArgb = 0xFFDC2626.toInt()
+                    )
+                )
+            ),
+            StickerItem(
+                id = "preset-vertical-point",
+                name = "縦書き「要点」",
+                category = "プリセット",
+                widthPt = 34f,
+                heightPt = 48f,
+                textBoxes = listOf(
+                    TextBoxItem(
+                        id = "preset-tb-3",
+                        text = "要点",
+                        x = 4f,
+                        y = 4f,
+                        width = 30f,
+                        fontSizePt = 16f,
+                        colorArgb = 0xFF2563EB.toInt(),
+                        isVertical = true
+                    )
+                )
+            ),
+            StickerItem(
+                id = "preset-star",
+                name = "星マーク",
+                category = "プリセット",
+                widthPt = 60f,
+                heightPt = 56f,
+                strokes = listOf(
+                    Stroke(
+                        id = "preset-st-star",
+                        penType = PenType.BALLPOINT,
+                        colorArgb = 0xFFF59E0B.toInt(),
+                        baseWidth = 2.6f,
+                        points = starPts
+                    )
+                )
+            ),
+            StickerItem(
+                id = "preset-check",
+                name = "チェック",
+                category = "プリセット",
+                widthPt = 58f,
+                heightPt = 52f,
+                strokes = listOf(
+                    Stroke(
+                        id = "preset-st-check",
+                        penType = PenType.BALLPOINT,
+                        colorArgb = 0xFF16A34A.toInt(),
+                        baseWidth = 3.5f,
+                        points = checkPts
+                    )
+                )
+            ),
+            StickerItem(
+                id = "preset-arrow",
+                name = "右矢印",
+                category = "プリセット",
+                widthPt = 62f,
+                heightPt = 44f,
+                strokes = listOf(
+                    Stroke(
+                        id = "preset-st-a1",
+                        penType = PenType.BALLPOINT,
+                        colorArgb = 0xFF2563EB.toInt(),
+                        baseWidth = 3.0f,
+                        points = arrowShaft
+                    ),
+                    Stroke(
+                        id = "preset-st-a2",
+                        penType = PenType.BALLPOINT,
+                        colorArgb = 0xFF2563EB.toInt(),
+                        baseWidth = 3.0f,
+                        points = arrowHead
+                    )
+                )
+            )
+        )
+    }
+}
+

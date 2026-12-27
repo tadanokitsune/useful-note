@@ -319,6 +319,15 @@ class MainActivity : ComponentActivity() {
                         onSwitchTab = { id -> viewModel.switchToTab(id) },
                         onOpenNotebookInTab = { id -> viewModel.openNotebookInNewTab(id) },
                         onCloseTab = { id -> viewModel.closeTab(id) },
+                        onImageTapped = { id -> viewModel.selectImageById(id) },
+                        onReorderSelectionLayer = { act -> viewModel.reorderSelectionLayer(act) },
+                        onReorderTextBoxLayer = { id, act -> viewModel.reorderTextBoxLayer(id, act) },
+                        onInsertSticker = { st -> viewModel.insertStickerToPage(st) },
+                        onSaveSelectionAsSticker = { name, cat -> viewModel.saveSelectionAsSticker(name, cat) },
+                        onCreateTextSticker = { name, txt, sz, col, vert, cat ->
+                            viewModel.createTextSticker(name, txt, sz, col, vert, cat)
+                        },
+                        onDeleteSticker = { id -> viewModel.deleteSticker(id) },
                         onExport = { fmt, scope, action, includeBg, selectedPages ->
                             viewModel.exportNote(fmt, scope, action, includeBg, selectedPages) { result ->
                                 result.shareIntent?.let { startActivity(it) }

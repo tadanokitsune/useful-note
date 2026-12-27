@@ -205,4 +205,18 @@ class NotebookRepository(private val context: Context) {
     suspend fun savePreferences(prefs: AppPreferences) = withContext(Dispatchers.IO) {
         prefsFile.writeText(json.encodeToString(prefs))
     }
+
+    private val stickersFile: File
+        get() = File(context.filesDir, "stickers.json")
+
+    suspend fun loadStickers(): List<com.usefulnote.app.model.StickerItem> = withContext(Dispatchers.IO) {
+        if (!stickersFile.exists()) return@withContext com.usefulnote.app.model.DefaultStickers.presets()
+        runCatching {
+            json.decodeFromString<List<com.usefulnote.app.model.StickerItem>>(stickersFile.readText())
+        }.getOrElse { com.usefulnote.app.model.DefaultStickers.presets() }
+    }
+
+    suspend fun saveStickers(stickers: List<com.usefulnote.app.model.StickerItem>) = withContext(Dispatchers.IO) {
+        stickersFile.writeText(json.encodeToString(stickers))
+    }
 }
