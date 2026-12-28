@@ -21,6 +21,10 @@ struct EditorView: View {
     @State private var stickerNameInput = ""
     @State private var newTextStickerInput = ""
     @State private var showBookmarksOnly = false
+    @State private var bookmarkRenamePageIdx: Int? = nil
+    @State private var bookmarkTitleInput = ""
+    @State private var exportRangeStart: Int = 1
+    @State private var exportRangeEnd: Int = 1
 
     // Page Sidebar multi-select
     @State private var isSidebarSelectMode = false
@@ -274,7 +278,7 @@ struct EditorView: View {
             }
         }
         .sheet(isPresented: $showSettingsSheet) {
-            SettingsSheet(store: store, onPickCloudFolder: {})
+            SettingsSheet(store: store)
         }
         .sheet(isPresented: $store.showOcrConvertSheet) {
             OcrConvertSheet(store: store)
@@ -301,6 +305,20 @@ struct EditorView: View {
             }
             Button("キャンセル", role: .cancel) { stickerNameInput = "" }
         }
+        .alert("しおりのタイトルを設定", isPresented: Binding(
+            get: { bookmarkRenamePageIdx != nil },
+            set: { if !$0 { bookmarkRenamePageIdx = nil } }
+        )) {
+            TextField("例: 第3章 まとめ", text: $bookmarkTitleInput)
+            Button("保存") {
+                if let idx = bookmarkRenamePageIdx {
+                    store.togglePageBookmark(at: idx, label: bookmarkTitleInput)
+                }
+                bookmarkRenamePageIdx = nil
+                bookmarkTitleInput = ""
+            }
+            Button("キャンセル", role: .cancel) { bookmarkRenamePageIdx = nil }
+        }
         .alert("現在のページをクリアしますか？", isPresented: $showClearPageConfirm) {
             Button("クリア", role: .destructive) { store.clearCurrentPage() }
             Button("キャンセル", role: .cancel) {}
@@ -320,7 +338,7 @@ struct EditorView: View {
                     .font(.system(size: 17, weight: .semibold))
             }
 
-            // Multi-Tab Switcher
+            // Multi-Tab Switcher (with Close Tab)
             Menu {
                 ForEach(store.openTabs) { tab in
                     Button {
@@ -334,6 +352,14 @@ struct EditorView: View {
                                 Image(systemName: "checkmark")
                             }
                         }
+                    }
+                }
+                if let curId = store.currentNotebook?.id, store.openTabs.count > 1 {
+                    Divider()
+                    Button(role: .destructive) {
+                        store.closeTab(curId)
+                    } label: {
+                        Label("現在のタブを閉じる", systemImage: "xmark.square")
                     }
                 }
             } label: {
@@ -783,6 +809,14 @@ struct EditorView: View {
                     } label: { Label("複製", systemImage: "plus.square.on.square") }
 
                     Button {
+                        store.scaleLassoSelectionByFactor(0.8)
+                    } label: { Text("0.8×") }
+
+                    Button {
+                        store.scaleLassoSelectionByFactor(1.25)
+                    } label: { Text("1.25×") }
+
+                    Button {
                         let sel = store.selection
                         let gid = UUID().uuidString
                         store.mutateCurrentPage(pushUndo: true) { p in
@@ -957,6 +991,17 @@ struct EditorView: View {
                                             .font(.caption)
                                             .foregroundStyle(page.isBookmarked ? Color.orange : Color.secondary)
                                     }
+                                    Button {
+                                        bookmarkRenamePageIdx = idx
+                                        bookmarkTitleInput = page.bookmarkTitle
+                                    } label: {
+                                        Image(systemName: "tag").font(.caption2)
+                                    }
+                                    Button {
+                                        store.insertPageAfter(idx)
+                                    } label: {
+                                        Image(systemName: "plus.square").font(.caption2)
+                                    }
                                     if idx > 0 {
                                         Button { store.movePage(from: idx, to: idx - 1) } label: {
                                             Image(systemName: "arrow.up").font(.caption2)
@@ -1024,6 +1069,22 @@ struct EditorView: View {
                         }
                     } label: {
                         Label("現在のページのみ PDF で共有", systemImage: "doc")
+                    }
+                    if let nb = store.currentNotebook, nb.pages.count > 1 {
+                        let maxP = nb.pages.count
+                        Stepper("開始ページ: P.\(min(maxP, max(1, exportRangeStart)))", value: $exportRangeStart, in: 1...maxP)
+                        Stepper("終了ページ: P.\(min(maxP, max(exportRangeStart, exportRangeEnd)))", value: $exportRangeEnd, in: max(1, exportRangeStart)...maxP)
+                        Button {
+                            let s = max(1, min(maxP, exportRangeStart)) - 1
+                            let e = max(s, min(maxP, exportRangeEnd) - 1)
+                            if let pdfUrl = store.repository.exportNotebookAsPdf(nb, pageIndices: Array(s...e), includePaperBackground: exportIncludePaper) {
+                                shareItems = [pdfUrl]
+                                showExportSheet = false
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
+                            }
+                        } label: {
+                            Label("P.\(min(maxP, max(1, exportRangeStart)))〜P.\(min(maxP, max(exportRangeStart, exportRangeEnd))) を PDF で共有", systemImage: "doc.on.doc")
+                        }
                     }
                 }
                 Section("画像書き出し・コピー") {

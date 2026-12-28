@@ -1,13 +1,21 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsSheet: View {
     @ObservedObject var store: AppStore
-    let onPickCloudFolder: () -> Void
-    var onPickCloudSyncFile: () -> Void = {}
-    var onCreateCloudSyncFile: () -> Void = {}
-    var onExportBackup: () -> Void = {}
-    var onRestoreBackup: () -> Void = {}
+    var onPickCloudFolder: (() -> Void)? = nil
+    var onPickCloudSyncFile: (() -> Void)? = nil
+    var onCreateCloudSyncFile: (() -> Void)? = nil
+    var onExportBackup: (() -> Void)? = nil
+    var onRestoreBackup: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
+
+    @State private var showInternalFolderPicker = false
+    @State private var showInternalSyncFilePicker = false
+    @State private var showInternalSyncFileCreator = false
+    @State private var showInternalBackupExporter = false
+    @State private var showInternalBackupImporter = false
+    @State private var exportDoc = SettingsJsonDocument(data: Data("{}".utf8))
 
     var body: some View {
         NavigationView {
@@ -136,13 +144,19 @@ struct SettingsSheet: View {
                         }
                     }
                     Button("Google Drive / OneDriveに新規同期ファイルを作成") {
-                        onCreateCloudSyncFile()
+                        if let cb = onCreateCloudSyncFile { cb() }
+                        else {
+                            exportDoc = SettingsJsonDocument(data: store.buildInitialSyncFileData())
+                            showInternalSyncFileCreator = true
+                        }
                     }
                     Button("Google Drive / OneDriveの同期ファイルを選択") {
-                        onPickCloudSyncFile()
+                        if let cb = onPickCloudSyncFile { cb() }
+                        else { showInternalSyncFilePicker = true }
                     }
                     Button(store.cloudSync.hasSavedTarget ? "同期フォルダを変更（iCloud Drive等）" : "同期フォルダを選択（iCloud Drive等）") {
-                        onPickCloudFolder()
+                        if let cb = onPickCloudFolder { cb() }
+                        else { showInternalFolderPicker = true }
                     }
                     Text("※iPadOS の仕様上、Google Drive / OneDrive はフォルダ選択ができないため、Google Drive / OneDrive 同期時は上の「同期ファイル（UfulNoteSync.json）」をご利用ください。")
                         .font(.caption)
@@ -152,12 +166,17 @@ struct SettingsSheet: View {
                 // 3b. Manual Backup (Export / Restore)
                 Section("手動バックアップ（全ノート・PDF・画像）") {
                     Button {
-                        onExportBackup()
+                        if let cb = onExportBackup { cb() }
+                        else {
+                            exportDoc = SettingsJsonDocument(data: store.buildInitialSyncFileData())
+                            showInternalBackupExporter = true
+                        }
                     } label: {
                         Label("バックアップファイルを保存 (.json)", systemImage: "square.and.arrow.up")
                     }
                     Button {
-                        onRestoreBackup()
+                        if let cb = onRestoreBackup { cb() }
+                        else { showInternalBackupImporter = true }
                     } label: {
                         Label("バックアップファイルから復元 (.json)", systemImage: "arrow.counterclockwise")
                     }
@@ -215,5 +234,28 @@ struct SettingsSheet: View {
                 }
             }
         }
+        .fileImporter(isPresented: $showInternalFolderPicker, allowedContentTypes: [.folder]) { res in
+            if case .success(let url) = res { store.setCloudSyncFolder(url) }
+        }
+        .fileImporter(isPresented: $showInternalSyncFilePicker, allowedContentTypes: [.json]) { res in
+            if case .success(let url) = res { store.setCloudSyncFile(url) }
+        }
+        .fileExporter(isPresented: $showInternalSyncFileCreator, document: exportDoc, contentType: .json, defaultFilename: "UfulNoteSync.json") { res in
+            if case .success(let url) = res { store.setCloudSyncFile(url) }
+        }
+        .fileExporter(isPresented: $showInternalBackupExporter, document: exportDoc, contentType: .json, defaultFilename: "UfulNote_Backup.json") { res in
+            if case .success = res { store.showBanner("バックアップファイルを保存しました") }
+        }
+        .fileImporter(isPresented: $showInternalBackupImporter, allowedContentTypes: [.json]) { res in
+            if case .success(let url) = res { store.restoreManualBackup(from: url) }
+        }
     }
+}
+
+private struct SettingsJsonDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }

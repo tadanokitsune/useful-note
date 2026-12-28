@@ -664,7 +664,7 @@ export const NoteStorage = {
       updatedAtEpochMs?: number;
       folders?: string[];
       deletedNotebooks?: Record<string, number>;
-      notebooks?: Record<string, Notebook>;
+      notebooks?: Notebook[] | Record<string, Notebook>;
       blobs?: Record<string, string>;
     }
 
@@ -686,8 +686,17 @@ export const NoteStorage = {
       remoteArchive.deletedNotebooks && typeof remoteArchive.deletedNotebooks === 'object'
         ? remoteArchive.deletedNotebooks
         : {};
-    const remoteNotebooks: Record<string, Notebook> =
-      remoteArchive.notebooks && typeof remoteArchive.notebooks === 'object' ? { ...remoteArchive.notebooks } : {};
+    const remoteNotebooks: Record<string, Notebook> = {};
+    if (Array.isArray(remoteArchive.notebooks)) {
+      for (const nb of remoteArchive.notebooks) {
+        if (nb && nb.id) remoteNotebooks[nb.id] = nb;
+      }
+    } else if (remoteArchive.notebooks && typeof remoteArchive.notebooks === 'object') {
+      for (const [k, nb] of Object.entries(remoteArchive.notebooks)) {
+        if (nb && nb.id) remoteNotebooks[nb.id] = nb;
+        else if (nb) remoteNotebooks[k] = nb;
+      }
+    }
     const remoteBlobs: Record<string, string> =
       remoteArchive.blobs && typeof remoteArchive.blobs === 'object' ? { ...remoteArchive.blobs } : {};
 
@@ -825,7 +834,7 @@ export const NoteStorage = {
       updatedAtEpochMs: syncedAt,
       folders: mergedFolders,
       deletedNotebooks: mergedDeletedNotebooks,
-      notebooks: remoteNotebooks,
+      notebooks: Object.values(remoteNotebooks),
       blobs: remoteBlobs,
     };
 

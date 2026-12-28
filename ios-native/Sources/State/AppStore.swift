@@ -304,6 +304,65 @@ final class AppStore: ObservableObject {
         repository.saveNotebook(nb)
     }
 
+    func insertPageAfter(_ index: Int) {
+        guard var nb = currentNotebook, index >= 0, index < nb.pages.count else { return }
+        let ref = nb.pages[index]
+        let newPage = PageData(
+            widthPt: ref.widthPt,
+            heightPt: ref.heightPt,
+            template: nb.defaultTemplate,
+            backgroundColor: nb.defaultBackgroundColor
+        )
+        let insertIdx = index + 1
+        nb.pages.insert(newPage, at: insertIdx)
+        nb.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+        currentNotebook = nb
+        currentPageIndex = insertIdx
+        repository.saveNotebook(nb)
+        showBanner("P.\(insertIdx + 1)に新しいページを挿入しました")
+    }
+
+    func closeTab(_ notebookId: String) {
+        openTabs.removeAll { $0.notebookId == notebookId }
+        if currentNotebook?.id == notebookId {
+            if let nextTab = openTabs.first, let nb = notebooks.first(where: { $0.id == nextTab.notebookId }) {
+                openNotebook(nb, pageIndex: nextTab.pageIndex)
+            } else {
+                closeCurrentNotebook()
+            }
+        }
+    }
+
+    func scaleLassoSelectionByFactor(_ factor: Double) {
+        guard selection.hasElements, let b = selection.bounds else { return }
+        let cx = (b.left + b.right) * 0.5
+        let cy = (b.top + b.bottom) * 0.5
+        mutateCurrentPage(pushUndo: true) { p in
+            for i in p.strokes.indices where selection.strokeIds.contains(p.strokes[i].id) {
+                for j in p.strokes[i].points.indices {
+                    p.strokes[i].points[j].x = cx + (p.strokes[i].points[j].x - cx) * factor
+                    p.strokes[i].points[j].y = cy + (p.strokes[i].points[j].y - cy) * factor
+                }
+            }
+            for i in p.images.indices where selection.imageIds.contains(p.images[i].id) {
+                p.images[i].x = cx + (p.images[i].x - cx) * factor
+                p.images[i].y = cy + (p.images[i].y - cy) * factor
+                p.images[i].width *= factor
+                p.images[i].height *= factor
+            }
+            for i in p.textBoxes.indices where selection.textBoxIds.contains(p.textBoxes[i].id) {
+                p.textBoxes[i].x = cx + (p.textBoxes[i].x - cx) * factor
+                p.textBoxes[i].y = cy + (p.textBoxes[i].y - cy) * factor
+                p.textBoxes[i].width *= factor
+                p.textBoxes[i].height *= factor
+                p.textBoxes[i].fontSizePt = max(8, min(96, p.textBoxes[i].fontSizePt * factor))
+            }
+        }
+        if let p = currentPage {
+            selection.bounds = LassoEngine.computeBounds(page: p, selection: selection)
+        }
+    }
+
     func selectPage(_ idx: Int) {
         guard let nb = currentNotebook, idx >= 0, idx < nb.pages.count else { return }
         currentPageIndex = idx

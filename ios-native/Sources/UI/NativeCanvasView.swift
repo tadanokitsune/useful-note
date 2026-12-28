@@ -649,6 +649,25 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             if !st.isShape && !st.isStraightLine {
                 st.points = finalPts.isEmpty ? st.points : finalPts
             }
+            // Highlighter Straight-Line Lock mode (matches Android!)
+            if st.penType == .HIGHLIGHTER && store.highlighterSettings.straightLineMode,
+               let first = st.points.first, let last = st.points.last {
+                var endX = last.x
+                var endY = last.y
+                let dx = endX - first.x
+                let dy = endY - first.y
+                let dist = hypot(dx, dy)
+                if dist > 4 {
+                    let angle = abs(atan2(dy, dx))
+                    if angle < 0.17 || abs(angle - .pi) < 0.17 { endY = first.y }
+                    else if abs(angle - .pi * 0.5) < 0.17 { endX = first.x }
+                }
+                st.points = [
+                    StrokePoint(x: first.x, y: first.y, pressure: 0.5, width: st.baseWidth),
+                    StrokePoint(x: endX, y: endY, pressure: 0.5, width: st.baseWidth)
+                ]
+                st.isStraightLine = true
+            }
             stabilizer = nil
             activeStroke = nil
             activeTouch = nil
