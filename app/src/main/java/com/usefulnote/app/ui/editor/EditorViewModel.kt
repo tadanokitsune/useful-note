@@ -1667,6 +1667,25 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun selectTextBoxById(textBoxId: String) {
+        val page = _uiState.value.currentPage ?: return
+        val tb = page.textBoxes.firstOrNull { it.id == textBoxId } ?: return
+        val strokeIds = mutableSetOf<String>()
+        val imageIds = mutableSetOf<String>()
+        val textBoxIds = mutableSetOf(tb.id)
+        tb.groupId?.let { gid ->
+            page.strokes.filter { it.groupId == gid }.forEach { strokeIds.add(it.id) }
+            page.images.filter { it.groupId == gid }.forEach { imageIds.add(it.id) }
+            page.textBoxes.filter { it.groupId == gid }.forEach { textBoxIds.add(it.id) }
+        }
+        val bounds = LassoEngine.computeSelectionBounds(page, strokeIds, imageIds, textBoxIds)
+        _uiState.update {
+            it.copy(
+                lassoSelection = LassoSelection(strokeIds, imageIds, textBoxIds, bounds)
+            )
+        }
+    }
+
     fun reorderSelectionLayer(action: com.usefulnote.app.model.LayerOrderAction) {
         val sel = _uiState.value.lassoSelection
         if (sel.imageIds.isEmpty() && sel.textBoxIds.isEmpty()) return

@@ -355,6 +355,7 @@ class MainActivity : ComponentActivity() {
                         onOpenNotebookInTab = { id -> viewModel.openNotebookInNewTab(id) },
                         onCloseTab = { id -> viewModel.closeTab(id) },
                         onImageTapped = { id -> viewModel.selectImageById(id) },
+                        onSelectTextBoxById = { id -> viewModel.selectTextBoxById(id) },
                         onReorderSelectionLayer = { act -> viewModel.reorderSelectionLayer(act) },
                         onReorderTextBoxLayer = { id, act -> viewModel.reorderTextBoxLayer(id, act) },
                         onInsertSticker = { st -> viewModel.insertStickerToPage(st) },

@@ -229,6 +229,51 @@ struct EditorView: View {
                         .zIndex(28)
                     }
 
+                    // Selected TextBox Nearby Option Bar (Edit / Link / Front / Back / Delete)
+                    if let selTbId = store.selectedTextBoxId,
+                       let page = store.currentPage,
+                       let tb = page.textBoxes.first(where: { $0.id == selTbId }),
+                       !store.isPresentation {
+                        GeometryReader { geo in
+                            let vr = store.selectedTextBoxViewRect ?? CGRect(x: geo.size.width * 0.5 - 80, y: geo.size.height * 0.4, width: 160, height: 40)
+                            let barW: CGFloat = min(310, geo.size.width - 24)
+                            let cx = min(max(barW * 0.5 + 12, vr.midX), max(barW * 0.5 + 12, geo.size.width - barW * 0.5 - 12))
+                            let preferAbove = vr.minY > 64
+                            let cy = preferAbove ? max(30, vr.minY - 26) : min(geo.size.height - 30, vr.maxY + 28)
+                            HStack(spacing: 10) {
+                                Button {
+                                    store.editingTextBox = tb
+                                } label: { Label("編集", systemImage: "pencil") }
+                                if let urlStr = tb.linkUrl, let url = URL(string: urlStr) {
+                                    Button {
+                                        UIApplication.shared.open(url)
+                                    } label: { Label("開く", systemImage: "link") }
+                                }
+                                Button {
+                                    store.reorderTextBoxLayer(tb.id, action: .BRING_TO_FRONT)
+                                } label: { Image(systemName: "square.2.layers.3d.top.filled") }
+                                Button {
+                                    store.reorderTextBoxLayer(tb.id, action: .SEND_TO_BACK)
+                                } label: { Image(systemName: "square.2.layers.3d.bottom.filled") }
+                                Button(role: .destructive) {
+                                    store.deleteTextBox(tb.id)
+                                } label: { Image(systemName: "trash") }
+                                Button {
+                                    store.selectedTextBoxId = nil
+                                    store.selectedTextBoxViewRect = nil
+                                } label: { Image(systemName: "xmark") }
+                            }
+                            .font(.caption.bold())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial)
+                            .clipShape(Capsule())
+                            .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+                            .position(x: cx, y: cy)
+                        }
+                        .zIndex(27)
+                    }
+
                     // Presentation Mode Exit Pill
                     if store.isPresentation {
                         VStack {

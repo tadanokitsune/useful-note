@@ -1255,26 +1255,38 @@ class NoteCanvasView(context: Context) : View(context) {
                     }
                 }
             }
-            if (activeTool == ActiveTool.HAND) {
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        readOnlyDownX = event.x
-                        readOnlyDownY = event.y
-                        readOnlyDownTimeMs = event.eventTime
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        val dx = event.x - readOnlyDownX
-                        val dy = event.y - readOnlyDownY
-                        val dur = event.eventTime - readOnlyDownTimeMs
-                        if (dur < 320L && hypot(dx, dy) < 22f) {
-                            val (tpx, tpy) = viewToPage(event.x, event.y)
-                            val hitLink = page.textBoxes.lastOrNull {
-                                it.resolvedLinkTarget() != null && it.tightTextBounds().expanded(5f).contains(tpx, tpy)
-                            }?.resolvedLinkTarget()
-                            if (hitLink != null) {
-                                callbacks?.onHyperlinkTapped(hitLink)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    readOnlyDownX = event.x
+                    readOnlyDownY = event.y
+                    readOnlyDownTimeMs = event.eventTime
+                }
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - readOnlyDownX
+                    val dy = event.y - readOnlyDownY
+                    val dur = event.eventTime - readOnlyDownTimeMs
+                    if (dur < 320L && hypot(dx, dy) < 22f) {
+                        val (tpx, tpy) = viewToPage(event.x, event.y)
+                        // 1. If tapping outside current lasso selection with finger (not scroll!) -> clear selection!
+                        if (!lassoSelection.isEmpty) {
+                            val hitSel = lassoSelection.bounds?.expanded(12f)?.contains(tpx, tpy) == true
+                            if (!hitSel) {
+                                callbacks?.onSelectionCleared()
+                                invalidate()
                                 return true
                             }
+                        }
+                        // 2. Tap on TextBox -> select with frame (or open editor on 2nd tap)
+                        val hitText = page.textBoxes.sortedBy { it.zIndex }.lastOrNull {
+                            it.tightTextBounds().expanded(5f).contains(tpx, tpy)
+                        }
+                        if (hitText != null) {
+                            if (activeTool == ActiveTool.HAND && hitText.resolvedLinkTarget() != null) {
+                                callbacks?.onHyperlinkTapped(hitText.resolvedLinkTarget()!!)
+                            } else {
+                                callbacks?.onTextBoxSelected(hitText)
+                            }
+                            return true
                         }
                     }
                 }
@@ -1304,6 +1316,27 @@ class NoteCanvasView(context: Context) : View(context) {
                         postSnapKind = null
                         postSnapVertices = emptyList()
                         invalidate()
+                    }
+                }
+
+                // Allow directly dragging a selected TextBox from ANY tool (without switching to Lasso!)
+                if (!lassoSelection.isEmpty &&
+                    lassoSelection.textBoxIds.isNotEmpty() &&
+                    lassoSelection.strokeIds.isEmpty() &&
+                    lassoSelection.imageIds.isEmpty() &&
+                    activeTool != ActiveTool.LASSO
+                ) {
+                    val tbBounds = lassoSelection.bounds
+                    if (tbBounds != null && tbBounds.expanded(10f).contains(px, py)) {
+                        isDraggingSelection = true
+                        selectionDragStartX = px
+                        selectionDragStartY = py
+                        selectionDragOffsetX = 0f
+                        selectionDragOffsetY = 0f
+                        invalidate()
+                        return true
+                    } else if (activeTool != ActiveTool.TEXT) {
+                        callbacks?.onSelectionCleared()
                     }
                 }
 

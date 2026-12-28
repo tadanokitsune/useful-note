@@ -79,6 +79,18 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     // Laser pointer trail
     private var laserPoints: [CGPoint] = []
 
+    // Direct TextBox selection & drag state
+    private var isDraggingTextBox = false
+    private var draggingTextBoxId: String? = nil
+    private var textBoxWasAlreadySelected = false
+    private var textBoxDidDrag = false
+    private var textBoxDragStartPt: CGPoint = .zero
+    private var textBoxDragLastPt: CGPoint = .zero
+
+    // Finger tap vs scroll tracking (for dismissing lasso/text selection on tap outside)
+    private var singlePanStartLoc: CGPoint? = nil
+    private var singlePanMoved = false
+
     // Apple Pencil palm rejection tracking
     private var lastPencilUpTime: TimeInterval = 0
 
@@ -356,12 +368,34 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             }
         }
 
+        // Direct tap/drag on currently selected TextBox (works from ANY tool!)
+        if let selTbId = store.selectedTextBoxId,
+           let selTb = page.textBoxes.first(where: { $0.id == selTbId }) {
+            let expanded = selTb.bounds.cgRect.insetBy(dx: -8, dy: -8)
+            if expanded.contains(pt) {
+                isDraggingTextBox = true
+                draggingTextBoxId = selTbId
+                textBoxWasAlreadySelected = true
+                textBoxDidDrag = false
+                textBoxDragStartPt = pt
+                textBoxDragLastPt = pt
+                activeTouch = touch
+                setNeedsDisplay()
+                return
+            } else {
+                // Tapped outside selected TextBox -> deselect it!
+                store.selectedTextBoxId = nil
+                store.selectedTextBoxViewRect = nil
+                setNeedsDisplay()
+            }
+        }
+
         // Finger role separation when using finger (not Apple Pencil)
         var toolForTouch = store.activeTool
         if !isPencil && store.preferences.inputMode == .AUTO {
             switch store.preferences.fingerRole {
             case .SCROLL_ONLY, .SCROLL_AND_LONG_PRESS_TEXT:
-                // Allow tapping mask tapes or existing text boxes with finger, otherwise scroll!
+                // Allow tapping mask tapes or existing text boxes with finger, otherwise scroll (or tap to clear lasso)!
                 if let tape = page.maskTapes.reversed().first(where: { $0.bounds.cgRect.insetBy(dx: -4, dy: -4).contains(pt) }) {
                     store.mutateCurrentPage(pushUndo: false) { p in
                         if let i = p.maskTapes.firstIndex(where: { $0.id == tape.id }) { p.maskTapes[i].isRevealed.toggle() }
@@ -370,10 +404,22 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                     return
                 }
                 if let tb = page.textBoxes.reversed().first(where: { $0.bounds.cgRect.contains(pt) }) {
-                    store.editingTextBox = tb
+                    store.selectedTextBoxId = tb.id
+                    store.selection = LassoSelection()
+                    isDraggingTextBox = true
+                    draggingTextBoxId = tb.id
+                    textBoxWasAlreadySelected = false
+                    textBoxDidDrag = false
+                    textBoxDragStartPt = pt
+                    textBoxDragLastPt = pt
+                    activeTouch = touch
+                    updateSelectedTextBoxViewRect(for: tb)
+                    setNeedsDisplay()
                     return
                 }
                 singlePanLastLoc = viewLoc
+                singlePanStartLoc = viewLoc
+                singlePanMoved = false
                 return
             case .LASSO_SELECT:
                 toolForTouch = .LASSO
@@ -383,7 +429,23 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         }
 
         if toolForTouch == .HAND {
+            if let tb = page.textBoxes.reversed().first(where: { $0.bounds.cgRect.contains(pt) }) {
+                store.selectedTextBoxId = tb.id
+                store.selection = LassoSelection()
+                isDraggingTextBox = true
+                draggingTextBoxId = tb.id
+                textBoxWasAlreadySelected = false
+                textBoxDidDrag = false
+                textBoxDragStartPt = pt
+                textBoxDragLastPt = pt
+                activeTouch = touch
+                updateSelectedTextBoxViewRect(for: tb)
+                setNeedsDisplay()
+                return
+            }
             singlePanLastLoc = viewLoc
+            singlePanStartLoc = viewLoc
+            singlePanMoved = false
             return
         }
 
@@ -464,12 +526,21 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
 
         case .TEXT:
             if let existing = page.textBoxes.reversed().first(where: { $0.bounds.cgRect.contains(pt) }) {
-                store.editingTextBox = existing
+                store.selectedTextBoxId = existing.id
+                store.selection = LassoSelection()
+                isDraggingTextBox = true
+                draggingTextBoxId = existing.id
+                textBoxWasAlreadySelected = false
+                textBoxDidDrag = false
+                textBoxDragStartPt = pt
+                textBoxDragLastPt = pt
+                updateSelectedTextBoxViewRect(for: existing)
+                setNeedsDisplay()
             } else {
                 let newTb = TextBoxItem(text: "", x: Double(pt.x), y: Double(pt.y), colorArgb: store.penSettings.colorArgb)
                 store.editingTextBox = newTb
+                activeTouch = nil
             }
-            activeTouch = nil
 
         case .TAPE:
             if let tape = page.maskTapes.reversed().first(where: { $0.bounds.cgRect.insetBy(dx: -4, dy: -4).contains(pt) }) {
@@ -496,17 +567,43 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
 
         if let lastLoc = singlePanLastLoc {
             let loc = touch.location(in: self)
-            if !store.preferences.zoomLockEnabled {
-                panOffset.x += loc.x - lastLoc.x
+            if let startLoc = singlePanStartLoc, hypot(loc.x - startLoc.x, loc.y - startLoc.y) > 8 {
+                singlePanMoved = true
             }
-            panOffset.y += loc.y - lastLoc.y
-            singlePanLastLoc = loc
-            setNeedsDisplay()
+            if singlePanMoved {
+                if !store.preferences.zoomLockEnabled {
+                    panOffset.x += loc.x - lastLoc.x
+                }
+                panOffset.y += loc.y - lastLoc.y
+                singlePanLastLoc = loc
+                setNeedsDisplay()
+            }
             return
         }
 
         guard touch == activeTouch else { return }
         let pt = viewToPage(touch.location(in: self))
+
+        // Dragging selected TextBox directly (without Lasso!)
+        if isDraggingTextBox, let tbId = draggingTextBoxId {
+            if hypot(pt.x - textBoxDragStartPt.x, pt.y - textBoxDragStartPt.y) > 4 {
+                textBoxDidDrag = true
+            }
+            if textBoxDidDrag {
+                let dx = Double(pt.x - textBoxDragLastPt.x)
+                let dy = Double(pt.y - textBoxDragLastPt.y)
+                textBoxDragLastPt = pt
+                store.mutateCurrentPage(pushUndo: false) { p in
+                    if let i = p.textBoxes.firstIndex(where: { $0.id == tbId }) {
+                        p.textBoxes[i].x += dx
+                        p.textBoxes[i].y += dy
+                        updateSelectedTextBoxViewRect(for: p.textBoxes[i])
+                    }
+                }
+                setNeedsDisplay()
+            }
+            return
+        }
 
         if isDraggingRuler {
             let dx = pt.x - rulerDragLastPt.x
@@ -549,8 +646,23 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             return
         }
 
-        // Coalesced 240Hz Apple Pencil drawing (with Ruler edge-snap support!)
+        // Coalesced 240Hz Apple Pencil drawing (with Hold-to-Snap lock & Ruler edge-snap support!)
         if let stab = stabilizer, var st = activeStroke {
+            // CRITICAL FIX: once Hold-to-Snap has converted the stroke into a clean shape,
+            // NEVER overwrite st.points with raw stabilizer points!
+            if var shape = snappedShape {
+                if shape.kind == .line && shape.vertices.count >= 2 {
+                    shape.vertices[1] = pt
+                    let newPts = ShapeRecognizer.rebuildFromVertices(shape: shape, vertices: shape.vertices, baseWidth: st.baseWidth)
+                    shape.points = newPts
+                    snappedShape = shape
+                    st.points = newPts
+                    activeStroke = st
+                    setNeedsDisplay()
+                }
+                return
+            }
+
             let coalesced = event?.coalescedTouches(for: touch) ?? [touch]
             let isPencil = touch.type == .pencil
             for ct in coalesced {
@@ -643,12 +755,54 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let store = store, let touch = touches.first else { return }
         if touch.type == .pencil { lastPencilUpTime = Date().timeIntervalSince1970 }
-        singlePanLastLoc = nil
+
+        // Finger tap (not scroll!) outside lasso selection -> deselect lasso & text box!
+        if singlePanLastLoc != nil {
+            let wasTap = !singlePanMoved
+            singlePanLastLoc = nil
+            singlePanStartLoc = nil
+            singlePanMoved = false
+            if wasTap {
+                let pt = viewToPage(touch.location(in: self))
+                if !store.selection.isEmpty {
+                    let hitSel = store.selection.bounds?.cgRect.insetBy(dx: -8, dy: -8).contains(pt) ?? false
+                    if !hitSel {
+                        store.selection = LassoSelection()
+                        setNeedsDisplay()
+                    }
+                }
+                if store.selectedTextBoxId != nil {
+                    store.selectedTextBoxId = nil
+                    store.selectedTextBoxViewRect = nil
+                    setNeedsDisplay()
+                }
+            }
+            return
+        }
 
         guard touch == activeTouch else { return }
         holdTimer?.invalidate()
         holdTimer = nil
         rulerSnapEdgeSign = 0
+
+        if isDraggingTextBox {
+            let tbId = draggingTextBoxId
+            let didDrag = textBoxDidDrag
+            let wasAlready = textBoxWasAlreadySelected
+            isDraggingTextBox = false
+            draggingTextBoxId = nil
+            textBoxDidDrag = false
+            textBoxWasAlreadySelected = false
+            activeTouch = nil
+            if didDrag {
+                store.persistCurrentNotebook()
+            } else if wasAlready, let tbId = tbId, let page = activePage,
+                      let tb = page.textBoxes.first(where: { $0.id == tbId }) {
+                store.editingTextBox = tb
+            }
+            setNeedsDisplay()
+            return
+        }
 
         if isDraggingRuler {
             isDraggingRuler = false
@@ -671,7 +825,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
 
         if let stab = stabilizer, var st = activeStroke {
             let finalPts = stab.finish()
-            if !st.isShape && !st.isStraightLine {
+            if !st.isShape && !st.isStraightLine && snappedShape == nil {
                 st.points = finalPts.isEmpty ? st.points : finalPts
             }
             // Highlighter Straight-Line Lock mode (matches Android!)
@@ -697,14 +851,15 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             activeStroke = nil
             activeTouch = nil
 
-            // Tap on existing text box text even in PEN mode -> open text editor!
-            if !st.isShape && !st.isStraightLine,
+            // Tap on existing text box text even in PEN mode -> select it with frame & nearby options!
+            if !st.isShape && !st.isStraightLine && snappedShape == nil,
                st.bounds.width < 4.5 && st.bounds.height < 4.5,
                let firstPt = st.points.first,
                let page = activePage,
                let hitTb = page.textBoxes.reversed().first(where: { $0.bounds.cgRect.contains(CGPoint(x: firstPt.x, y: firstPt.y)) }) {
-                store.activeTool = .TEXT
-                store.editingTextBox = hitTb
+                store.selectedTextBoxId = hitTb.id
+                store.selection = LassoSelection()
+                updateSelectedTextBoxViewRect(for: hitTb)
                 setNeedsDisplay()
                 return
             }
@@ -726,7 +881,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             store.mutateCurrentPage(pushUndo: true) { p in
                 p.strokes.append(st)
             }
-            if st.isShape || st.isStraightLine {
+            if st.isShape || st.isStraightLine || snappedShape != nil {
                 snappedStrokeId = st.id
             }
             setNeedsDisplay()
@@ -790,6 +945,10 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         cancelActiveStroke()
         singlePanLastLoc = nil
+        singlePanStartLoc = nil
+        singlePanMoved = false
+        isDraggingTextBox = false
+        draggingTextBoxId = nil
         isDraggingRuler = false
         rulerSnapEdgeSign = 0
         isDraggingZoomTarget = false
@@ -800,6 +959,19 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         isScalingYOnly = false
         isRotatingSelection = false
         setNeedsDisplay()
+    }
+
+    private func updateSelectedTextBoxViewRect(for tb: TextBoxItem) {
+        let b = tb.bounds.cgRect
+        let vr = CGRect(
+            x: b.origin.x * viewScale + panOffset.x,
+            y: b.origin.y * viewScale + panOffset.y,
+            width: b.width * viewScale,
+            height: b.height * viewScale
+        )
+        Task { @MainActor [weak self] in
+            self?.store?.selectedTextBoxViewRect = vr
+        }
     }
 
     // MARK: - Helpers (Hold-to-Snap on RunLoop.common, Ruler geometry, Eyedropper)
@@ -1126,6 +1298,26 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                 ctx.fillEllipse(in: CGRect(x: rm.x - hr, y: rm.y - hr, width: hr * 2, height: hr * 2))
                 ctx.fillEllipse(in: CGRect(x: bm.x - hr, y: bm.y - hr, width: hr * 2, height: hr * 2))
             }
+        }
+
+        // Selected TextBox direct-move frame
+        if !readOnlyOverride, let selTbId = store.selectedTextBoxId,
+           let tb = page.textBoxes.first(where: { $0.id == selTbId }) {
+            let r = tb.bounds.cgRect.insetBy(dx: -4, dy: -4)
+            ctx.saveGState()
+            ctx.setStrokeColor(UIColor.systemBlue.cgColor)
+            ctx.setLineWidth(1.6 / viewScale)
+            ctx.setLineDash(phase: 0, lengths: [5 / viewScale, 3 / viewScale])
+            ctx.stroke(r)
+            ctx.setLineDash(phase: 0, lengths: [])
+            ctx.setFillColor(UIColor.white.cgColor)
+            let cr = 4.5 / viewScale
+            for c in [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY)] {
+                let crRect = CGRect(x: c.x - cr, y: c.y - cr, width: cr * 2, height: cr * 2)
+                ctx.fillEllipse(in: crRect)
+                ctx.strokeEllipse(in: crRect)
+            }
+            ctx.restoreGState()
         }
 
         // Post-snap blue editable vertex handles

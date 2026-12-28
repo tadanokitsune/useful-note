@@ -17,6 +17,7 @@ import {
   Image as ImageIcon,
   Info,
   Lasso,
+  Link2,
   Maximize2,
   PanelLeft,
   PenTool,
@@ -2508,6 +2509,30 @@ export default function App() {
                   onSelectionRotated={handleSelectionRotated}
                   onSelectionCleared={() => setLassoSelection(null)}
                   onTextTap={(x, y, existing) => {
+                    if (existing) {
+                      const alreadySelected =
+                        lassoSelection &&
+                        lassoSelection.textBoxIds.length === 1 &&
+                        lassoSelection.textBoxIds[0] === existing.id &&
+                        lassoSelection.strokeIds.length === 0 &&
+                        lassoSelection.imageIds.length === 0;
+                      if (!alreadySelected) {
+                        const estW = Math.max(80, Math.min(260, existing.text.length * existing.fontSizePt * 0.75 + 20));
+                        const estH = Math.max(28, existing.fontSizePt * 1.8);
+                        setLassoSelection({
+                          strokeIds: [],
+                          imageIds: [],
+                          textBoxIds: [existing.id],
+                          bounds: {
+                            left: existing.x - 4,
+                            top: existing.y - 4,
+                            right: existing.x + estW,
+                            bottom: existing.y + estH,
+                          },
+                        });
+                        return;
+                      }
+                    }
                     setEditingText({
                       existing,
                       x: existing ? existing.x : x,
@@ -2641,6 +2666,46 @@ export default function App() {
                 {/* Lasso Selection Action Bar */}
                 {lassoSelection && (
                   <div className="lasso-bar">
+                    {lassoSelection.textBoxIds.length === 1 &&
+                      lassoSelection.strokeIds.length === 0 &&
+                      lassoSelection.imageIds.length === 0 && (() => {
+                        const selTb = currentPage.textBoxes.find((tb) => tb.id === lassoSelection.textBoxIds[0]);
+                        if (!selTb) return null;
+                        return (
+                          <>
+                            <button
+                              className="btn-primary small"
+                              onClick={() =>
+                                setEditingText({
+                                  existing: selTb,
+                                  x: selTb.x,
+                                  y: selTb.y,
+                                  text: selTb.text,
+                                  fontSizePt: selTb.fontSizePt,
+                                  isVertical: selTb.isVertical ?? false,
+                                  linkUrl: selTb.linkUrl ?? '',
+                                })
+                              }
+                            >
+                              <Type size={13} /> 編集
+                            </button>
+                            {selTb.linkUrl && (
+                              <button
+                                className="btn-secondary small"
+                                onClick={() =>
+                                  window.open(
+                                    selTb.linkUrl!.startsWith('http') ? selTb.linkUrl! : `https://${selTb.linkUrl!}`,
+                                    '_blank',
+                                    'noopener'
+                                  )
+                                }
+                              >
+                                <Link2 size={13} /> 開く
+                              </button>
+                            )}
+                          </>
+                        );
+                      })()}
                     <button className="btn-secondary small" onClick={handleLassoScreenshot}>
                       <Camera size={13} /> {t('screenshot')}
                     </button>

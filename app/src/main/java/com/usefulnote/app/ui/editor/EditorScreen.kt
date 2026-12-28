@@ -222,6 +222,7 @@ fun EditorScreen(
     onOpenNotebookInTab: (String) -> Unit = {},
     onCloseTab: (String) -> Unit = {},
     onImageTapped: (String) -> Unit = {},
+    onSelectTextBoxById: (String) -> Unit = {},
     onReorderSelectionLayer: (com.usefulnote.app.model.LayerOrderAction) -> Unit = {},
     onReorderTextBoxLayer: (String, com.usefulnote.app.model.LayerOrderAction) -> Unit = { _, _ -> },
     onInsertSticker: (com.usefulnote.app.model.StickerItem) -> Unit = {},
@@ -318,8 +319,14 @@ fun EditorScreen(
                 pendingTextTap = pageX to pageY
             }
             override fun onTextBoxSelected(textBox: com.usefulnote.app.model.TextBoxItem) {
-                onSetActiveTool(ActiveTool.TEXT)
-                editingTextBox = textBox
+                if (state.lassoSelection.textBoxIds == setOf(textBox.id) &&
+                    state.lassoSelection.strokeIds.isEmpty() &&
+                    state.lassoSelection.imageIds.isEmpty()
+                ) {
+                    editingTextBox = textBox
+                } else {
+                    onSelectTextBoxById(textBox.id)
+                }
             }
             override fun onImageTapped(imageId: String) = onImageTapped(imageId)
             override fun onHyperlinkTapped(linkTarget: String) = onOpenHyperlink(linkTarget)
@@ -1384,6 +1391,26 @@ fun EditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
+                            if (state.lassoSelection.textBoxIds.size == 1 &&
+                                state.lassoSelection.strokeIds.isEmpty() &&
+                                state.lassoSelection.imageIds.isEmpty()
+                            ) {
+                                val selTb = page.textBoxes.firstOrNull { it.id == state.lassoSelection.textBoxIds.first() }
+                                if (selTb != null) {
+                                    TextButton(onClick = { editingTextBox = selTb }) {
+                                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text("編集", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    selTb.resolvedLinkTarget()?.let { link ->
+                                        TextButton(onClick = { onOpenHyperlink(link) }) {
+                                            Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(3.dp))
+                                            Text("開く", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+                            }
                             IconButton(
                                 onClick = { onQuickScaleSelection(0.85f) },
                                 modifier = Modifier.size(32.dp)

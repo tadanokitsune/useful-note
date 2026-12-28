@@ -55,6 +55,8 @@ final class AppStore: ObservableObject {
     @Published var fitResetTrigger: Int = 0
 
     @Published var selection: LassoSelection = LassoSelection()
+    @Published var selectedTextBoxId: String? = nil
+    @Published var selectedTextBoxViewRect: CGRect? = nil
     @Published var editingTextBox: TextBoxItem? = nil
     @Published var croppingImageItem: PastedImage? = nil
     @Published var pdfTextSelection: PdfGestureSelection? = nil
@@ -652,6 +654,34 @@ final class AppStore: ObservableObject {
             }
         }
         showBanner("レイヤー順序を変更しました（\(action.labelJa)）")
+    }
+
+    func reorderTextBoxLayer(_ textBoxId: String, action: LayerOrderAction) {
+        mutateCurrentPage(pushUndo: true) { p in
+            let allZ = p.images.map(\.zIndex) + p.textBoxes.map(\.zIndex)
+            let maxZ = allZ.max() ?? 0
+            let minZ = allZ.min() ?? 0
+            if let idx = p.textBoxes.firstIndex(where: { $0.id == textBoxId }) {
+                switch action {
+                case .BRING_TO_FRONT: p.textBoxes[idx].zIndex = maxZ + 1
+                case .BRING_FORWARD: p.textBoxes[idx].zIndex += 1
+                case .SEND_BACKWARD: p.textBoxes[idx].zIndex -= 1
+                case .SEND_TO_BACK: p.textBoxes[idx].zIndex = minZ - 1
+                }
+            }
+        }
+        showBanner("テキストの順序を変更しました（\(action.labelJa)）")
+    }
+
+    func deleteTextBox(_ textBoxId: String) {
+        mutateCurrentPage(pushUndo: true) { p in
+            p.textBoxes.removeAll { $0.id == textBoxId }
+        }
+        if selectedTextBoxId == textBoxId {
+            selectedTextBoxId = nil
+            selectedTextBoxViewRect = nil
+        }
+        showBanner("テキストボックスを削除しました")
     }
 
     func captureLassoScreenshotImage(scale: CGFloat = 3.0) -> UIImage? {

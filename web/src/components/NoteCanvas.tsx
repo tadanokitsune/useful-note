@@ -111,6 +111,9 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     multiTouchMaxCount: 0,
     multiTouchMoved: 0,
     isSinglePanning: false,
+    panStartX: 0,
+    panStartY: 0,
+    panMoved: false,
     panLastX: 0,
     panLastY: 0,
 
@@ -786,9 +789,32 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         (palmRejectActive && (p.fingerRole === 'SCROLL_ONLY' || p.fingerRole === 'SCROLL_AND_LONG_PRESS_TEXT'))
       ) {
         st.isSinglePanning = true;
+        st.panStartX = cssX;
+        st.panStartY = cssY;
+        st.panMoved = false;
         st.panLastX = cssX;
         st.panLastY = cssY;
         return;
+      }
+
+      // Allow directly dragging a selected TextBox from ANY tool (without switching to Lasso!)
+      if (
+        p.lassoSelection &&
+        p.lassoSelection.textBoxIds.length === 1 &&
+        p.lassoSelection.strokeIds.length === 0 &&
+        p.lassoSelection.imageIds.length === 0 &&
+        p.activeTool !== 'LASSO'
+      ) {
+        const sb = p.lassoSelection.bounds;
+        if (sb && px >= sb.left - 8 && px <= sb.right + 8 && py >= sb.top - 8 && py <= sb.bottom + 8) {
+          st.isMovingSelection = true;
+          st.selMoveStart = { x: px, y: py };
+          st.selMoveOffset = { x: 0, y: 0 };
+          redraw();
+          return;
+        } else if (p.activeTool !== 'TEXT') {
+          p.onSelectionCleared();
+        }
       }
 
       // Check post-snap vertex handles first
@@ -1077,13 +1103,18 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       }
 
       if (st.isSinglePanning) {
-        const dx = cssX - st.panLastX;
-        const dy = cssY - st.panLastY;
-        if (!p.zoomLockEnabled) v.panX += dx;
-        v.panY += dy;
-        st.panLastX = cssX;
-        st.panLastY = cssY;
-        redraw();
+        if (Math.hypot(cssX - st.panStartX, cssY - st.panStartY) > 8) {
+          st.panMoved = true;
+        }
+        if (st.panMoved) {
+          const dx = cssX - st.panLastX;
+          const dy = cssY - st.panLastY;
+          if (!p.zoomLockEnabled) v.panX += dx;
+          v.panY += dy;
+          st.panLastX = cssX;
+          st.panLastY = cssY;
+          redraw();
+        }
         return;
       }
 
@@ -1316,7 +1347,32 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         return;
       }
 
+      const wasSingleTap = st.isSinglePanning && !st.panMoved;
       st.isSinglePanning = false;
+      st.panMoved = false;
+      if (wasSingleTap) {
+        const rect = canvasRef.current?.getBoundingClientRect();
+        if (rect) {
+          const [px, py] = viewToPage(e.clientX - rect.left, e.clientY - rect.top);
+          if (p.lassoSelection) {
+            const sb = p.lassoSelection.bounds || p.lassoSelection.regionBounds;
+            const hitSel = sb && px >= sb.left - 10 && px <= sb.right + 10 && py >= sb.top - 10 && py <= sb.bottom + 10;
+            if (!hitSel) {
+              p.onSelectionCleared();
+              redraw();
+              return;
+            }
+          }
+          const hitTb = [...p.page.textBoxes].reverse().find(
+            (tb) => px >= tb.x - 8 && px <= tb.x + 200 && py >= tb.y - 8 && py <= tb.y + tb.fontSizePt * 2.5
+          );
+          if (hitTb) {
+            p.onTextTap(px, py, hitTb);
+            redraw();
+            return;
+          }
+        }
+      }
       st.isDraggingRuler = false;
       st.isRotatingRuler = false;
       st.isDraggingZoomTarget = false;
