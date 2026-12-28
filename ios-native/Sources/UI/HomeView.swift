@@ -444,7 +444,7 @@ struct HomeView: View {
                     Text(summary).font(.caption).foregroundStyle(.secondary)
                 }
             } else {
-                Text("iCloud Drive は「フォルダ同期」、Google Drive は iPad の仕様上「Google Drive用 同期ファイル」から選べます。")
+                Text("iCloud Drive は「フォルダ同期」、Google Drive / OneDrive は iPad の仕様上「Google Drive / OneDrive用 同期ファイル」から選べます。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let err = store.cloudSyncError {
@@ -465,7 +465,7 @@ struct HomeView: View {
                 exportSyncDoc = SyncJsonDocument(data: store.buildInitialSyncFileData())
                 showSyncFileCreator = true
             } label: {
-                Label("Google Driveに新規同期ファイル作成", systemImage: "doc.badge.plus")
+                Label("Google Drive / OneDriveに新規同期ファイル作成", systemImage: "doc.badge.plus")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
@@ -473,7 +473,7 @@ struct HomeView: View {
                 showCloudPopover = false
                 showSyncFilePicker = true
             } label: {
-                Label("Google Driveの同期ファイルを選択", systemImage: "doc.text")
+                Label("Google Drive / OneDriveの同期ファイルを選択", systemImage: "doc.text")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)

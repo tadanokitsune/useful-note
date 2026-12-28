@@ -28,6 +28,7 @@ data class CloudSyncConfig(
     val provider: CloudSyncProvider = CloudSyncProvider.NONE,
     val folderUri: String? = null,
     val folderDisplayName: String = "",
+    val isSingleFileSync: Boolean = false,
     val autoSyncEnabled: Boolean = false,
     val lastSyncEpochMs: Long = 0L,
     val lastSyncSummary: String = "",

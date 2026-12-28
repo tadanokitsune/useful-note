@@ -106,6 +106,8 @@ fun GlobalSettingsDialog(
     onResetToolOrder: () -> Unit,
     onSelectCloudProvider: (CloudSyncProvider) -> Unit,
     onPickCloudFolder: () -> Unit,
+    onPickCloudSyncFile: () -> Unit = {},
+    onCreateCloudSyncFile: () -> Unit = {},
     onSyncNow: () -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
     onDisconnectCloud: () -> Unit,
@@ -181,6 +183,8 @@ fun GlobalSettingsDialog(
                             isSyncing = isSyncing,
                             onSelectCloudProvider = onSelectCloudProvider,
                             onPickCloudFolder = onPickCloudFolder,
+                            onPickCloudSyncFile = onPickCloudSyncFile,
+                            onCreateCloudSyncFile = onCreateCloudSyncFile,
                             onSyncNow = onSyncNow,
                             onToggleAutoSync = onToggleAutoSync,
                             onDisconnectCloud = onDisconnectCloud,
@@ -434,6 +438,8 @@ private fun CloudSyncSettingsTab(
     isSyncing: Boolean,
     onSelectCloudProvider: (CloudSyncProvider) -> Unit,
     onPickCloudFolder: () -> Unit,
+    onPickCloudSyncFile: () -> Unit,
+    onCreateCloudSyncFile: () -> Unit,
     onSyncNow: () -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
     onDisconnectCloud: () -> Unit,
@@ -445,7 +451,7 @@ private fun CloudSyncSettingsTab(
 
     Text("各自のクラウドで双方向同期", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
     Text(
-        "ご自身の Google Drive や OneDrive 内のフォルダを選択すると、ノート本体・PDF・画像を安全に双方向同期できます（オープンな共通フォルダ形式のため将来の Web版・iCloud 連携にも対応）。",
+        "Google Drive や OneDrive 内のフォルダ、または iPad / Web版と共通で使える同期ファイル（UfulNoteSync.json）を選択すると、ノート本体・PDF・画像を安全に双方向同期できます。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -480,9 +486,9 @@ private fun CloudSyncSettingsTab(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("iCloud Drive / Webアプリ連携について", style = MaterialTheme.typography.labelLarge)
+                Text("iPad / iPhone / Webアプリ連携について", style = MaterialTheme.typography.labelLarge)
                 Text(
-                    "同期データ形式（UsefulNoteSync/manifest.json + notebooks/<id>/）は将来のWebアプリ版・iCloud Driveと完全互換で設計されています。Android端末ではまず Google Drive / OneDrive を選択して同期フォルダを設定してください。",
+                    "Google Drive / OneDrive 上に「UfulNoteSync.json」を作成して選択すれば、iPad版・Android版・Web版すべてで同じファイルを双方向同期できます。上のタブで Google Drive または OneDrive を選び、同期ファイルを作成または選択してください。",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -505,7 +511,12 @@ private fun CloudSyncSettingsTab(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isConnected) "連携中: ${cloud.folderDisplayName}" else "同期フォルダ未設定",
+                            text = if (isConnected) {
+                                val modeTag = if (cloud.isSingleFileSync) "同期ファイル" else "フォルダ"
+                                "連携中 ($modeTag): ${cloud.folderDisplayName}"
+                            } else {
+                                "同期先未設定"
+                            },
                             style = MaterialTheme.typography.titleSmall
                         )
                         if (cloud.lastSyncEpochMs > 0L) {
@@ -519,7 +530,7 @@ private fun CloudSyncSettingsTab(
                             )
                         } else {
                             Text(
-                                text = "Google Drive / OneDrive アプリが端末に入っていればフォルダ選択画面からそのまま選べます",
+                                text = "iPad / Web版と Google Drive や OneDrive で同期する場合は「同期ファイル (UfulNoteSync.json)」をご利用ください",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -527,15 +538,33 @@ private fun CloudSyncSettingsTab(
                     }
                 }
 
+                // Single-file sync buttons (Google Drive / OneDrive cross-platform with iPad & Web)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(
+                        onClick = onCreateCloudSyncFile,
+                        enabled = !isSyncing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("同期ファイル新規作成", maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = onPickCloudSyncFile,
+                        enabled = !isSyncing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("同期ファイル選択", maxLines = 1)
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
                         onClick = onPickCloudFolder,
                         enabled = !isSyncing,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (isConnected) "フォルダ変更" else "フォルダを選択")
+                        Text(if (isConnected && !cloud.isSingleFileSync) "フォルダ変更" else "フォルダ同期")
                     }
                     if (isConnected) {
                         Button(

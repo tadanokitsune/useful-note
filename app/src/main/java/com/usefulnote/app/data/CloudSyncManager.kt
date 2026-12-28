@@ -23,6 +23,16 @@ data class CloudSyncManifest(
     val deletedNotebooks: Map<String, Long> = emptyMap()
 )
 
+@Serializable
+data class PortableSyncArchive(
+    val formatVersion: Int = 2,
+    val updatedAtEpochMs: Long = 0L,
+    val folders: List<String> = emptyList(),
+    val deletedNotebooks: Map<String, Long> = emptyMap(),
+    val notebooks: List<Notebook> = emptyList(),
+    val blobs: Map<String, String> = emptyMap()
+)
+
 data class CloudSyncResult(
     val success: Boolean,
     val uploadedCount: Int = 0,
@@ -542,6 +552,200 @@ class CloudSyncManager(
         }
         if (tmp.exists()) {
             tmp.renameTo(destFile)
+        }
+    }
+
+    fun resolveSingleFileDisplayName(fileUri: Uri): String {
+        runCatching {
+            context.contentResolver.query(
+                fileUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val name = c.getString(0)
+                    if (!name.isNullOrBlank()) return name
+                }
+            }
+        }
+        return fileUri.lastPathSegment?.substringAfterLast('/') ?: "UfulNoteSync.json"
+    }
+
+    /**
+     * Single-file bidirectional sync (`UfulNoteSync.json`) 100% compatible with iPadOS / iOS & Web
+     * Google Drive / OneDrive single-file sync.
+     */
+    suspend fun syncWithSingleFileUri(
+        fileUri: Uri,
+        localFolders: List<String>,
+        lastSyncedAtMap: Map<String, Long> = emptyMap(),
+        localDeletedNotebooks: Map<String, Long> = emptyMap()
+    ): CloudSyncResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val remoteText = runCatching {
+                context.contentResolver.openInputStream(fileUri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            val remoteArchive = remoteText?.takeIf { it.isNotBlank() }?.let {
+                runCatching { json.decodeFromString<PortableSyncArchive>(it) }.getOrNull()
+            } ?: PortableSyncArchive()
+
+            val mergedFolders = (localFolders + remoteArchive.folders)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .sorted()
+
+            val nowMs = System.currentTimeMillis()
+            val retentionCutoffMs = nowMs - 180L * 24L * 60L * 60L * 1000L
+            val mergedDeletedNotebooks = mutableMapOf<String, Long>()
+            for ((id, ts) in localDeletedNotebooks) {
+                if (ts > retentionCutoffMs) mergedDeletedNotebooks[id] = maxOf(mergedDeletedNotebooks[id] ?: 0L, ts)
+            }
+            for ((id, ts) in remoteArchive.deletedNotebooks) {
+                if (ts > retentionCutoffMs) mergedDeletedNotebooks[id] = maxOf(mergedDeletedNotebooks[id] ?: 0L, ts)
+            }
+
+            val localMap = repository.listNotebooks().associateBy { it.id }
+            val remoteMap = remoteArchive.notebooks.associateBy { it.id }
+            val allIds = (localMap.keys + remoteMap.keys + mergedDeletedNotebooks.keys).toSortedSet()
+            val updatedSyncedAt = lastSyncedAtMap.toMutableMap()
+            val finalNotebooks = mutableListOf<Notebook>()
+            val finalBlobs = remoteArchive.blobs.toMutableMap()
+            var uploaded = 0
+            var downloaded = 0
+            var merged = 0
+            var deleted = 0
+
+            fun collectLocalBlobs(nbId: String) {
+                val nbDir = repository.notebookDir(nbId)
+                nbDir.listFiles { f -> f.isFile && f.name.endsWith(".pdf", ignoreCase = true) }?.forEach { f ->
+                    val key = "$nbId/${f.name}"
+                    if (!finalBlobs.containsKey(key)) {
+                        finalBlobs[key] = android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
+                    }
+                }
+                repository.assetsDir(nbId).listFiles { f -> f.isFile }?.forEach { f ->
+                    val key = "$nbId/assets/${f.name}"
+                    if (!finalBlobs.containsKey(key)) {
+                        finalBlobs[key] = android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
+                    }
+                }
+            }
+
+            fun restoreBlobsLocally(nbId: String) {
+                val prefix = "$nbId/"
+                for ((key, b64) in remoteArchive.blobs) {
+                    if (!key.startsWith(prefix)) continue
+                    val rel = key.removePrefix(prefix)
+                    val dest = File(repository.notebookDir(nbId), rel)
+                    if (!dest.exists()) {
+                        dest.parentFile?.mkdirs()
+                        runCatching {
+                            val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                            dest.writeBytes(bytes)
+                        }
+                    }
+                }
+            }
+
+            for (nbId in allIds) {
+                val localNb = localMap[nbId]
+                val remoteNb = remoteMap[nbId]
+
+                val deletedAt = mergedDeletedNotebooks[nbId] ?: 0L
+                if (deletedAt > 0L) {
+                    val localNewer = localNb != null && localNb.updatedAt > deletedAt + 1000L
+                    val remoteNewer = remoteNb != null && remoteNb.updatedAt > deletedAt + 1000L
+                    if (!localNewer && !remoteNewer) {
+                        var didDelete = false
+                        if (localNb != null) { repository.deleteNotebook(nbId); didDelete = true }
+                        if (remoteNb != null) { didDelete = true }
+                        finalBlobs.keys.removeAll { it.startsWith("$nbId/") }
+                        updatedSyncedAt.remove(nbId)
+                        if (didDelete) deleted++
+                        continue
+                    } else {
+                        mergedDeletedNotebooks.remove(nbId)
+                    }
+                }
+
+                val lastSync = lastSyncedAtMap[nbId] ?: 0L
+                val localChanged = localNb != null && localNb.updatedAt > lastSync + 1000L
+                val remoteChanged = remoteNb != null && remoteNb.updatedAt > lastSync + 1000L
+                val bothModified = localNb != null && remoteNb != null && localChanged && remoteChanged &&
+                    (lastSync > 0L || kotlin.math.abs(localNb.updatedAt - remoteNb.updatedAt) > 1000L)
+
+                when {
+                    bothModified -> {
+                        restoreBlobsLocally(nbId)
+                        val combined = mergeNotebooks(localNb!!, remoteNb!!)
+                        repository.saveNotebook(combined)
+                        collectLocalBlobs(nbId)
+                        finalNotebooks.add(combined)
+                        merged++
+                        updatedSyncedAt[nbId] = combined.updatedAt
+                    }
+                    localNb != null && (remoteNb == null || localNb.updatedAt > remoteNb.updatedAt + 1000L) -> {
+                        collectLocalBlobs(nbId)
+                        finalNotebooks.add(localNb)
+                        uploaded++
+                        updatedSyncedAt[nbId] = localNb.updatedAt
+                    }
+                    remoteNb != null && (localNb == null || remoteNb.updatedAt > localNb.updatedAt + 1000L) -> {
+                        restoreBlobsLocally(nbId)
+                        repository.saveNotebook(remoteNb)
+                        finalNotebooks.add(remoteNb)
+                        downloaded++
+                        updatedSyncedAt[nbId] = remoteNb.updatedAt
+                    }
+                    else -> {
+                        val kept = localNb ?: remoteNb
+                        if (kept != null) {
+                            finalNotebooks.add(kept)
+                            updatedSyncedAt[nbId] = kept.updatedAt
+                        }
+                    }
+                }
+            }
+
+            val outArchive = PortableSyncArchive(
+                formatVersion = 2,
+                updatedAtEpochMs = nowMs,
+                folders = mergedFolders,
+                deletedNotebooks = mergedDeletedNotebooks,
+                notebooks = finalNotebooks,
+                blobs = finalBlobs
+            )
+            val encoded = json.encodeToString(outArchive)
+            context.contentResolver.openOutputStream(fileUri, "wt")?.use { out ->
+                out.write(encoded.toByteArray(Charsets.UTF_8))
+            } ?: error("同期ファイルに書き込めませんでした")
+
+            val parts = buildList {
+                if (uploaded > 0) add("↑${uploaded}件アップロード")
+                if (downloaded > 0) add("↓${downloaded}件ダウンロード")
+                if (merged > 0) add("⇄${merged}件自動マージ")
+                if (deleted > 0) add("🗑${deleted}件削除")
+            }
+            val summary = if (parts.isEmpty()) "最新の状態です（変更なし）" else parts.joinToString(" / ")
+            CloudSyncResult(
+                success = true,
+                uploadedCount = uploaded,
+                downloadedCount = downloaded,
+                mergedCount = merged,
+                deletedCount = deleted,
+                mergedFolders = mergedFolders,
+                mergedDeletedNotebooks = mergedDeletedNotebooks,
+                updatedSyncedAtMap = updatedSyncedAt,
+                message = "同期完了: $summary"
+            )
+        }.getOrElse { err ->
+            CloudSyncResult(
+                success = false,
+                message = "同期エラー: ${err.localizedMessage ?: "同期ファイルにアクセスできません"}"
+            )
         }
     }
 

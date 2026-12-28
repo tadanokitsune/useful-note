@@ -118,7 +118,7 @@ struct RecognizedShape {
 
 enum ShapeRecognizer {
     static func recognize(points: [StrokePoint], existingStrokes: [Stroke] = []) -> RecognizedShape? {
-        guard points.count >= 6 else { return nil }
+        guard points.count >= 3 else { return nil }
         let first = points.first!
         let last = points.last!
         let baseW = points.map(\.width).reduce(0, +) / Double(points.count)
@@ -127,12 +127,12 @@ enum ShapeRecognizer {
         for i in 1..<points.count {
             totalLen += hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
         }
-        guard totalLen > 18 else { return nil }
+        guard totalLen > 14 else { return nil }
 
         let directDist = hypot(last.x - first.x, last.y - first.y)
 
         // 1. Straight line (with automatic endpoint magnetic snapping to nearby existing line endpoints!)
-        if directDist > 16 && totalLen / directDist < 1.16 {
+        if directDist > 12 && totalLen / directDist < 1.22 {
             var p0 = CGPoint(x: first.x, y: first.y)
             var p1 = CGPoint(x: last.x, y: last.y)
             p0 = snapEndpoint(p0, existingStrokes: existingStrokes)

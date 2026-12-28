@@ -2407,7 +2407,37 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             cloudSync = prefs.cloudSync.copy(
                 provider = currentProvider,
                 folderUri = treeUri.toString(),
-                folderDisplayName = displayName
+                folderDisplayName = displayName,
+                isSingleFileSync = false
+            )
+        )
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch {
+            repository.savePreferences(updated)
+            syncCloudNow(silentIfNotConfigured = false)
+        }
+    }
+
+    fun connectCloudSyncFile(fileUri: Uri) {
+        val contentResolver = getApplication<Application>().contentResolver
+        runCatching {
+            val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            contentResolver.takePersistableUriPermission(fileUri, flags)
+        }
+        val displayName = cloudSyncManager.resolveSingleFileDisplayName(fileUri)
+        val prefs = _uiState.value.preferences
+        val currentProvider = if (prefs.cloudSync.provider == com.usefulnote.app.model.CloudSyncProvider.NONE) {
+            com.usefulnote.app.model.CloudSyncProvider.GOOGLE_DRIVE
+        } else {
+            prefs.cloudSync.provider
+        }
+        val updated = prefs.copy(
+            cloudSync = prefs.cloudSync.copy(
+                provider = currentProvider,
+                folderUri = fileUri.toString(),
+                folderDisplayName = displayName,
+                isSingleFileSync = true
             )
         )
         _uiState.update { it.copy(preferences = updated) }
@@ -2438,19 +2468,28 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         val state = _uiState.value
         val uriStr = state.preferences.cloudSync.folderUri
         if (uriStr.isNullOrBlank()) {
-            if (!silentIfNotConfigured) showBanner("先に同期先クラウドフォルダを選択してください")
+            if (!silentIfNotConfigured) showBanner("先に同期先クラウドフォルダまたは同期ファイルを選択してください")
             return
         }
         if (state.isCloudSyncing) return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isCloudSyncing = true) }
-            val result = cloudSyncManager.syncWithTreeUri(
-                treeUri = Uri.parse(uriStr),
-                localFolders = _uiState.value.preferences.customFolders,
-                lastSyncedAtMap = _uiState.value.preferences.cloudSync.lastSyncedAtMap,
-                localDeletedNotebooks = _uiState.value.preferences.deletedNotebookIds
-            )
+            val result = if (_uiState.value.preferences.cloudSync.isSingleFileSync) {
+                cloudSyncManager.syncWithSingleFileUri(
+                    fileUri = Uri.parse(uriStr),
+                    localFolders = _uiState.value.preferences.customFolders,
+                    lastSyncedAtMap = _uiState.value.preferences.cloudSync.lastSyncedAtMap,
+                    localDeletedNotebooks = _uiState.value.preferences.deletedNotebookIds
+                )
+            } else {
+                cloudSyncManager.syncWithTreeUri(
+                    treeUri = Uri.parse(uriStr),
+                    localFolders = _uiState.value.preferences.customFolders,
+                    lastSyncedAtMap = _uiState.value.preferences.cloudSync.lastSyncedAtMap,
+                    localDeletedNotebooks = _uiState.value.preferences.deletedNotebookIds
+                )
+            }
             val latestPrefs = _uiState.value.preferences
             val updatedPrefs = if (result.success) {
                 latestPrefs.copy(

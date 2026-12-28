@@ -112,6 +112,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val cloudSyncFileOpenLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        viewModel.connectCloudSyncFile(uri)
+                    }
+                }
+
+                val cloudSyncFileCreateLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument("application/json")
+                ) { uri ->
+                    if (uri != null) {
+                        viewModel.connectCloudSyncFile(uri)
+                    }
+                }
+
                 if (state.currentNotebook == null) {
                     HomeScreen(
                         notebooks = state.notebooks,
@@ -405,6 +421,8 @@ class MainActivity : ComponentActivity() {
                         onResetToolOrder = { viewModel.resetToolOrder() },
                         onSelectCloudProvider = { viewModel.selectCloudProvider(it) },
                         onPickCloudFolder = { cloudFolderPickerLauncher.launch(null) },
+                        onPickCloudSyncFile = { cloudSyncFileOpenLauncher.launch(arrayOf("application/json", "*/*")) },
+                        onCreateCloudSyncFile = { cloudSyncFileCreateLauncher.launch("UfulNoteSync.json") },
                         onSyncNow = { viewModel.syncCloudNow() },
                         onToggleAutoSync = { viewModel.setCloudAutoSync(it) },
                         onDisconnectCloud = { viewModel.disconnectCloudSync() },

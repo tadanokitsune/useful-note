@@ -37,6 +37,13 @@ final class AppStore: ObservableObject {
     @Published var isZoomBoxOpen: Bool = false
     @Published var zoomTargetRect: RectBounds = RectBounds(left: 24, top: 48, right: 140, bottom: 108)
     @Published var showPageSidebar: Bool = false
+    @Published var isRulerVisible: Bool = false
+    @Published var rulerCenterPt: CGPoint = CGPoint(x: 297, y: 400)
+    @Published var rulerAngleDeg: Double = 0
+    @Published var isEyedropperActive: Bool = false
+    @Published var isStudyTimerVisible: Bool = false
+    @Published var currentZoomPercent: Int = 100
+    @Published var fitResetTrigger: Int = 0
 
     @Published var selection: LassoSelection = LassoSelection()
     @Published var editingTextBox: TextBoxItem? = nil
@@ -317,6 +324,64 @@ final class AppStore: ObservableObject {
         currentNotebook = nb
         repository.saveNotebook(nb)
         showBanner("\(copies.count)ページを複製しました")
+    }
+
+    func pasteImageToCurrentPage(_ image: UIImage) {
+        guard let nb = currentNotebook, let page = currentPage else { return }
+        guard let savedName = repository.saveImage(image, notebookId: nb.id) else {
+            showBanner("画像の保存に失敗しました")
+            return
+        }
+        let maxW = page.widthPt * 0.65
+        let maxH = page.heightPt * 0.55
+        let scale = min(maxW / max(1, Double(image.size.width)), maxH / max(1, Double(image.size.height)))
+        let iw = max(40, Double(image.size.width) * scale)
+        let ih = max(40, Double(image.size.height) * scale)
+        let item = PastedImage(
+            fileName: savedName,
+            x: (page.widthPt - iw) * 0.5,
+            y: (page.heightPt - ih) * 0.5,
+            width: iw,
+            height: ih
+        )
+        mutateCurrentPage(pushUndo: true) { $0.images.append(item) }
+        showBanner("画像を貼り付けました")
+    }
+
+    func expandCurrentPageMargins(top: Double, bottom: Double, left: Double, right: Double) {
+        guard top > 0 || bottom > 0 || left > 0 || right > 0 else { return }
+        mutateCurrentPage(pushUndo: true) { p in
+            p.widthPt += left + right
+            p.heightPt += top + bottom
+            if left != 0 || top != 0 {
+                for i in p.strokes.indices {
+                    for j in p.strokes[i].points.indices {
+                        p.strokes[i].points[j].x += left
+                        p.strokes[i].points[j].y += top
+                    }
+                }
+                for i in p.images.indices { p.images[i].x += left; p.images[i].y += top }
+                for i in p.textBoxes.indices { p.textBoxes[i].x += left; p.textBoxes[i].y += top }
+                for i in p.maskTapes.indices { p.maskTapes[i].x += left; p.maskTapes[i].y += top }
+            }
+        }
+        showBanner("余白を拡張しました")
+    }
+
+    func insertPresetSticker(_ label: String, colorArgb: Int32) {
+        guard let page = currentPage else { return }
+        let tb = TextBoxItem(
+            text: label,
+            x: page.widthPt * 0.35,
+            y: page.heightPt * 0.35,
+            width: 150,
+            height: 44,
+            fontSizePt: 22,
+            colorArgb: colorArgb,
+            isBold: true
+        )
+        mutateCurrentPage(pushUndo: true) { $0.textBoxes.append(tb) }
+        showBanner("ステッカー「\(label)」を追加しました")
     }
 
     func handleApplePencilDoubleTap() {

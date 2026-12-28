@@ -689,6 +689,31 @@ export default function App() {
     }
   };
 
+  // Single-file sync (UfulNoteSync.json) for Google Drive / OneDrive cross-platform with iPad & Android
+  const handleCloudSingleFileSync = async (mode: 'open' | 'create') => {
+    if (isCloudSyncing) return;
+    setIsCloudSyncing(true);
+    setCloudSyncError(null);
+    try {
+      const res = await NoteStorage.syncWithSingleFile(mode);
+      const updatedList = await NoteStorage.listNotebooks();
+      const validIds = new Set(updatedList.map((n) => n.id));
+      setNotebooks(updatedList);
+      setOpenTabs((prev) => prev.filter((tab) => validIds.has(tab.notebookId)));
+      setCurrentNotebook((cur) => (cur && validIds.has(cur.id) ? updatedList.find((n) => n.id === cur.id) || cur : null));
+      setPreferences(await NoteStorage.loadPreferences());
+      showBanner(`同期完了 (${res.folderName}): ${res.summary}`);
+    } catch (err) {
+      const e = err as Error;
+      if (e.name !== 'AbortError') {
+        setCloudSyncError(e.message || '同期に失敗しました');
+        showBanner(e.message);
+      }
+    } finally {
+      setIsCloudSyncing(false);
+    }
+  };
+
   const hasUnsyncedChanges = useMemo(() => {
     const lastSync = preferences.lastCloudSyncAt;
     if (!lastSync) return false;
@@ -775,7 +800,7 @@ export default function App() {
             {preferences.cloudSyncFolderName ? (
               <div style={{ fontSize: 12, color: 'var(--text)', display: 'flex', flexDirection: 'column', gap: 3 }}>
                 <div>
-                  <span className="muted">同期フォルダ: </span>
+                  <span className="muted">同期先: </span>
                   <strong>{preferences.cloudSyncFolderName}</strong>
                 </div>
                 {preferences.lastCloudSyncAt && (
@@ -792,7 +817,7 @@ export default function App() {
               </div>
             ) : (
               <div className="muted" style={{ lineHeight: 1.5 }}>
-                Google Drive・OneDrive・iCloud Drive等の同期フォルダを選ぶと、Android版と双方向同期できます。
+                Google Drive・OneDrive 上の同期ファイル（UfulNoteSync.json）または同期フォルダを選ぶと、iPad版・Android版と双方向同期できます。
               </div>
             )}
 
@@ -810,34 +835,57 @@ export default function App() {
               </div>
             )}
 
-            <div className="row-gap" style={{ marginTop: 2 }}>
-              <button
-                className="btn-primary"
-                style={{ flex: 1, justifyContent: 'center' }}
-                disabled={isCloudSyncing}
-                onClick={() => {
-                  setShowCloudMenu(false);
-                  handleCloudSync(false);
-                }}
-              >
-                <RefreshCw size={14} className={isCloudSyncing ? 'cloud-spin' : ''} />
-                <span>{preferences.cloudSyncFolderName ? '今すぐ同期' : 'フォルダを選択して同期'}</span>
-              </button>
-            </div>
             {preferences.cloudSyncFolderName && (
-              <button
-                className="btn-secondary"
-                style={{ width: '100%', justifyContent: 'center' }}
-                disabled={isCloudSyncing}
-                onClick={() => {
-                  setShowCloudMenu(false);
-                  handleCloudSync(true);
-                }}
-              >
-                <FolderSync size={14} />
-                <span>同期フォルダを変更</span>
-              </button>
+              <div className="row-gap" style={{ marginTop: 2 }}>
+                <button
+                  className="btn-primary"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  disabled={isCloudSyncing}
+                  onClick={() => {
+                    setShowCloudMenu(false);
+                    handleCloudSync(false);
+                  }}
+                >
+                  <RefreshCw size={14} className={isCloudSyncing ? 'cloud-spin' : ''} />
+                  <span>今すぐ同期</span>
+                </button>
+              </div>
             )}
+
+            <button
+              className="btn-secondary"
+              style={{ width: '100%', justifyContent: 'center' }}
+              disabled={isCloudSyncing}
+              onClick={() => {
+                setShowCloudMenu(false);
+                handleCloudSingleFileSync('create');
+              }}
+            >
+              <span>Google Drive / OneDrive 同期ファイル作成</span>
+            </button>
+            <button
+              className="btn-secondary"
+              style={{ width: '100%', justifyContent: 'center' }}
+              disabled={isCloudSyncing}
+              onClick={() => {
+                setShowCloudMenu(false);
+                handleCloudSingleFileSync('open');
+              }}
+            >
+              <span>同期ファイルを選択 (iPad/Android互換)</span>
+            </button>
+            <button
+              className="btn-secondary"
+              style={{ width: '100%', justifyContent: 'center' }}
+              disabled={isCloudSyncing}
+              onClick={() => {
+                setShowCloudMenu(false);
+                handleCloudSync(true);
+              }}
+            >
+              <FolderSync size={14} />
+              <span>{preferences.cloudSyncFolderName ? '同期フォルダを選択・変更' : 'フォルダを選択して同期'}</span>
+            </button>
           </div>
         )}
       </div>

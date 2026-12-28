@@ -205,6 +205,13 @@ export const NoteStorage = {
     syncedAt: number;
     summary: string;
   }> {
+    if (!forcePickFolder) {
+      const targetKind = await idbGet<string>(STORE_META, 'cloudSyncTargetKind');
+      if (targetKind === 'file') {
+        return this.syncWithSingleFile('saved');
+      }
+    }
+
     const picker = (
       window as unknown as {
         showDirectoryPicker?: (opts?: unknown) => Promise<FileSystemDirectoryHandle>;
@@ -242,6 +249,7 @@ export const NoteStorage = {
       rootHandle = await picker({ mode: 'readwrite' });
       try {
         await idbPut(STORE_META, rootHandle, 'cloudSyncDirHandle');
+        await idbPut(STORE_META, 'folder', 'cloudSyncTargetKind');
       } catch {
         // Ignore if browser restricts storing handles
       }
@@ -543,6 +551,311 @@ export const NoteStorage = {
       deleted,
       mergedFolders,
       folderName: rootHandle.name,
+      syncedAt,
+      summary,
+    };
+  },
+
+  /**
+   * Single-file bidirectional sync (UfulNoteSync.json, PortableSyncArchive v2)
+   * 100% compatible with iOS/iPadOS & Android Google Drive / OneDrive single-file sync.
+   */
+  async syncWithSingleFile(mode: 'saved' | 'open' | 'create' = 'saved'): Promise<{
+    uploaded: number;
+    downloaded: number;
+    merged: number;
+    deleted: number;
+    mergedFolders: string[];
+    folderName: string;
+    syncedAt: number;
+    summary: string;
+  }> {
+    type PermFileHandle = FileSystemFileHandle & {
+      queryPermission?: (opts: { mode: string }) => Promise<string>;
+      requestPermission?: (opts: { mode: string }) => Promise<string>;
+    };
+    const w = window as unknown as {
+      showOpenFilePicker?: (opts?: unknown) => Promise<PermFileHandle[]>;
+      showSaveFilePicker?: (opts?: unknown) => Promise<PermFileHandle>;
+    };
+
+    let fileHandle: PermFileHandle | null = null;
+    if (mode === 'saved') {
+      try {
+        const saved = await idbGet<PermFileHandle>(STORE_META, 'cloudSyncFileHandle');
+        if (saved) {
+          let perm = saved.queryPermission ? await saved.queryPermission({ mode: 'readwrite' }) : 'granted';
+          if (perm !== 'granted' && saved.requestPermission) {
+            perm = await saved.requestPermission({ mode: 'readwrite' });
+          }
+          if (perm === 'granted') {
+            fileHandle = saved;
+          }
+        }
+      } catch {
+        fileHandle = null;
+      }
+    }
+
+    if (!fileHandle) {
+      if (mode === 'create') {
+        if (!w.showSaveFilePicker) {
+          throw new Error(
+            'このブラウザは同期ファイル直接保存に未対応です（PC版 Chrome / Edge を推奨します）'
+          );
+        }
+        fileHandle = await w.showSaveFilePicker({
+          suggestedName: 'UfulNoteSync.json',
+          types: [{ description: 'UfulNote Sync File', accept: { 'application/json': ['.json'] } }],
+        });
+      } else {
+        if (!w.showOpenFilePicker) {
+          throw new Error(
+            'このブラウザは同期ファイル直接選択に未対応です（PC版 Chrome / Edge を推奨します）'
+          );
+        }
+        const [picked] = await w.showOpenFilePicker({
+          multiple: false,
+          types: [{ description: 'UfulNote Sync File', accept: { 'application/json': ['.json'] } }],
+        });
+        fileHandle = picked;
+      }
+      try {
+        await idbPut(STORE_META, fileHandle, 'cloudSyncFileHandle');
+        await idbPut(STORE_META, 'file', 'cloudSyncTargetKind');
+      } catch {
+        // Ignore if browser restricts storing handles
+      }
+    }
+
+    const arrayBufferToBase64 = (buf: ArrayBuffer): string => {
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+      }
+      return btoa(binary);
+    };
+
+    const base64ToArrayBuffer = (b64: string): ArrayBuffer => {
+      const binary = atob(b64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes.buffer;
+    };
+
+    const guessImageMime = (name: string): string => {
+      const lower = name.toLowerCase();
+      if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+      if (lower.endsWith('.webp')) return 'image/webp';
+      return 'image/png';
+    };
+
+    const dataUrlToBase64 = (dataUrl: string): string => {
+      const idx = dataUrl.indexOf(',');
+      return idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl;
+    };
+
+    interface PortableSyncArchive {
+      formatVersion?: number;
+      updatedAtEpochMs?: number;
+      folders?: string[];
+      deletedNotebooks?: Record<string, number>;
+      notebooks?: Record<string, Notebook>;
+      blobs?: Record<string, string>;
+    }
+
+    // 1. Read existing archive if present and non-empty
+    let remoteArchive: PortableSyncArchive = {};
+    try {
+      const file = await fileHandle.getFile();
+      const text = (await file.text()).trim();
+      if (text.length > 0) {
+        remoteArchive = JSON.parse(text) as PortableSyncArchive;
+      }
+    } catch {
+      remoteArchive = {};
+    }
+
+    const prefs = await this.loadPreferences();
+    const remoteFolders = Array.isArray(remoteArchive.folders) ? remoteArchive.folders : [];
+    const remoteDeletedNotebooks =
+      remoteArchive.deletedNotebooks && typeof remoteArchive.deletedNotebooks === 'object'
+        ? remoteArchive.deletedNotebooks
+        : {};
+    const remoteNotebooks: Record<string, Notebook> =
+      remoteArchive.notebooks && typeof remoteArchive.notebooks === 'object' ? { ...remoteArchive.notebooks } : {};
+    const remoteBlobs: Record<string, string> =
+      remoteArchive.blobs && typeof remoteArchive.blobs === 'object' ? { ...remoteArchive.blobs } : {};
+
+    const mergedFolders = Array.from(
+      new Set(
+        [...(prefs.customFolders || []), ...remoteFolders]
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+      )
+    ).sort();
+
+    const retentionCutoffMs = Date.now() - 180 * 24 * 60 * 60 * 1000;
+    const mergedDeletedNotebooks: Record<string, number> = {};
+    for (const [id, ts] of Object.entries(prefs.deletedNotebookIds || {})) {
+      if (typeof ts === 'number' && ts > retentionCutoffMs) {
+        mergedDeletedNotebooks[id] = Math.max(mergedDeletedNotebooks[id] || 0, ts);
+      }
+    }
+    for (const [id, ts] of Object.entries(remoteDeletedNotebooks)) {
+      if (typeof ts === 'number' && ts > retentionCutoffMs) {
+        mergedDeletedNotebooks[id] = Math.max(mergedDeletedNotebooks[id] || 0, ts);
+      }
+    }
+
+    const pullNotebookBlobs = async (nbId: string) => {
+      const prefix = `${nbId}/`;
+      for (const [key, b64] of Object.entries(remoteBlobs)) {
+        if (!key.startsWith(prefix)) continue;
+        const rel = key.slice(prefix.length);
+        if (rel.startsWith('assets/')) {
+          const assetName = rel.slice('assets/'.length);
+          const existing = await this.getBlob(assetName);
+          if (typeof existing !== 'string') {
+            const mime = guessImageMime(assetName);
+            await this.saveBlob(assetName, `data:${mime};base64,${b64}`);
+          }
+        } else if (rel.toLowerCase().endsWith('.pdf')) {
+          const existing = await this.getBlob(rel);
+          if (!(existing instanceof ArrayBuffer)) {
+            await this.saveBlob(rel, base64ToArrayBuffer(b64));
+          }
+        }
+      }
+    };
+
+    const pushNotebookBlobs = async (nb: Notebook) => {
+      for (const pg of nb.pages) {
+        if (pg.pdfFileName) {
+          const k = `${nb.id}/${pg.pdfFileName}`;
+          if (!remoteBlobs[k]) {
+            const blob = await this.getBlob(pg.pdfFileName);
+            if (blob instanceof ArrayBuffer) {
+              remoteBlobs[k] = arrayBufferToBase64(blob);
+            }
+          }
+        }
+        for (const im of pg.images) {
+          if (im.fileName) {
+            const k = `${nb.id}/assets/${im.fileName}`;
+            if (!remoteBlobs[k]) {
+              const data = await this.getBlob(im.fileName);
+              if (typeof data === 'string') {
+                remoteBlobs[k] = dataUrlToBase64(data);
+              }
+            }
+          }
+        }
+      }
+    };
+
+    const localList = await this.listNotebooks();
+    const localMap = new Map(localList.map((n) => [n.id, n]));
+    const allIds = Array.from(
+      new Set([...localMap.keys(), ...Object.keys(remoteNotebooks), ...Object.keys(mergedDeletedNotebooks)])
+    );
+
+    let uploaded = 0;
+    let downloaded = 0;
+    let merged = 0;
+    let deleted = 0;
+
+    for (const nbId of allIds) {
+      const localNb = localMap.get(nbId);
+      const remoteNb = remoteNotebooks[nbId];
+      const deletedAt = mergedDeletedNotebooks[nbId] || 0;
+
+      if (deletedAt > 0) {
+        const localNewer = !!localNb && (localNb.updatedAt || 0) > deletedAt + 1000;
+        const remoteNewer = !!remoteNb && (remoteNb.updatedAt || 0) > deletedAt + 1000;
+        if (!localNewer && !remoteNewer) {
+          let didDelete = false;
+          if (localNb) {
+            await idbDelete(STORE_NOTEBOOKS, nbId);
+            didDelete = true;
+          }
+          if (remoteNb) {
+            delete remoteNotebooks[nbId];
+            for (const k of Object.keys(remoteBlobs)) {
+              if (k.startsWith(`${nbId}/`)) delete remoteBlobs[k];
+            }
+            didDelete = true;
+          }
+          if (didDelete) deleted++;
+          continue;
+        } else {
+          delete mergedDeletedNotebooks[nbId];
+        }
+      }
+
+      if (localNb && remoteNb) {
+        await pullNotebookBlobs(nbId);
+        if (Math.abs((localNb.updatedAt || 0) - (remoteNb.updatedAt || 0)) > 1000) {
+          const combined = this.mergeNotebooksConflictSafe(localNb, remoteNb);
+          await idbPut(STORE_NOTEBOOKS, combined);
+          remoteNotebooks[nbId] = combined;
+          await pushNotebookBlobs(combined);
+          merged++;
+        } else {
+          await pushNotebookBlobs(localNb);
+        }
+      } else if (remoteNb && !localNb) {
+        await pullNotebookBlobs(nbId);
+        await idbPut(STORE_NOTEBOOKS, remoteNb);
+        downloaded++;
+      } else if (localNb && !remoteNb) {
+        remoteNotebooks[nbId] = localNb;
+        await pushNotebookBlobs(localNb);
+        uploaded++;
+      }
+    }
+
+    const syncedAt = Date.now();
+    const outArchive: PortableSyncArchive = {
+      formatVersion: 2,
+      updatedAtEpochMs: syncedAt,
+      folders: mergedFolders,
+      deletedNotebooks: mergedDeletedNotebooks,
+      notebooks: remoteNotebooks,
+      blobs: remoteBlobs,
+    };
+
+    const writable = await fileHandle.createWritable();
+    await writable.write(JSON.stringify(outArchive));
+    await writable.close();
+
+    const parts: string[] = [];
+    if (uploaded > 0) parts.push(`↑${uploaded}件アップロード`);
+    if (downloaded > 0) parts.push(`↓${downloaded}件ダウンロード`);
+    if (merged > 0) parts.push(`⇄${merged}件自動マージ`);
+    if (deleted > 0) parts.push(`🗑${deleted}件削除`);
+    const summary = parts.length > 0 ? parts.join(' / ') : '最新の状態です';
+
+    await this.savePreferences({
+      ...prefs,
+      customFolders: mergedFolders,
+      deletedNotebookIds: mergedDeletedNotebooks,
+      cloudSyncFolderName: fileHandle.name,
+      lastCloudSyncAt: syncedAt,
+      lastCloudSyncSummary: summary,
+    });
+
+    return {
+      uploaded,
+      downloaded,
+      merged,
+      deleted,
+      mergedFolders,
+      folderName: fileHandle.name,
       syncedAt,
       summary,
     };

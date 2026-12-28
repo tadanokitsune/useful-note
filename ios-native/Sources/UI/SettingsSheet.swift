@@ -59,7 +59,7 @@ struct SettingsSheet: View {
                 }
 
                 // 3. Cloud Sync
-                Section("クラウド同期（Google Drive / iCloud Drive）") {
+                Section("クラウド同期（Google Drive / OneDrive / iCloud Drive）") {
                     if let name = store.preferences.cloudSyncFolderName {
                         HStack {
                             Text(store.cloudSync.savedTargetKind == .singleFile ? "同期ファイル" : "連携フォルダ")
@@ -77,16 +77,16 @@ struct SettingsSheet: View {
                             Task { await store.syncCloudNow(silent: false) }
                         }
                     }
-                    Button("Google Driveに新規同期ファイルを作成") {
+                    Button("Google Drive / OneDriveに新規同期ファイルを作成") {
                         onCreateCloudSyncFile()
                     }
-                    Button("Google Driveの同期ファイルを選択") {
+                    Button("Google Drive / OneDriveの同期ファイルを選択") {
                         onPickCloudSyncFile()
                     }
                     Button(store.cloudSync.hasSavedTarget ? "同期フォルダを変更（iCloud Drive等）" : "同期フォルダを選択（iCloud Drive等）") {
                         onPickCloudFolder()
                     }
-                    Text("※iPadOS の仕様上、Google Drive はフォルダ選択ができないため、Google Drive 同期時は上の「同期ファイル（UfulNoteSync.json）」をご利用ください。")
+                    Text("※iPadOS の仕様上、Google Drive / OneDrive はフォルダ選択ができないため、Google Drive / OneDrive 同期時は上の「同期ファイル（UfulNoteSync.json）」をご利用ください。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

@@ -65,6 +65,12 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     private var isDraggingZoomTarget = false
     private var zoomDragLastPt: CGPoint = .zero
 
+    // Ruler drag & edge-snap state
+    private var isDraggingRuler = false
+    private var rulerDragLastPt: CGPoint = .zero
+    private var rulerSnapEdgeSign: CGFloat = 0 // +1 or -1 when pen is locked to ruler edge
+    private var lastFitResetTrigger: Int = 0
+
     // Laser pointer trail
     private var laserPoints: [CGPoint] = []
 
@@ -81,12 +87,17 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         pinch.delegate = self
         addGestureRecognizer(pinch)
 
-        // 2-finger pan (and 1-finger pan in HAND / SCROLL_ONLY / ReadOnly modes handled via touches)
+        // 2-finger pan
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleTwoFingerPan(_:)))
         pan.minimumNumberOfTouches = 2
         pan.maximumNumberOfTouches = 2
         pan.delegate = self
         addGestureRecognizer(pan)
+
+        // 2-finger rotation for Ruler
+        let rot = UIRotationGestureRecognizer(target: self, action: #selector(handleRotation(_:)))
+        rot.delegate = self
+        addGestureRecognizer(rot)
 
         // Apple Pencil 2 / Pro double-tap interaction
         let pencilInteraction = UIPencilInteraction()
@@ -111,12 +122,16 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     }
 
     func syncFromStore() {
-        guard let page = activePage else { return }
+        guard let page = activePage, let store = store else { return }
         if lastPageId != page.id {
             lastPageId = page.id
             hasInitializedViewport = false
             snappedShape = nil
             snappedStrokeId = nil
+        }
+        if lastFitResetTrigger != store.fitResetTrigger {
+            lastFitResetTrigger = store.fitResetTrigger
+            fitPageToView(page)
         }
         if !hasInitializedViewport && bounds.width > 20 && bounds.height > 20 {
             fitPageToView(page)
@@ -143,13 +158,25 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         let pw = CGFloat(page.widthPt) * viewScale
         let ph = CGFloat(page.heightPt) * viewScale
         panOffset = CGPoint(x: (bounds.width - pw) * 0.5, y: max(pad, (bounds.height - ph) * 0.5))
+        if !readOnlyOverride {
+            store?.currentZoomPercent = 100
+        }
     }
 
     private func viewToPage(_ pt: CGPoint) -> CGPoint {
         CGPoint(x: (pt.x - panOffset.x) / viewScale, y: (pt.y - panOffset.y) / viewScale)
     }
 
-    // MARK: - Pinch & Pan Gestures
+    // MARK: - Pinch, Pan & Ruler Rotation Gestures
+
+    @objc private func handleRotation(_ g: UIRotationGestureRecognizer) {
+        guard let store = store, store.isRulerVisible, !readOnlyOverride else { return }
+        if g.state == .changed {
+            store.rulerAngleDeg = (store.rulerAngleDeg + Double(g.rotation) * 180.0 / .pi).truncatingRemainder(dividingBy: 360.0)
+            g.rotation = 0
+            setNeedsDisplay()
+        }
+    }
 
     @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {
         guard let store = store, !store.preferences.zoomLockEnabled else { return }
@@ -164,6 +191,9 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             panOffset.y = loc.y - (loc.y - panOffset.y) * ratio
             viewScale = newScale
             g.scale = 1.0
+            if !readOnlyOverride {
+                store.currentZoomPercent = Int(round((viewScale / max(0.01, fitScale)) * 100))
+            }
             setNeedsDisplay()
         }
     }
@@ -225,6 +255,18 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         let viewLoc = touch.location(in: self)
         let pt = viewToPage(viewLoc)
 
+        // Eyedropper one-shot color pick
+        if store.isEyedropperActive && !readOnlyOverride {
+            if let picked = sampleColor(at: viewLoc) {
+                let argb = picked.argbInt32
+                if store.activeTool == .HIGHLIGHTER { store.highlighterSettings.colorArgb = argb }
+                else { store.penSettings.colorArgb = argb }
+                store.isEyedropperActive = false
+                store.showBanner("色をスポイトで取得しました")
+            }
+            return
+        }
+
         // Read-only mode: tap mask tapes or hyperlinks, else pan
         if isEffectiveReadOnly {
             if let tape = page.maskTapes.reversed().first(where: { $0.bounds.cgRect.insetBy(dx: -4, dy: -4).contains(pt) }) {
@@ -241,6 +283,25 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             }
             singlePanLastLoc = viewLoc
             return
+        }
+
+        // Ruler interaction: drag ruler body with finger (or non-drawing), or snap pen along ruler edge!
+        rulerSnapEdgeSign = 0
+        if store.isRulerVisible && !readOnlyOverride {
+            let local = pageToRulerLocal(pt, center: store.rulerCenterPt, angleDeg: store.rulerAngleDeg)
+            let halfLen: CGFloat = 180
+            let halfThick: CGFloat = 22
+            if abs(local.x) <= halfLen && abs(local.y) <= halfThick {
+                // Touch inside ruler body -> move ruler!
+                isDraggingRuler = true
+                rulerDragLastPt = pt
+                activeTouch = touch
+                return
+            } else if (store.activeTool == .PEN || store.activeTool == .HIGHLIGHTER) &&
+                abs(local.x) <= halfLen + 20 && abs(abs(local.y) - halfThick) <= 18 {
+                // Drawing right next to ruler edge -> lock straight along ruler!
+                rulerSnapEdgeSign = local.y >= 0 ? 1 : -1
+            }
         }
 
         // Dragging Zoom Writing Box target rect on canvas
@@ -391,6 +452,15 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         guard touch == activeTouch else { return }
         let pt = viewToPage(touch.location(in: self))
 
+        if isDraggingRuler {
+            let dx = pt.x - rulerDragLastPt.x
+            let dy = pt.y - rulerDragLastPt.y
+            rulerDragLastPt = pt
+            store.rulerCenterPt = CGPoint(x: store.rulerCenterPt.x + dx, y: store.rulerCenterPt.y + dy)
+            setNeedsDisplay()
+            return
+        }
+
         if isDraggingZoomTarget {
             let dx = Double(pt.x - zoomDragLastPt.x)
             let dy = Double(pt.y - zoomDragLastPt.y)
@@ -423,16 +493,20 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             return
         }
 
-        // Coalesced 240Hz Apple Pencil drawing
+        // Coalesced 240Hz Apple Pencil drawing (with Ruler edge-snap support!)
         if let stab = stabilizer, var st = activeStroke {
             let coalesced = event?.coalescedTouches(for: touch) ?? [touch]
             let isPencil = touch.type == .pencil
             for ct in coalesced {
-                let cpt = viewToPage(ct.location(in: self))
+                var cpt = viewToPage(ct.location(in: self))
+                if rulerSnapEdgeSign != 0 && store.isRulerVisible {
+                    cpt = projectToRulerEdge(cpt, center: store.rulerCenterPt, angleDeg: store.rulerAngleDeg, edgeSign: rulerSnapEdgeSign)
+                    st.isStraightLine = true
+                }
                 let pressure = isPencil && ct.maximumPossibleForce > 0 ? Double(ct.force / ct.maximumPossibleForce) : 0.5
                 let ts = Int64(Date().timeIntervalSince1970 * 1000)
                 st.points = stab.addPoint(x: Double(cpt.x), y: Double(cpt.y), pressure: pressure, timestampMs: ts)
-                if hypot(cpt.x - lastRawPt.x, cpt.y - lastRawPt.y) > 4 {
+                if hypot(cpt.x - lastRawPt.x, cpt.y - lastRawPt.y) > 6 {
                     lastRawPt = cpt
                     scheduleHoldToSnap()
                 }
@@ -489,6 +563,13 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         guard touch == activeTouch else { return }
         holdTimer?.invalidate()
         holdTimer = nil
+        rulerSnapEdgeSign = 0
+
+        if isDraggingRuler {
+            isDraggingRuler = false
+            activeTouch = nil
+            return
+        }
 
         if isDraggingZoomTarget {
             isDraggingZoomTarget = false
@@ -538,7 +619,6 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             isErasing = false
             eraserCursorPt = nil
             activeTouch = nil
-            // Auto-return to previous pen after one-shot erase (matches Android UX!)
             if didEraseAnything {
                 store.activeTool = store.prevToolBeforeEraser
             }
@@ -584,6 +664,8 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         cancelActiveStroke()
         singlePanLastLoc = nil
+        isDraggingRuler = false
+        rulerSnapEdgeSign = 0
         isDraggingZoomTarget = false
         draggingVertexIdx = -1
         isMovingSelection = false
@@ -591,17 +673,46 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         setNeedsDisplay()
     }
 
-    // MARK: - Helpers
+    // MARK: - Helpers (Hold-to-Snap on RunLoop.common, Ruler geometry, Eyedropper)
 
     private func scheduleHoldToSnap() {
         holdTimer?.invalidate()
-        guard let store = store, store.preferences.holdToSnapEnabled else { return }
+        guard let store = store, store.preferences.holdToSnapEnabled, rulerSnapEdgeSign == 0 else { return }
         let delay = TimeInterval(store.preferences.holdToSnapDelayMs) / 1000.0
-        holdTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+        // CRITICAL on iOS: schedule on .common RunLoop mode so timer fires during active touch tracking!
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.trySnapActiveStroke()
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        holdTimer = timer
+    }
+
+    private func pageToRulerLocal(_ pt: CGPoint, center: CGPoint, angleDeg: Double) -> CGPoint {
+        let rad = CGFloat(-angleDeg * .pi / 180.0)
+        let dx = pt.x - center.x
+        let dy = pt.y - center.y
+        return CGPoint(x: dx * cos(rad) - dy * sin(rad), y: dx * sin(rad) + dy * cos(rad))
+    }
+
+    private func projectToRulerEdge(_ pt: CGPoint, center: CGPoint, angleDeg: Double, edgeSign: CGFloat) -> CGPoint {
+        let local = pageToRulerLocal(pt, center: center, angleDeg: angleDeg)
+        let clampedY: CGFloat = edgeSign * 22.0
+        let rad = CGFloat(angleDeg * .pi / 180.0)
+        return CGPoint(
+            x: center.x + local.x * cos(rad) - clampedY * sin(rad),
+            y: center.y + local.x * sin(rad) + clampedY * cos(rad)
+        )
+    }
+
+    private func sampleColor(at viewPoint: CGPoint) -> UIColor? {
+        var pixel: [UInt8] = [0, 0, 0, 0]
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.translateBy(x: -viewPoint.x, y: -viewPoint.y)
+        layer.render(in: ctx)
+        return UIColor(red: CGFloat(pixel[0]) / 255.0, green: CGFloat(pixel[1]) / 255.0, blue: CGFloat(pixel[2]) / 255.0, alpha: 1.0)
     }
 
     @MainActor
@@ -616,7 +727,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         }
         activeStroke = st
         snappedShape = rec
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         store.showBanner("\(rec.labelJa)に補正しました")
         setNeedsDisplay()
     }
@@ -772,6 +883,42 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             ctx.move(to: laserPoints[0])
             for pt in laserPoints.dropFirst() { ctx.addLine(to: pt) }
             ctx.strokePath()
+        }
+
+        // Translucent Graduated Ruler Overlay
+        if store.isRulerVisible && !readOnlyOverride {
+            ctx.saveGState()
+            ctx.translateBy(x: store.rulerCenterPt.x, y: store.rulerCenterPt.y)
+            ctx.rotate(by: CGFloat(store.rulerAngleDeg * .pi / 180.0))
+            let rRect = CGRect(x: -180, y: -22, width: 360, height: 44)
+            ctx.setFillColor(UIColor.systemBackground.withAlphaComponent(0.84).cgColor)
+            ctx.fill(rRect)
+            ctx.setStrokeColor(UIColor.systemBlue.withAlphaComponent(0.85).cgColor)
+            ctx.setLineWidth(1.4)
+            ctx.stroke(rRect)
+            // Tick marks every 10pt
+            ctx.setStrokeColor(UIColor.secondaryLabel.cgColor)
+            ctx.setLineWidth(0.8)
+            var x: CGFloat = -170
+            while x <= 170 {
+                let isMajor = Int(x) % 50 == 0
+                let tickH: CGFloat = isMajor ? 10 : 5
+                ctx.move(to: CGPoint(x: x, y: -22)); ctx.addLine(to: CGPoint(x: x, y: -22 + tickH))
+                ctx.move(to: CGPoint(x: x, y: 22)); ctx.addLine(to: CGPoint(x: x, y: 22 - tickH))
+                x += 10
+            }
+            ctx.strokePath()
+            // Degree readout in center
+            UIGraphicsPushContext(ctx)
+            let degStr = "\(Int(round(store.rulerAngleDeg)))°" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.boldSystemFont(ofSize: 11),
+                .foregroundColor: UIColor.systemBlue
+            ]
+            let sz = degStr.size(withAttributes: attrs)
+            degStr.draw(at: CGPoint(x: -sz.width * 0.5, y: -sz.height * 0.5), withAttributes: attrs)
+            UIGraphicsPopContext()
+            ctx.restoreGState()
         }
 
         ctx.restoreGState()

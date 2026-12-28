@@ -1,12 +1,15 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 
 struct EditorView: View {
     @ObservedObject var store: AppStore
 
     @State private var showPenPopover = false
     @State private var showEraserPopover = false
+    @State private var showStickerPopover = false
     @State private var showExportSheet = false
+    @State private var showMarginSheet = false
     @State private var exportIncludePaper = true
     @State private var shareItems: [Any] = []
     @State private var showShareSheet = false
@@ -78,6 +81,20 @@ struct EditorView: View {
                         .padding(.leading, 12)
                     }
 
+                    // Floating Study Timer (top-right)
+                    if store.isStudyTimerVisible && !store.isPresentation {
+                        VStack {
+                            HStack {
+                                Spacer()
+                                StudyTimerWidgetView(onClose: { store.isStudyTimerVisible = false })
+                                    .padding(.top, 12)
+                                    .padding(.trailing, 12)
+                            }
+                            Spacer()
+                        }
+                        .zIndex(16)
+                    }
+
                     // Page List Sidebar overlay
                     if store.showPageSidebar, let nb = store.currentNotebook {
                         pageSidebarView(notebook: nb)
@@ -96,6 +113,31 @@ struct EditorView: View {
                             Spacer()
                         }
                         .zIndex(15)
+                    }
+
+                    // Ruler Quick Angle Bar (when Ruler is visible)
+                    if store.isRulerVisible && !store.isPresentation {
+                        VStack {
+                            Spacer()
+                            HStack(spacing: 10) {
+                                Text("定規 \(Int(round(store.rulerAngleDeg)))°").font(.caption.bold())
+                                Button("0°") { store.rulerAngleDeg = 0 }
+                                Button("45°") { store.rulerAngleDeg = 45 }
+                                Button("90°") { store.rulerAngleDeg = 90 }
+                                Button("-15°") { store.rulerAngleDeg -= 15 }
+                                Button("+15°") { store.rulerAngleDeg += 15 }
+                                Button { store.isRulerVisible = false } label: { Image(systemName: "xmark") }
+                            }
+                            .font(.caption.bold())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(.ultraThinMaterial)
+                            .clipShape(Capsule())
+                            .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+                            .padding(.bottom, store.isZoomBoxOpen ? 245 : 14)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .zIndex(17)
                     }
 
                     // Lasso Selection Action Bar
@@ -162,6 +204,12 @@ struct EditorView: View {
             }
         }
         .sheet(isPresented: $showExportSheet) { exportSheetView }
+        .sheet(isPresented: $showMarginSheet) { MarginExpandSheet(store: store) }
+        .sheet(isPresented: $showPhotoPicker) {
+            PhotoLibraryPicker { img in
+                store.pasteImageToCurrentPage(img)
+            }
+        }
         .sheet(isPresented: $showShareSheet) {
             ShareActivityView(items: shareItems)
         }
@@ -185,7 +233,7 @@ struct EditorView: View {
         }
     }
 
-    // MARK: - Header Bar
+    // MARK: - Header Bar (with Direct Export Button & Zoom% Reset)
 
     private var editorHeader: some View {
         HStack(spacing: 8) {
@@ -234,6 +282,17 @@ struct EditorView: View {
             Button { store.redo() } label: { Image(systemName: "arrow.uturn.forward") }
                 .disabled(!store.canRedo)
 
+            // Zoom % badge (tap to reset fit)
+            Button {
+                store.fitResetTrigger += 1
+            } label: {
+                Text("\(store.currentZoomPercent)%")
+                    .font(.caption2.monospacedDigit().bold())
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Color(.secondarySystemBackground))
+                    .clipShape(Capsule())
+            }
+
             // Page navigation
             if let nb = store.currentNotebook {
                 HStack(spacing: 4) {
@@ -247,6 +306,14 @@ struct EditorView: View {
                 }
             }
 
+            // Direct Export Button (always visible in header!)
+            Button {
+                showExportSheet = true
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 16, weight: .semibold))
+            }
+
             // Overflow actions
             Menu {
                 Button { store.isZoomBoxOpen.toggle() } label: {
@@ -254,6 +321,12 @@ struct EditorView: View {
                 }
                 Button { store.isDualView.toggle() } label: {
                     Label(store.tr("dual_view"), systemImage: "rectangle.split.2x1")
+                }
+                Button { showMarginSheet = true } label: {
+                    Label("余白を拡張", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                Button { store.isStudyTimerVisible.toggle() } label: {
+                    Label("勉強タイマー", systemImage: "timer")
                 }
                 Button { store.runOcrOnCurrentPage() } label: {
                     Label(store.isRecognizingText ? "文字認識中..." : store.tr("ocr_search"), systemImage: "text.viewfinder")
@@ -265,9 +338,6 @@ struct EditorView: View {
                     Label(store.tr("presentation"), systemImage: "play.rectangle")
                 }
                 Divider()
-                Button { showExportSheet = true } label: {
-                    Label(store.tr("export"), systemImage: "square.and.arrow.up")
-                }
                 Button { showSettingsSheet = true } label: {
                     Label(store.tr("settings"), systemImage: "gearshape")
                 }
@@ -282,7 +352,7 @@ struct EditorView: View {
         .overlay(Divider(), alignment: .bottom)
     }
 
-    // MARK: - Tool Bar (Icon-only for inactive tools, label shown for active tool!)
+    // MARK: - Tool Bar (Pen, Highlighter, Eraser, Lasso, Text, Tape, Laser, Hand + Ruler, Image, Eyedropper, Sticker, ZoomBox)
 
     private var editorToolbar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -328,13 +398,65 @@ struct EditorView: View {
 
                 Divider().frame(height: 22)
 
+                // Ruler Tool
+                Button {
+                    store.isRulerVisible.toggle()
+                } label: {
+                    Image(systemName: "ruler")
+                        .font(.system(size: 15, weight: .semibold))
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .background(store.isRulerVisible ? Color.accentColor : Color(.secondarySystemBackground))
+                        .foregroundStyle(store.isRulerVisible ? Color.white : Color.primary)
+                        .clipShape(Capsule())
+                }
+
+                // Image Insert Tool
+                Button {
+                    showPhotoPicker = true
+                } label: {
+                    Image(systemName: "photo.badge.plus")
+                        .font(.system(size: 15, weight: .semibold))
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .background(Color(.secondarySystemBackground))
+                        .foregroundStyle(Color.primary)
+                        .clipShape(Capsule())
+                }
+
+                // Eyedropper Tool
+                Button {
+                    store.isEyedropperActive.toggle()
+                    if store.isEyedropperActive { store.showBanner("ページ上の色したい場所をタップ") }
+                } label: {
+                    Image(systemName: "eyedropper")
+                        .font(.system(size: 15, weight: .semibold))
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .background(store.isEyedropperActive ? Color.accentColor : Color(.secondarySystemBackground))
+                        .foregroundStyle(store.isEyedropperActive ? Color.white : Color.primary)
+                        .clipShape(Capsule())
+                }
+
+                // Stickers Popover
+                Button {
+                    showStickerPopover = true
+                } label: {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 15, weight: .semibold))
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .background(Color(.secondarySystemBackground))
+                        .foregroundStyle(Color.primary)
+                        .clipShape(Capsule())
+                }
+                .popover(isPresented: $showStickerPopover) {
+                    stickerPopoverView
+                }
+
+                // Zoom Writing Box Toggle
                 Button {
                     store.isZoomBoxOpen.toggle()
                 } label: {
                     Image(systemName: "plus.magnifyingglass")
                         .font(.system(size: 15, weight: .semibold))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, 9).padding(.vertical, 7)
                         .background(store.isZoomBoxOpen ? Color.accentColor : Color(.secondarySystemBackground))
                         .foregroundStyle(store.isZoomBoxOpen ? Color.white : Color.primary)
                         .clipShape(Capsule())
@@ -353,7 +475,41 @@ struct EditorView: View {
         return store.tr("tool_\(tool.rawValue)")
     }
 
-    // MARK: - Popovers (Pen & Eraser)
+    // MARK: - Popovers (Pen, Eraser, Stickers)
+
+    private var stickerPopoverView: some View {
+        let presets: [(String, Int32)] = [
+            ("★ 重要", .argb(0xFFDC2626)),
+            ("✓ OK", .argb(0xFF15803D)),
+            ("テストに出る!", .argb(0xFFEA580C)),
+            ("復習", .argb(0xFF2563EB)),
+            ("ポイント", .argb(0xFF7C3AED)),
+            ("※注意", .argb(0xFFD97706)),
+            ("？質問", .argb(0xFF0F766E)),
+            ("◎ 完璧", .argb(0xFFDB2777)),
+        ]
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("ステッカーを貼り付け").font(.caption.bold()).foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 95), spacing: 8)], spacing: 8) {
+                ForEach(presets, id: \.0) { label, argb in
+                    Button {
+                        store.insertPresetSticker(label, colorArgb: argb)
+                        showStickerPopover = false
+                    } label: {
+                        Text(label)
+                            .font(.caption.bold())
+                            .foregroundStyle(argb.swiftUIColor)
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .frame(maxWidth: .infinity)
+                            .background(argb.swiftUIColor.opacity(0.12))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+        }
+        .padding()
+        .frame(width: 240)
+    }
 
     private var penSettingsPopover: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -483,6 +639,12 @@ struct EditorView: View {
                         selectedPageIndices.removeAll()
                         isSidebarSelectMode = false
                     }
+                    Button("PDF書き出し") {
+                        if let pdfUrl = store.repository.exportNotebookAsPdf(notebook, pageIndices: selectedPageIndices.sorted(), includePaperBackground: exportIncludePaper) {
+                            shareItems = [pdfUrl]
+                            showShareSheet = true
+                        }
+                    }
                     Button("削除", role: .destructive) {
                         store.deletePages(at: selectedPageIndices)
                         selectedPageIndices.removeAll()
@@ -582,7 +744,103 @@ struct EditorView: View {
     }
 }
 
-// MARK: - TextBox Editor & Share Sheet Helpers
+// MARK: - Helper Sheets & Widgets (Margin Expand, Study Timer, Photo Picker, TextBox, Share)
+
+private struct MarginExpandSheet: View {
+    @ObservedObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var topPt: Double = 0
+    @State private var bottomPt: Double = 200
+    @State private var leftPt: Double = 0
+    @State private var rightPt: Double = 0
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section("拡張する余白（pt）") {
+                    Stepper("上: +\(Int(topPt)) pt", value: $topPt, in: 0...600, step: 50)
+                    Stepper("下: +\(Int(bottomPt)) pt", value: $bottomPt, in: 0...800, step: 50)
+                    Stepper("左: +\(Int(leftPt)) pt", value: $leftPt, in: 0...600, step: 50)
+                    Stepper("右: +\(Int(rightPt)) pt", value: $rightPt, in: 0...600, step: 50)
+                }
+            }
+            .navigationTitle("余白を拡張")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("適用") {
+                        store.expandCurrentPageMargins(top: topPt, bottom: bottomPt, left: leftPt, right: rightPt)
+                        dismiss()
+                    }
+                    .font(.body.bold())
+                }
+            }
+        }
+    }
+}
+
+private struct StudyTimerWidgetView: View {
+    let onClose: () -> Void
+    @State private var secondsLeft: Int = 25 * 60
+    @State private var isRunning: Bool = false
+    let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "timer").foregroundStyle(Color.accentColor)
+            Text(String(format: "%02d:%02d", secondsLeft / 60, secondsLeft % 60))
+                .font(.caption.monospacedDigit().bold())
+            Button { isRunning.toggle() } label: {
+                Image(systemName: isRunning ? "pause.fill" : "play.fill")
+            }
+            Button { isRunning = false; secondsLeft = 25 * 60 } label: {
+                Image(systemName: "arrow.counterclockwise")
+            }
+            Button(action: onClose) { Image(systemName: "xmark") }
+        }
+        .font(.caption)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(.ultraThinMaterial)
+        .clipShape(Capsule())
+        .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+        .onReceive(timer) { _ in
+            if isRunning && secondsLeft > 0 { secondsLeft -= 1 }
+        }
+    }
+}
+
+private struct PhotoLibraryPicker: UIViewControllerRepresentable {
+    let onPick: (UIImage) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let parent: PhotoLibraryPicker
+        init(parent: PhotoLibraryPicker) { self.parent = parent }
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            parent.dismiss()
+            guard let provider = results.first?.itemProvider, provider.canLoadObject(ofClass: UIImage.self) else { return }
+            provider.loadObject(ofClass: UIImage.self) { obj, _ in
+                if let img = obj as? UIImage {
+                    DispatchQueue.main.async { self.parent.onPick(img) }
+                }
+            }
+        }
+    }
+}
 
 private struct TextBoxEditorSheet: View {
     @State var item: TextBoxItem
