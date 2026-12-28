@@ -813,7 +813,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             if snappedStart != rec.vertices[0] || snappedEnd != rec.vertices[1] {
                 rec.vertices[0] = snappedStart
                 rec.vertices[1] = snappedEnd
-                let w = st.baseWidthPt
+                let w = st.baseWidth
                 rec.points = (0...16).map { i in
                     let t = Double(i) / 16.0
                     return StrokePoint(

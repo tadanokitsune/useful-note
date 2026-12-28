@@ -538,9 +538,9 @@ final class AppStore: ObservableObject {
         guard !selection.strokeIds.isEmpty else { return }
         mutateCurrentPage(pushUndo: true) { p in
             for i in p.strokes.indices where selection.strokeIds.contains(p.strokes[i].id) {
-                let oldW = max(0.3, p.strokes[i].baseWidthPt)
+                let oldW = max(0.3, p.strokes[i].baseWidth)
                 let ratio = newWidthPt / oldW
-                p.strokes[i].baseWidthPt = newWidthPt
+                p.strokes[i].baseWidth = newWidthPt
                 for j in p.strokes[i].points.indices {
                     p.strokes[i].points[j].width *= ratio
                 }
@@ -552,7 +552,7 @@ final class AppStore: ObservableObject {
     func reorderLassoSelectionLayer(_ action: LayerOrderAction) {
         guard selection.hasElements else { return }
         mutateCurrentPage(pushUndo: true) { p in
-            let allZ = p.images.map(\.zOrder) + p.textBoxes.map(\.zOrder)
+            let allZ = p.images.map(\.zIndex) + p.textBoxes.map(\.zIndex)
             let maxZ = allZ.max() ?? 0
             let minZ = allZ.min() ?? 0
             func nextZ(_ cur: Int) -> Int {
@@ -564,10 +564,10 @@ final class AppStore: ObservableObject {
                 }
             }
             for i in p.images.indices where selection.imageIds.contains(p.images[i].id) {
-                p.images[i].zOrder = nextZ(p.images[i].zOrder)
+                p.images[i].zIndex = nextZ(p.images[i].zIndex)
             }
             for i in p.textBoxes.indices where selection.textBoxIds.contains(p.textBoxes[i].id) {
-                p.textBoxes[i].zOrder = nextZ(p.textBoxes[i].zOrder)
+                p.textBoxes[i].zIndex = nextZ(p.textBoxes[i].zIndex)
             }
             // Also reorder strokes array for visual Z order
             if !selection.strokeIds.isEmpty {
@@ -724,7 +724,7 @@ final class AppStore: ObservableObject {
         guard var nb = currentNotebook, index >= 0, index < nb.pages.count else { return }
         if let label = label {
             nb.pages[index].isBookmarked = true
-            nb.pages[index].bookmarkLabel = label
+            nb.pages[index].bookmarkTitle = label
         } else {
             nb.pages[index].isBookmarked.toggle()
         }

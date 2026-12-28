@@ -875,8 +875,8 @@ struct EditorView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("P.\(idx + 1)")
                                     .font(.subheadline.weight(isCur ? .bold : .regular))
-                                if !page.bookmarkLabel.isEmpty {
-                                    Text(page.bookmarkLabel).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                if !page.bookmarkTitle.isEmpty {
+                                    Text(page.bookmarkTitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 HStack(spacing: 6) {
                                     Button {
