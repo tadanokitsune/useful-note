@@ -402,7 +402,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     private var singlePanLastLoc: CGPoint?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let store = store, let page = activePage, let touch = touches.first else { return }
+        guard let store = store, var page = activePage, let touch = touches.first else { return }
         if store.isSqueezePaletteVisible {
             store.isSqueezePaletteVisible = false
         }
@@ -427,7 +427,6 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         }
 
         let viewLoc = touch.location(in: self)
-        var page = page
         var pt = viewToPage(viewLoc)
         if !readOnlyOverride && pageOverride == nil,
            let nb = store.currentNotebook,
@@ -1385,7 +1384,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         let scrollDir = store.preferences.pageScrollDirection
         let pageLayouts = continuousPageOffsets(pages: nb.pages, activeIndex: store.currentPageIndex, direction: scrollDir)
         let visibleBounds = bounds.insetBy(dx: -40, dy: -40)
-        let drawPagesBlock: (CGContext, Bool) -> Void = { bctx, includeActiveStroke in
+        let drawPagesBlock: (CGContext, Bool) -> Void = { [self] bctx, includeActiveStroke in
             for item in pageLayouts {
                 let p = item.page
                 let screenRect = CGRect(
