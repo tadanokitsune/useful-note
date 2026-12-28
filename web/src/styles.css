@@ -1167,35 +1167,76 @@ button, input, select, textarea {
   overflow-x: auto;
 }
 
-/* Zoom Writing Box */
+/* Zoom Writing Box (Floating, Movable & Resizable) */
 .zoom-box {
-  height: 210px;
+  position: fixed;
+  z-index: 45;
   background: var(--surface);
-  border-top: 2px solid var(--primary);
+  border: 2px solid var(--primary);
+  border-radius: 14px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  user-select: none;
 }
 
 .zoom-box-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 10px;
+  padding: 5px 10px;
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
+  cursor: grab;
+  touch-action: none;
+}
+
+.zoom-box-bar:active {
+  cursor: grabbing;
 }
 
 .zoom-box-title {
   font-size: 12px;
   font-weight: 700;
   color: var(--primary);
+  white-space: nowrap;
 }
 
 .zoom-box-canvas {
   flex: 1;
   width: 100%;
+  min-height: 0;
   touch-action: none;
   cursor: crosshair;
+}
+
+.zoom-resize-edge {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+}
+.zoom-resize-n { top: 0; left: 14px; right: 14px; height: 8px; cursor: ns-resize; }
+.zoom-resize-s { bottom: 0; left: 14px; right: 14px; height: 8px; cursor: ns-resize; }
+.zoom-resize-w { left: 0; top: 14px; bottom: 14px; width: 8px; cursor: ew-resize; }
+.zoom-resize-e { right: 0; top: 14px; bottom: 14px; width: 8px; cursor: ew-resize; }
+
+.zoom-resize-corner {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  z-index: 6;
+  touch-action: none;
+}
+.zoom-resize-nw { top: 0; left: 0; cursor: nwse-resize; }
+.zoom-resize-ne { top: 0; right: 0; cursor: nesw-resize; }
+.zoom-resize-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.zoom-resize-se {
+  bottom: 0;
+  right: 0;
+  cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 50%, rgba(37, 99, 235, 0.45) 50%);
+  border-bottom-right-radius: 12px;
 }
 
 /* Status Banner */

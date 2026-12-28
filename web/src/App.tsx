@@ -2740,6 +2740,7 @@ export default function App() {
               page={currentPage}
               imageMap={imageMap}
               targetRect={zoomTargetRect}
+              onTargetRectChange={setZoomTargetRect}
               activeTool={activeTool}
               penSettings={penSettings}
               highlighterSettings={highlighterSettings}

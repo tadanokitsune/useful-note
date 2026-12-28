@@ -695,7 +695,11 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
-      canvas.setPointerCapture(e.pointerId);
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Safari may throw on multi-touch pointer capture
+      }
       const rect = canvas.getBoundingClientRect();
       const cssX = e.clientX - rect.left;
       const cssY = e.clientY - rect.top;
@@ -706,11 +710,13 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       const isPen = e.pointerType === 'pen';
       const isTouch = e.pointerType === 'touch';
 
-      // Enhanced Palm Rejection: large touch area or post-stylus cooldown
+      // Enhanced Palm Rejection: ignore touch during/right after stylus, or unmistakable palm contact.
+      // Note: iOS Safari often reports 45-60px width/height for normal finger touches, so do NOT reject <= 72px!
       if (isTouch) {
         if (st.activeStylusId >= 0) return; // Stylus is currently writing -> ignore palm completely!
         if (st.stylusSeenRecently && performance.now() - st.lastStylusUpMs < 320) return;
-        if (e.width > 44 || e.height > 44) return;
+        const palmLimit = st.stylusSeenRecently ? 64 : 92;
+        if (e.width > palmLimit || e.height > palmLimit) return;
       }
 
       if (isPen) {
@@ -1475,11 +1481,19 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     [redraw]
   );
 
-  const handleWheel = useCallback(
-    (e: React.WheelEvent<HTMLCanvasElement>) => {
+  // Non-passive native wheel, Safari gesturestart/gesturechange (macOS trackpad & iOS/iPadOS),
+  // and multi-touch preventDefault listeners so Safari never hijacks pinch-zoom.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    let gestureStartScale = 1;
+    let gestureAnchorX = 0;
+    let gestureAnchorY = 0;
+    let isSafariGesture = false;
+
+    const onNativeWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const canvas = canvasRef.current;
-      if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
       const cssX = e.clientX - rect.left;
       const cssY = e.clientY - rect.top;
@@ -1488,8 +1502,9 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
 
       if (e.ctrlKey || e.metaKey) {
         if (p.zoomLockEnabled) return;
-        const factor = e.deltaY < 0 ? 1.12 : 0.89;
-        const newScale = Math.max(0.35, Math.min(8.0, v.scale * factor));
+        const factor = Math.exp(-e.deltaY * 0.008);
+        const clampedFactor = Math.max(0.8, Math.min(1.25, factor));
+        const newScale = Math.max(0.35, Math.min(8.0, v.scale * clampedFactor));
         const ratio = newScale / v.scale;
         v.panX = cssX - (cssX - v.panX) * ratio;
         v.panY = cssY - (cssY - v.panY) * ratio;
@@ -1501,9 +1516,69 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         v.panY -= e.deltaY;
       }
       redraw();
-    },
-    [ensurePdfRendered, redraw]
-  );
+    };
+
+    type SafariGestureEvent = Event & { scale?: number; clientX?: number; clientY?: number };
+
+    const onGestureStart = (ev: Event) => {
+      ev.preventDefault();
+      const e = ev as SafariGestureEvent;
+      const rect = canvas.getBoundingClientRect();
+      gestureStartScale = viewRef.current.scale;
+      gestureAnchorX = typeof e.clientX === 'number' && e.clientX > 0 ? e.clientX - rect.left : rect.width * 0.5;
+      gestureAnchorY = typeof e.clientY === 'number' && e.clientY > 0 ? e.clientY - rect.top : rect.height * 0.5;
+      isSafariGesture = true;
+    };
+
+    const onGestureChange = (ev: Event) => {
+      ev.preventDefault();
+      if (!isSafariGesture) return;
+      // On iOS touchscreens where 2+ pointers are already actively pinching, avoid double-zooming.
+      if (stateRef.current.activePointers.size >= 2) return;
+      const p = propsRef.current;
+      if (p.zoomLockEnabled) return;
+      const e = ev as SafariGestureEvent;
+      const gScale = typeof e.scale === 'number' && e.scale > 0 ? e.scale : 1;
+      const rect = canvas.getBoundingClientRect();
+      const cssX = typeof e.clientX === 'number' && e.clientX > 0 ? e.clientX - rect.left : gestureAnchorX;
+      const cssY = typeof e.clientY === 'number' && e.clientY > 0 ? e.clientY - rect.top : gestureAnchorY;
+      const v = viewRef.current;
+      const newScale = Math.max(0.35, Math.min(8.0, gestureStartScale * gScale));
+      const ratio = newScale / v.scale;
+      v.panX = cssX - (cssX - v.panX) * ratio;
+      v.panY = cssY - (cssY - v.panY) * ratio;
+      v.scale = newScale;
+      p.onZoomPercentChanged?.(Math.round((v.scale / v.fitScale) * 100));
+      ensurePdfRendered();
+      redraw();
+    };
+
+    const onGestureEnd = (ev: Event) => {
+      ev.preventDefault();
+      isSafariGesture = false;
+    };
+
+    const onTouchMovePrevent = (ev: TouchEvent) => {
+      // Prevent iOS Safari native rubber-banding / page zoom on canvas touches
+      if (ev.touches.length >= 2 || stateRef.current.isDrawing || stateRef.current.isSinglePanning) {
+        ev.preventDefault();
+      }
+    };
+
+    canvas.addEventListener('wheel', onNativeWheel, { passive: false });
+    canvas.addEventListener('gesturestart', onGestureStart, { passive: false });
+    canvas.addEventListener('gesturechange', onGestureChange, { passive: false });
+    canvas.addEventListener('gestureend', onGestureEnd, { passive: false });
+    canvas.addEventListener('touchmove', onTouchMovePrevent, { passive: false });
+
+    return () => {
+      canvas.removeEventListener('wheel', onNativeWheel);
+      canvas.removeEventListener('gesturestart', onGestureStart);
+      canvas.removeEventListener('gesturechange', onGestureChange);
+      canvas.removeEventListener('gestureend', onGestureEnd);
+      canvas.removeEventListener('touchmove', onTouchMovePrevent);
+    };
+  }, [ensurePdfRendered, redraw]);
 
   const handleContextMenu = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -1554,7 +1629,6 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerCancel}
-      onWheel={handleWheel}
       onContextMenu={handleContextMenu}
       style={{
         width: '100%',
