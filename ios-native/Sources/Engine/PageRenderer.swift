@@ -1,0 +1,339 @@
+import UIKit
+import PDFKit
+
+enum PageRenderer {
+    /// Renders an entire UfulNote page (paper background, PDFKit vector page, images, strokes, text boxes, mask tapes)
+    /// into a CoreGraphics context in page-point coordinates (0..widthPt, 0..heightPt).
+    static func drawPage(
+        in ctx: CGContext,
+        page: PageData,
+        pdfPage: PDFPage?,
+        imageProvider: (String) -> UIImage?,
+        includePaperBackground: Bool = true,
+        includeMaskTapes: Bool = true,
+        activeStroke: Stroke? = nil,
+        selection: LassoSelection? = nil
+    ) {
+        let pageRect = CGRect(x: 0, y: 0, width: page.widthPt, height: page.heightPt)
+
+        ctx.saveGState()
+        // 1. Background
+        if includePaperBackground {
+            ctx.setFillColor(page.backgroundColor.argb.uiColor.cgColor)
+            ctx.fill(pageRect)
+        } else {
+            ctx.setFillColor(UIColor.white.cgColor)
+            ctx.fill(pageRect)
+        }
+
+        // 2. Native PDFKit Vector Page (razor-sharp at ANY zoom!)
+        if let pdfPage = pdfPage {
+            ctx.saveGState()
+            let mediaBox = pdfPage.bounds(for: .mediaBox)
+            let sx = pageRect.width / max(1, mediaBox.width)
+            let sy = pageRect.height / max(1, mediaBox.height)
+            // PDFKit uses bottom-left origin; flip vertically for UIKit top-left origin
+            ctx.translateBy(x: 0, y: pageRect.height)
+            ctx.scaleBy(x: sx, y: -sy)
+            ctx.translateBy(x: -mediaBox.origin.x, y: -mediaBox.origin.y)
+            pdfPage.draw(with: .mediaBox, to: ctx)
+            ctx.restoreGState()
+        } else if includePaperBackground {
+            drawPaperTemplate(in: ctx, page: page)
+        }
+
+        // 3. Pasted Images & Text Boxes sorted by zIndex
+        let sortedImages = page.images.sorted { $0.zIndex < $1.zIndex }
+        for img in sortedImages {
+            drawPastedImage(in: ctx, item: img, image: imageProvider(img.fileName))
+        }
+
+        // 4. Strokes (Highlighters first with multiply blend, then pens)
+        for st in page.strokes where st.penType == .HIGHLIGHTER {
+            drawStroke(in: ctx, stroke: st)
+        }
+        for st in page.strokes where st.penType != .HIGHLIGHTER {
+            drawStroke(in: ctx, stroke: st)
+        }
+        if let active = activeStroke {
+            drawStroke(in: ctx, stroke: active)
+        }
+
+        // 5. Text Boxes (supports horizontal & vertical Japanese text + hyperlink underline)
+        let sortedTexts = page.textBoxes.sorted { $0.zIndex < $1.zIndex }
+        for tb in sortedTexts {
+            drawTextBox(in: ctx, item: tb)
+        }
+
+        // 6. Mask Tapes (100% opaque study tape when covered)
+        if includeMaskTapes {
+            for tape in page.maskTapes {
+                let r = tape.bounds.cgRect
+                let path = UIBezierPath(roundedRect: r, cornerRadius: 4).cgPath
+                ctx.saveGState()
+                if tape.isRevealed {
+                    ctx.setStrokeColor(tape.colorArgb.uiColor.withAlphaComponent(0.6).cgColor)
+                    ctx.setLineWidth(1.5)
+                    ctx.setLineDash(phase: 0, lengths: [4, 3])
+                    ctx.addPath(path)
+                    ctx.strokePath()
+                } else {
+                    ctx.setFillColor(tape.colorArgb.uiColor.withAlphaComponent(1.0).cgColor)
+                    ctx.addPath(path)
+                    ctx.fillPath()
+                }
+                ctx.restoreGState()
+            }
+        }
+
+        // 7. Lasso Selection Outline
+        if let sel = selection, !sel.isEmpty, let b = sel.bounds {
+            ctx.saveGState()
+            let r = b.cgRect.insetBy(dx: -4, dy: -4)
+            ctx.setStrokeColor(UIColor.systemBlue.cgColor)
+            ctx.setLineWidth(1.6)
+            ctx.setLineDash(phase: 0, lengths: [6, 4])
+            ctx.stroke(r)
+            // Corner resize handles
+            ctx.setLineDash(phase: 0, lengths: [])
+            ctx.setFillColor(UIColor.white.cgColor)
+            let corners = [
+                CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+                CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY)
+            ]
+            for c in corners {
+                let hr = CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10)
+                ctx.fillEllipse(in: hr)
+                ctx.strokeEllipse(in: hr)
+            }
+            ctx.restoreGState()
+        }
+
+        ctx.restoreGState()
+    }
+
+    static func drawPaperTemplate(in ctx: CGContext, page: PageData) {
+        let w = CGFloat(page.widthPt)
+        let h = CGFloat(page.heightPt)
+        let color = page.backgroundColor.lineColor
+        ctx.saveGState()
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setFillColor(color.cgColor)
+        ctx.setLineWidth(0.6)
+
+        let mmToPt: CGFloat = 72.0 / 25.4
+        switch page.template {
+        case .BLANK:
+            break
+        case .GRID_5MM:
+            let step = 5.0 * mmToPt
+            var x = step
+            while x < w {
+                ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: h))
+                x += step
+            }
+            var y = step
+            while y < h {
+                ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: w, y: y))
+                y += step
+            }
+            ctx.strokePath()
+        case .RULED_7MM, .RULED_8MM:
+            let step = (page.template == .RULED_7MM ? 7.0 : 8.0) * mmToPt
+            var y: CGFloat = 48
+            while y < h - 24 {
+                ctx.move(to: CGPoint(x: 24, y: y)); ctx.addLine(to: CGPoint(x: w - 24, y: y))
+                y += step
+            }
+            ctx.strokePath()
+        case .DOTTED_5MM:
+            let step = 5.0 * mmToPt
+            var y = step
+            while y < h {
+                var x = step
+                while x < w {
+                    ctx.fillEllipse(in: CGRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6))
+                    x += step
+                }
+                y += step
+            }
+        case .CORNELL:
+            let cueX = w * 0.28
+            let sumY = h * 0.82
+            let topY: CGFloat = 68
+            ctx.move(to: CGPoint(x: 20, y: topY)); ctx.addLine(to: CGPoint(x: w - 20, y: topY))
+            ctx.move(to: CGPoint(x: cueX, y: topY)); ctx.addLine(to: CGPoint(x: cueX, y: sumY))
+            ctx.move(to: CGPoint(x: 20, y: sumY)); ctx.addLine(to: CGPoint(x: w - 20, y: sumY))
+            ctx.strokePath()
+            ctx.setLineWidth(0.45)
+            let step = 7.0 * mmToPt
+            var y = topY + step
+            while y < sumY {
+                ctx.move(to: CGPoint(x: cueX + 8, y: y)); ctx.addLine(to: CGPoint(x: w - 20, y: y))
+                y += step
+            }
+            ctx.strokePath()
+        case .MUSIC_STAFF:
+            let staffGap: CGFloat = 56
+            let lineGap: CGFloat = 6.5
+            var baseY: CGFloat = 60
+            while baseY + lineGap * 4 < h - 36 {
+                for i in 0..<5 {
+                    let y = baseY + CGFloat(i) * lineGap
+                    ctx.move(to: CGPoint(x: 32, y: y)); ctx.addLine(to: CGPoint(x: w - 32, y: y))
+                }
+                baseY += lineGap * 4 + staffGap
+            }
+            ctx.strokePath()
+        case .CHECKLIST:
+            let step = 8.0 * mmToPt
+            var y: CGFloat = 48
+            while y < h - 24 {
+                ctx.stroke(CGRect(x: 28, y: y - 10, width: 11, height: 11))
+                ctx.move(to: CGPoint(x: 48, y: y)); ctx.addLine(to: CGPoint(x: w - 24, y: y))
+                y += step
+            }
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+    }
+
+    static func drawStroke(in ctx: CGContext, stroke: Stroke) {
+        guard !stroke.points.isEmpty else { return }
+        ctx.saveGState()
+
+        let baseColor = stroke.colorArgb.uiColor
+        let alpha = CGFloat(stroke.alpha)
+        let color = baseColor.withAlphaComponent(stroke.penType == .PENCIL ? alpha * 0.78 : alpha)
+
+        if stroke.penType == .HIGHLIGHTER {
+            ctx.setBlendMode(.multiply)
+        }
+
+        // Optional closed shape translucent fill
+        if let fillArgb = stroke.fillColorArgb, stroke.points.count >= 3 {
+            ctx.saveGState()
+            ctx.setFillColor(fillArgb.uiColor.withAlphaComponent(0.22).cgColor)
+            ctx.move(to: CGPoint(x: stroke.points[0].x, y: stroke.points[0].y))
+            for pt in stroke.points.dropFirst() {
+                ctx.addLine(to: CGPoint(x: pt.x, y: pt.y))
+            }
+            ctx.closePath()
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
+
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setFillColor(color.cgColor)
+        ctx.setLineCap(stroke.penType == .HIGHLIGHTER ? .square : .round)
+        ctx.setLineJoin(.round)
+
+        if stroke.lineStyle == .DASHED {
+            let d = max(4.0, stroke.baseWidth * 3.0)
+            ctx.setLineDash(phase: 0, lengths: [CGFloat(d), CGFloat(d * 0.75)])
+        } else if stroke.lineStyle == .DOTTED {
+            let gap = max(3.5, stroke.baseWidth * 2.2)
+            ctx.setLineDash(phase: 0, lengths: [0.5, CGFloat(gap)])
+        }
+
+        if stroke.points.count == 1 {
+            let p = stroke.points[0]
+            let r = max(0.5, p.width * 0.5)
+            ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+            ctx.restoreGState()
+            return
+        }
+
+        // Uniform-width fast path for dashed/dotted/highlighter/ballpoint/snapped shapes
+        if stroke.lineStyle != .SOLID || stroke.penType == .HIGHLIGHTER || stroke.penType == .BALLPOINT || stroke.isShape || stroke.isStraightLine {
+            ctx.setLineWidth(CGFloat(stroke.baseWidth))
+            ctx.move(to: CGPoint(x: stroke.points[0].x, y: stroke.points[0].y))
+            for i in 1..<stroke.points.count {
+                let prev = stroke.points[i - 1]
+                let curr = stroke.points[i]
+                let mid = CGPoint(x: (prev.x + curr.x) * 0.5, y: (prev.y + curr.y) * 0.5)
+                ctx.addQuadCurve(to: mid, control: CGPoint(x: prev.x, y: prev.y))
+            }
+            if let last = stroke.points.last {
+                ctx.addLine(to: CGPoint(x: last.x, y: last.y))
+            }
+            ctx.strokePath()
+        } else {
+            // Variable-width smooth calligraphic rendering for Fountain, Brush & Pencil
+            for i in 1..<stroke.points.count {
+                let p0 = stroke.points[i - 1]
+                let p1 = stroke.points[i]
+                let w = CGFloat(max(0.4, (p0.width + p1.width) * 0.5))
+                ctx.setLineWidth(w)
+                ctx.move(to: CGPoint(x: p0.x, y: p0.y))
+                ctx.addLine(to: CGPoint(x: p1.x, y: p1.y))
+                ctx.strokePath()
+            }
+        }
+
+        ctx.restoreGState()
+    }
+
+    static func drawPastedImage(in ctx: CGContext, item: PastedImage, image: UIImage?) {
+        guard let img = image, let cgImg = img.cgImage else { return }
+        ctx.saveGState()
+        let rect = item.bounds.cgRect
+        if item.rotationDeg != 0 {
+            ctx.translateBy(x: rect.midX, y: rect.midY)
+            ctx.rotate(by: CGFloat(item.rotationDeg * .pi / 180.0))
+            ctx.translateBy(x: -rect.midX, y: -rect.midY)
+        }
+        let cropRect = CGRect(
+            x: CGFloat(item.cropLeft) * CGFloat(cgImg.width),
+            y: CGFloat(item.cropTop) * CGFloat(cgImg.height),
+            width: CGFloat(max(0.05, item.cropRight - item.cropLeft)) * CGFloat(cgImg.width),
+            height: CGFloat(max(0.05, item.cropBottom - item.cropTop)) * CGFloat(cgImg.height)
+        )
+        let cropped = cgImg.cropping(to: cropRect) ?? cgImg
+        let uiCropped = UIImage(cgImage: cropped)
+        UIGraphicsPushContext(ctx)
+        uiCropped.draw(in: rect)
+        UIGraphicsPopContext()
+        ctx.restoreGState()
+    }
+
+    static func drawTextBox(in ctx: CGContext, item: TextBoxItem) {
+        UIGraphicsPushContext(ctx)
+        let font = item.isBold
+            ? UIFont.boldSystemFont(ofSize: CGFloat(item.fontSizePt))
+            : UIFont.systemFont(ofSize: CGFloat(item.fontSizePt))
+        let color = item.linkUrl != nil ? UIColor.systemBlue : item.colorArgb.uiColor
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color,
+        ]
+        if item.linkUrl != nil {
+            attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+        }
+
+        if item.isVertical {
+            // Vertical Japanese layout (top-to-bottom, columns right-to-left)
+            let charStep = CGFloat(item.fontSizePt * 1.15)
+            let colStep = CGFloat(item.fontSizePt * 1.45)
+            var colX = CGFloat(item.x + item.width) - colStep
+            var curY = CGFloat(item.y)
+            for ch in item.text {
+                if ch == "\n" {
+                    colX -= colStep
+                    curY = CGFloat(item.y)
+                    continue
+                }
+                let s = String(ch) as NSString
+                s.draw(at: CGPoint(x: colX, y: curY), withAttributes: attrs)
+                curY += charStep
+                if curY + charStep > CGFloat(item.y + item.height) {
+                    colX -= colStep
+                    curY = CGFloat(item.y)
+                }
+            }
+        } else {
+            (item.text as NSString).draw(in: item.bounds.cgRect, withAttributes: attrs)
+        }
+        UIGraphicsPopContext()
+    }
+}

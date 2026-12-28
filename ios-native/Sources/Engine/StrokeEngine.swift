@@ -1,0 +1,495 @@
+import Foundation
+import CoreGraphics
+
+// MARK: - Stroke Stabilizer (matches Android/KMP StrokeStabilizer)
+
+final class StrokeStabilizer {
+    private let config: StabilizationConfig
+    private let penType: PenType
+    private let baseWidth: Double
+    private let isPrecisionPointer: Bool
+
+    private var rawPoints: [StrokePoint] = []
+    private var smoothed: [StrokePoint] = []
+    private var lastX: Double = 0
+    private var lastY: Double = 0
+    private var lastWidth: Double = 2.0
+
+    init(config: StabilizationConfig, penType: PenType, baseWidth: Double, isPrecisionPointer: Bool) {
+        self.config = config
+        self.penType = penType
+        self.baseWidth = baseWidth
+        self.isPrecisionPointer = isPrecisionPointer
+        self.lastWidth = baseWidth
+    }
+
+    func addPoint(x: Double, y: Double, pressure: Double, timestampMs: Int64) -> [StrokePoint] {
+        let p = max(0.05, min(1.0, pressure))
+        if rawPoints.isEmpty {
+            let startW = computeWidth(velocity: 0, pressure: p, isStart: true)
+            let pt = StrokePoint(x: x, y: y, pressure: p, timestampMs: timestampMs, width: startW)
+            rawPoints.append(pt)
+            smoothed.append(pt)
+            lastX = x; lastY = y; lastWidth = startW
+            return smoothed
+        }
+
+        let prev = rawPoints.last!
+        let dist = hypot(x - prev.x, y - prev.y)
+        let minStep = isPrecisionPointer ? 0.35 : (0.5 + config.jitterFilterStrength * 1.2)
+        if dist < minStep { return smoothed }
+
+        let dt = max(1.0, Double(timestampMs - prev.timestampMs))
+        let velocity = dist / dt // pt per ms
+
+        let alpha = max(0.18, min(1.0, 1.0 - config.smoothingStrength * 0.65))
+        let sx = lastX + (x - lastX) * alpha
+        let sy = lastY + (y - lastY) * alpha
+        let targetW = computeWidth(velocity: velocity, pressure: p, isStart: false)
+        let sw = lastWidth + (targetW - lastWidth) * 0.38
+
+        let pt = StrokePoint(x: sx, y: sy, pressure: p, timestampMs: timestampMs, width: sw)
+        rawPoints.append(StrokePoint(x: x, y: y, pressure: p, timestampMs: timestampMs, width: sw))
+        smoothed.append(pt)
+        lastX = sx; lastY = sy; lastWidth = sw
+        return smoothed
+    }
+
+    func finish() -> [StrokePoint] {
+        guard smoothed.count >= 2 else { return smoothed }
+        // Catch up final point so fast strokes are never shortened
+        if let rawLast = rawPoints.last, let smLast = smoothed.last {
+            if hypot(rawLast.x - smLast.x, rawLast.y - smLast.y) > 0.6 {
+                smoothed.append(StrokePoint(x: rawLast.x, y: rawLast.y, pressure: rawLast.pressure, timestampMs: rawLast.timestampMs, width: lastWidth))
+            }
+        }
+        // Subtle natural calligraphy start/end taper for Fountain & Brush
+        if penType == .FOUNTAIN || penType == .BRUSH {
+            let startBoost = penType == .BRUSH ? 1.14 : 1.08
+            let headCount = min(4, smoothed.count)
+            for i in 0..<headCount {
+                let t = Double(i) / Double(max(1, headCount - 1))
+                let boost = startBoost - (startBoost - 1.0) * t
+                smoothed[i].width = smoothed[i].width * boost
+            }
+            // Detect flick ("harai") vs stop ("tome") at end
+            if smoothed.count >= 5 {
+                let n = smoothed.count
+                let tailDist = hypot(smoothed[n - 1].x - smoothed[n - 3].x, smoothed[n - 1].y - smoothed[n - 3].y)
+                let tailDt = max(1.0, Double(smoothed[n - 1].timestampMs - smoothed[n - 3].timestampMs))
+                let endVel = tailDist / tailDt
+                if endVel > 0.55 {
+                    let taperCount = min(5, n / 2)
+                    for k in 0..<taperCount {
+                        let idx = n - 1 - k
+                        let factor = max(0.28, Double(k + 1) / Double(taperCount + 1))
+                        smoothed[idx].width *= factor
+                    }
+                }
+            }
+        }
+        return smoothed
+    }
+
+    private func computeWidth(velocity: Double, pressure: Double, isStart: Bool) -> Double {
+        if penType == .HIGHLIGHTER || penType == .BALLPOINT {
+            return baseWidth
+        }
+        if penType == .PENCIL {
+            return baseWidth * (0.78 + 0.36 * pressure)
+        }
+        let velFactor = max(0.55, min(1.18, 1.08 - velocity * 0.22 * config.velocityWidthDynamics))
+        let pressFactor = isPrecisionPointer ? (0.65 + 0.65 * pressure) : 1.0
+        let startFactor = isStart ? (penType == .BRUSH ? 1.12 : 1.06) : 1.0
+        return max(0.4, baseWidth * velFactor * pressFactor * startFactor)
+    }
+}
+
+// MARK: - Shape & Math Curve Recognizer (Lines, Circles, Rects, Triangles, sin/cos/x²/x³)
+
+struct RecognizedShape {
+    enum Kind { case line, circle, ellipse, triangle, rectangle, mathCurve }
+    let kind: Kind
+    let labelJa: String
+    let isClosed: Bool
+    var points: [StrokePoint]
+    var vertices: [CGPoint]
+}
+
+enum ShapeRecognizer {
+    static func recognize(points: [StrokePoint], existingStrokes: [Stroke] = []) -> RecognizedShape? {
+        guard points.count >= 6 else { return nil }
+        let first = points.first!
+        let last = points.last!
+        let baseW = points.map(\.width).reduce(0, +) / Double(points.count)
+
+        var totalLen = 0.0
+        for i in 1..<points.count {
+            totalLen += hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
+        }
+        guard totalLen > 18 else { return nil }
+
+        let directDist = hypot(last.x - first.x, last.y - first.y)
+
+        // 1. Straight line (with automatic endpoint magnetic snapping to nearby existing line endpoints!)
+        if directDist > 16 && totalLen / directDist < 1.16 {
+            var p0 = CGPoint(x: first.x, y: first.y)
+            var p1 = CGPoint(x: last.x, y: last.y)
+            p0 = snapEndpoint(p0, existingStrokes: existingStrokes)
+            p1 = snapEndpoint(p1, existingStrokes: existingStrokes)
+            let linePts = sampleLine(from: p0, to: p1, width: baseW, steps: 24)
+            return RecognizedShape(kind: .line, labelJa: "直線", isClosed: false, points: linePts, vertices: [p0, p1])
+        }
+
+        // Compute bounding box
+        var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
+        for p in points {
+            minX = min(minX, p.x); maxX = max(maxX, p.x)
+            minY = min(minY, p.y); maxY = max(maxY, p.y)
+        }
+        let bw = max(1, maxX - minX)
+        let bh = max(1, maxY - minY)
+        let diag = hypot(bw, bh)
+        let isClosed = directDist < max(26, diag * 0.24)
+
+        // 2. Closed shapes: Circle / Ellipse / Triangle / Rectangle
+        if isClosed && diag > 24 {
+            let cx = (minX + maxX) * 0.5
+            let cy = (minY + maxY) * 0.5
+            let rx = bw * 0.5
+            let ry = bh * 0.5
+
+            // Check ellipse/circle radial fit
+            var radialErrSum = 0.0
+            for p in points {
+                let nx = (p.x - cx) / max(1, rx)
+                let ny = (p.y - cy) / max(1, ry)
+                radialErrSum += abs(hypot(nx, ny) - 1.0)
+            }
+            let meanRadialErr = radialErrSum / Double(points.count)
+            if meanRadialErr < 0.16 {
+                let aspect = min(rx, ry) / max(rx, ry)
+                let isCircle = aspect > 0.82
+                let finalRx = isCircle ? (rx + ry) * 0.5 : rx
+                let finalRy = isCircle ? (rx + ry) * 0.5 : ry
+                let pts = sampleEllipse(cx: cx, cy: cy, rx: finalRx, ry: finalRy, width: baseW)
+                let verts = [
+                    CGPoint(x: cx - finalRx, y: cy),
+                    CGPoint(x: cx + finalRx, y: cy),
+                    CGPoint(x: cx, y: cy - finalRy),
+                    CGPoint(x: cx, y: cy + finalRy)
+                ]
+                return RecognizedShape(kind: isCircle ? .circle : .ellipse, labelJa: isCircle ? "円" : "楕円", isClosed: true, points: pts, vertices: verts)
+            }
+
+            // Simplify polygon corners
+            let corners = detectPolygonCorners(points: points, eps: max(8, diag * 0.08))
+            if corners.count == 3 {
+                let pts = samplePolygon(corners: corners, width: baseW)
+                return RecognizedShape(kind: .triangle, labelJa: "三角形", isClosed: true, points: pts, vertices: corners)
+            } else {
+                let rectCorners = [
+                    CGPoint(x: minX, y: minY),
+                    CGPoint(x: maxX, y: minY),
+                    CGPoint(x: maxX, y: maxY),
+                    CGPoint(x: minX, y: maxY)
+                ]
+                let pts = samplePolygon(corners: rectCorners, width: baseW)
+                return RecognizedShape(kind: .rectangle, labelJa: "四角形", isClosed: true, points: pts, vertices: rectCorners)
+            }
+        }
+
+        // 3. Mathematical Curves (sin / cos / parabola x² / cubic x³) for left-to-right curves
+        if !isClosed && bw > 40 && abs(last.x - first.x) > bw * 0.6 {
+            let sorted = points.sorted { $0.x < $1.x }
+            let x0 = sorted.first!.x
+            let x1 = sorted.last!.x
+            let spanX = max(1, x1 - x0)
+            let midY = (minY + maxY) * 0.5
+            let ampY = max(4, bh * 0.5)
+
+            func fitError(_ fn: (Double) -> Double) -> Double {
+                var sum = 0.0
+                for p in sorted {
+                    let t = (p.x - x0) / spanX // 0..1
+                    let pred = midY - fn(t) * ampY
+                    sum += abs(p.y - pred)
+                }
+                return sum / Double(sorted.count) / ampY
+            }
+
+            let candidates: [(String, (Double) -> Double)] = [
+                ("sin曲線", { t in sin(t * 2.0 * .pi) }),
+                ("−sin曲線", { t in -sin(t * 2.0 * .pi) }),
+                ("cos曲線", { t in cos(t * 2.0 * .pi) }),
+                ("放物線 (x²)", { t in let u = t * 2 - 1; return 2 * u * u - 1 }),
+                ("放物線 (−x²)", { t in let u = t * 2 - 1; return 1 - 2 * u * u }),
+                ("3次曲線 (x³)", { t in let u = t * 2 - 1; return u * u * u }),
+                ("3次曲線 (−x³)", { t in let u = t * 2 - 1; return -(u * u * u) }),
+            ]
+
+            if let best = candidates.min(by: { fitError($0.1) < fitError($1.1) }), fitError(best.1) < 0.28 {
+                var curvePts: [StrokePoint] = []
+                let steps = 48
+                for i in 0...steps {
+                    let t = Double(i) / Double(steps)
+                    let x = x0 + t * spanX
+                    let y = midY - best.1(t) * ampY
+                    curvePts.append(StrokePoint(x: x, y: y, pressure: 0.5, timestampMs: 0, width: baseW))
+                }
+                return RecognizedShape(
+                    kind: .mathCurve,
+                    labelJa: best.0,
+                    isClosed: false,
+                    points: curvePts,
+                    vertices: [CGPoint(x: x0, y: curvePts.first!.y), CGPoint(x: x1, y: curvePts.last!.y)]
+                )
+            }
+        }
+
+        return nil
+    }
+
+    static func rebuildFromVertices(shape: RecognizedShape, vertices: [CGPoint], baseWidth: Double) -> [StrokePoint] {
+        switch shape.kind {
+        case .line:
+            guard vertices.count >= 2 else { return shape.points }
+            return sampleLine(from: vertices[0], to: vertices[1], width: baseWidth, steps: 24)
+        case .triangle, .rectangle:
+            return samplePolygon(corners: vertices, width: baseWidth)
+        case .circle, .ellipse:
+            guard vertices.count >= 4 else { return shape.points }
+            let cx = (vertices[0].x + vertices[1].x) * 0.5
+            let cy = (vertices[2].y + vertices[3].y) * 0.5
+            let rx = max(6, abs(vertices[1].x - vertices[0].x) * 0.5)
+            let ry = max(6, abs(vertices[3].y - vertices[2].y) * 0.5)
+            return sampleEllipse(cx: cx, cy: cy, rx: rx, ry: ry, width: baseWidth)
+        case .mathCurve:
+            return shape.points
+        }
+    }
+
+    private static func snapEndpoint(_ pt: CGPoint, existingStrokes: [Stroke], threshold: CGFloat = 14) -> CGPoint {
+        var best = pt
+        var bestDist = threshold
+        for st in existingStrokes where st.isStraightLine || st.isShape {
+            if let a = st.points.first {
+                let d = hypot(CGFloat(a.x) - pt.x, CGFloat(a.y) - pt.y)
+                if d < bestDist { bestDist = d; best = CGPoint(x: a.x, y: a.y) }
+            }
+            if let b = st.points.last {
+                let d = hypot(CGFloat(b.x) - pt.x, CGFloat(b.y) - pt.y)
+                if d < bestDist { bestDist = d; best = CGPoint(x: b.x, y: b.y) }
+            }
+        }
+        return best
+    }
+
+    private static func sampleLine(from a: CGPoint, to b: CGPoint, width: Double, steps: Int) -> [StrokePoint] {
+        (0...steps).map { i in
+            let t = Double(i) / Double(steps)
+            return StrokePoint(x: Double(a.x) + (Double(b.x) - Double(a.x)) * t, y: Double(a.y) + (Double(b.y) - Double(a.y)) * t, pressure: 0.5, timestampMs: 0, width: width)
+        }
+    }
+
+    private static func sampleEllipse(cx: Double, cy: Double, rx: Double, ry: Double, width: Double) -> [StrokePoint] {
+        let steps = 64
+        return (0...steps).map { i in
+            let ang = Double(i) / Double(steps) * 2.0 * .pi
+            return StrokePoint(x: cx + cos(ang) * rx, y: cy + sin(ang) * ry, pressure: 0.5, timestampMs: 0, width: width)
+        }
+    }
+
+    private static func samplePolygon(corners: [CGPoint], width: Double) -> [StrokePoint] {
+        guard corners.count >= 2 else { return [] }
+        var pts: [StrokePoint] = []
+        for i in 0..<corners.count {
+            let a = corners[i]
+            let b = corners[(i + 1) % corners.count]
+            let seg = sampleLine(from: a, to: b, width: width, steps: 12)
+            pts.append(contentsOf: i == 0 ? seg : Array(seg.dropFirst()))
+        }
+        return pts
+    }
+
+    private static func detectPolygonCorners(points: [StrokePoint], eps: Double) -> [CGPoint] {
+        // Douglas-Peucker simplification
+        func dp(_ pts: [StrokePoint], _ eps: Double) -> [StrokePoint] {
+            guard pts.count > 2 else { return pts }
+            let a = pts.first!, b = pts.last!
+            var maxDist = 0.0, idx = 0
+            let dx = b.x - a.x, dy = b.y - a.y
+            let len = max(1e-6, hypot(dx, dy))
+            for i in 1..<(pts.count - 1) {
+                let d = abs(dy * pts[i].x - dx * pts[i].y + b.x * a.y - b.y * a.x) / len
+                if d > maxDist { maxDist = d; idx = i }
+            }
+            if maxDist > eps {
+                let left = dp(Array(pts[0...idx]), eps)
+                let right = dp(Array(pts[idx..<pts.count]), eps)
+                return Array(left.dropLast()) + right
+            }
+            return [a, b]
+        }
+        let simp = dp(points, eps)
+        var out = simp.map { CGPoint(x: $0.x, y: $0.y) }
+        if out.count > 1, hypot(out.first!.x - out.last!.x, out.first!.y - out.last!.y) < eps * 1.5 {
+            out.removeLast()
+        }
+        return out
+    }
+}
+
+// MARK: - Eraser & Scratch-to-Erase Engine
+
+enum EraserEngine {
+    static func erase(strokes: [Stroke], at pt: CGPoint, radius: Double, mode: EraserMode) -> [Stroke] {
+        let effectiveR: Double = {
+            switch mode {
+            case .STROKE: return radius
+            case .STANDARD: return radius * 1.18
+            case .PRECISION: return radius
+            }
+        }()
+        var result: [Stroke] = []
+        for st in strokes {
+            let b = st.bounds
+            if Double(pt.x) < b.left - effectiveR || Double(pt.x) > b.right + effectiveR ||
+                Double(pt.y) < b.top - effectiveR || Double(pt.y) > b.bottom + effectiveR {
+                result.append(st)
+                continue
+            }
+            if mode == .STROKE {
+                let hit = st.points.contains { hypot($0.x - Double(pt.x), $0.y - Double(pt.y)) <= effectiveR + $0.width * 0.5 }
+                if !hit { result.append(st) }
+            } else {
+                // Split stroke into surviving segments outside eraser circle
+                var current: [StrokePoint] = []
+                for p in st.points {
+                    let inside = hypot(p.x - Double(pt.x), p.y - Double(pt.y)) <= effectiveR
+                    if inside {
+                        if current.count >= 2 {
+                            var copy = st
+                            copy.id = UUID().uuidString
+                            copy.points = current
+                            result.append(copy)
+                        }
+                        current = []
+                    } else {
+                        current.append(p)
+                    }
+                }
+                if current.count >= 2 {
+                    var copy = st
+                    if current.count != st.points.count { copy.id = UUID().uuidString }
+                    copy.points = current
+                    result.append(copy)
+                }
+            }
+        }
+        return result
+    }
+
+    /// Detects a rapid back-and-forth scribble gesture ("スクラッチ消し")
+    static func isScratchGesture(points: [StrokePoint]) -> Bool {
+        guard points.count >= 16 else { return false }
+        var reversals = 0
+        var prevDx = 0.0
+        var totalLen = 0.0
+        var minX = points[0].x, maxX = points[0].x, minY = points[0].y, maxY = points[0].y
+        for i in 1..<points.count {
+            let dx = points[i].x - points[i - 1].x
+            let dy = points[i].y - points[i - 1].y
+            totalLen += hypot(dx, dy)
+            minX = min(minX, points[i].x); maxX = max(maxX, points[i].x)
+            minY = min(minY, points[i].y); maxY = max(maxY, points[i].y)
+            if abs(dx) > 1.5 {
+                if prevDx != 0 && (dx * prevDx < 0) { reversals += 1 }
+                prevDx = dx
+            }
+        }
+        let diag = max(1, hypot(maxX - minX, maxY - minY))
+        return reversals >= 4 && totalLen / diag > 3.2 && diag < 180
+    }
+}
+
+// MARK: - Lasso Selection Engine
+
+struct LassoSelection: Equatable {
+    var strokeIds: Set<String> = []
+    var imageIds: Set<String> = []
+    var textBoxIds: Set<String> = []
+    var bounds: RectBounds? = nil
+
+    var isEmpty: Bool { strokeIds.isEmpty && imageIds.isEmpty && textBoxIds.isEmpty }
+}
+
+enum LassoEngine {
+    static func select(page: PageData, polygon: [CGPoint], isRect: Bool) -> LassoSelection {
+        guard polygon.count >= 2 else { return LassoSelection() }
+        let xs = polygon.map { Double($0.x) }
+        let ys = polygon.map { Double($0.y) }
+        let rect = RectBounds(left: xs.min() ?? 0, top: ys.min() ?? 0, right: xs.max() ?? 0, bottom: ys.max() ?? 0)
+
+        func contains(_ pt: CGPoint) -> Bool {
+            if isRect {
+                return Double(pt.x) >= rect.left && Double(pt.x) <= rect.right && Double(pt.y) >= rect.top && Double(pt.y) <= rect.bottom
+            }
+            var inside = false
+            var j = polygon.count - 1
+            for i in 0..<polygon.count {
+                let pi = polygon[i], pj = polygon[j]
+                if ((pi.y > pt.y) != (pj.y > pt.y)) &&
+                    (pt.x < (pj.x - pi.x) * (pt.y - pi.y) / max(1e-6, pj.y - pi.y) + pi.x) {
+                    inside.toggle()
+                }
+                j = i
+            }
+            return inside
+        }
+
+        var sel = LassoSelection()
+        var groupIds: Set<String> = []
+
+        for st in page.strokes {
+            let hit = st.points.contains { contains(CGPoint(x: $0.x, y: $0.y)) }
+            if hit {
+                sel.strokeIds.insert(st.id)
+                if let g = st.groupId { groupIds.insert(g) }
+            }
+        }
+        for im in page.images {
+            if contains(im.bounds.center) {
+                sel.imageIds.insert(im.id)
+                if let g = im.groupId { groupIds.insert(g) }
+            }
+        }
+        for tb in page.textBoxes {
+            if contains(tb.bounds.center) {
+                sel.textBoxIds.insert(tb.id)
+                if let g = tb.groupId { groupIds.insert(g) }
+            }
+        }
+
+        // Expand grouped items
+        if !groupIds.isEmpty {
+            for st in page.strokes where st.groupId != nil && groupIds.contains(st.groupId!) { sel.strokeIds.insert(st.id) }
+            for im in page.images where im.groupId != nil && groupIds.contains(im.groupId!) { sel.imageIds.insert(im.id) }
+            for tb in page.textBoxes where tb.groupId != nil && groupIds.contains(tb.groupId!) { sel.textBoxIds.insert(tb.id) }
+        }
+
+        sel.bounds = computeBounds(page: page, selection: sel)
+        return sel
+    }
+
+    static func computeBounds(page: PageData, selection: LassoSelection) -> RectBounds? {
+        var rects: [RectBounds] = []
+        for st in page.strokes where selection.strokeIds.contains(st.id) { rects.append(st.bounds) }
+        for im in page.images where selection.imageIds.contains(im.id) { rects.append(im.bounds) }
+        for tb in page.textBoxes where selection.textBoxIds.contains(tb.id) { rects.append(tb.bounds) }
+        guard let first = rects.first else { return nil }
+        return rects.dropFirst().reduce(first) { acc, r in
+            RectBounds(left: min(acc.left, r.left), top: min(acc.top, r.top), right: max(acc.right, r.right), bottom: max(acc.bottom, r.bottom))
+        }
+    }
+}

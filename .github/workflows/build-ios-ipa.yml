@@ -1,4 +1,4 @@
-name: Build iOS IPA (Unsigned for Sideloading)
+name: Build Native iOS IPA (SwiftUI)
 
 on:
   push:
@@ -9,50 +9,26 @@ permissions:
   contents: write
 
 jobs:
-  build-ios:
+  build-ios-native:
     runs-on: macos-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+      - name: Install XcodeGen
+        run: brew install xcodegen
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Generate Native Xcode Project (UfulNote.xcodeproj)
+        working-directory: ios-native
+        run: xcodegen generate
 
-      - name: Build Kotlin Multiplatform Shared JS Engine
-        run: ./gradlew :shared:jsBrowserProductionLibraryDistribution --no-daemon
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: web/package-lock.json
-
-      - name: Install web dependencies & build
-        working-directory: web
-        run: |
-          npm ci
-          npm run build
-
-      - name: Sync Capacitor iOS & install CocoaPods
-        working-directory: web
-        run: |
-          npx cap sync ios
-          cd ios/App && pod install
-
-      - name: Build unsigned iOS Release .app
-        working-directory: web/ios/App
+      - name: Build unsigned Native SwiftUI iOS Release .app
+        working-directory: ios-native
         run: |
           xcodebuild \
-            -workspace App.xcworkspace \
-            -scheme App \
+            -project UfulNote.xcodeproj \
+            -scheme UfulNote \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
@@ -64,12 +40,12 @@ jobs:
             build
 
       - name: Package UfulNote-unsigned.ipa
-        working-directory: web/ios/App
+        working-directory: ios-native
         run: |
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/App.app Payload/UfulNote.app
-          zip -qry ../../../UfulNote-unsigned.ipa Payload
-          ls -lh ../../../UfulNote-unsigned.ipa
+          cp -R build/Build/Products/Release-iphoneos/UfulNote.app Payload/UfulNote.app
+          zip -qry ../UfulNote-unsigned.ipa Payload
+          ls -lh ../UfulNote-unsigned.ipa
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
@@ -81,10 +57,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          NOTES="UfulNote v1.0.${{ github.run_number }} (VERSION_CODE:${{ github.run_number }}) / コミット: ${{ github.sha }}"
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest UfulNote-unsigned.ipa --clobber
           else
             gh release create latest UfulNote-unsigned.ipa \
               --title "UfulNote v1.0.${{ github.run_number }}" \
-              --notes "UfulNote iOS unsigned IPA (AltStore / SideStore / Sideloadly で無料Apple IDで7日間インストール可能)"
+              --notes "$NOTES"
           fi

@@ -1,0 +1,632 @@
+import SwiftUI
+import UIKit
+
+struct EditorView: View {
+    @ObservedObject var store: AppStore
+
+    @State private var showPenPopover = false
+    @State private var showEraserPopover = false
+    @State private var showExportSheet = false
+    @State private var exportIncludePaper = true
+    @State private var shareItems: [Any] = []
+    @State private var showShareSheet = false
+    @State private var showPhotoPicker = false
+    @State private var showSettingsSheet = false
+
+    // Page Sidebar multi-select
+    @State private var isSidebarSelectMode = false
+    @State private var selectedPageIndices: Set<Int> = []
+
+    var body: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                if !store.isPresentation {
+                    editorHeader
+                    if !store.preferences.bottomToolbarMode {
+                        editorToolbar
+                    }
+                }
+
+                // Main Canvas Area (Single or Dual Split View)
+                ZStack(alignment: .topLeading) {
+                    if store.isDualView, let nb = store.currentNotebook, nb.pages.count > 1 {
+                        HStack(spacing: 2) {
+                            NativeCanvasView(store: store)
+                            Divider()
+                            VStack(spacing: 0) {
+                                HStack {
+                                    Text("参照ページ P.\(store.dualSecondaryPageIndex + 1)/\(nb.pages.count)")
+                                        .font(.caption.bold())
+                                    Spacer()
+                                    Button {
+                                        store.dualSecondaryPageIndex = max(0, store.dualSecondaryPageIndex - 1)
+                                    } label: { Image(systemName: "chevron.left") }
+                                    Button {
+                                        store.dualSecondaryPageIndex = min(nb.pages.count - 1, store.dualSecondaryPageIndex + 1)
+                                    } label: { Image(systemName: "chevron.right") }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color(.secondarySystemBackground))
+                                NativeCanvasView(
+                                    store: store,
+                                    pageOverride: nb.pages[min(store.dualSecondaryPageIndex, nb.pages.count - 1)],
+                                    readOnlyOverride: true
+                                )
+                            }
+                        }
+                    } else {
+                        NativeCanvasView(store: store)
+                    }
+
+                    // Circular iOS-style Page Sidebar button (top-left below toolbar)
+                    if !store.isPresentation {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                store.showPageSidebar.toggle()
+                            }
+                        } label: {
+                            Image(systemName: "sidebar.left")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 38, height: 38)
+                                .background(.ultraThinMaterial)
+                                .clipShape(Circle())
+                                .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+                        }
+                        .padding(.top, 12)
+                        .padding(.leading, 12)
+                    }
+
+                    // Page List Sidebar overlay
+                    if store.showPageSidebar, let nb = store.currentNotebook {
+                        pageSidebarView(notebook: nb)
+                            .transition(.move(edge: .leading))
+                            .zIndex(20)
+                    }
+
+                    // Movable Floating Pen Bar
+                    if !store.isReadOnly && !store.isPresentation && (store.activeTool == .PEN || store.activeTool == .HIGHLIGHTER) {
+                        VStack {
+                            HStack {
+                                Spacer()
+                                FloatingPenBarView(store: store)
+                                Spacer()
+                            }
+                            Spacer()
+                        }
+                        .zIndex(15)
+                    }
+
+                    // Lasso Selection Action Bar
+                    if !store.selection.isEmpty && !store.isPresentation {
+                        VStack {
+                            Spacer()
+                            lassoActionBar
+                                .padding(.bottom, store.isZoomBoxOpen ? 240 : 18)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .zIndex(18)
+                    }
+
+                    // Movable & Resizable Zoom Writing Box
+                    if store.isZoomBoxOpen && !store.isReadOnly && !store.isPresentation {
+                        VStack {
+                            Spacer()
+                            HStack {
+                                Spacer()
+                                ZoomWritingBoxView(store: store)
+                                Spacer()
+                            }
+                            .padding(.bottom, 10)
+                        }
+                        .zIndex(25)
+                    }
+
+                    // Presentation Mode Exit Pill
+                    if store.isPresentation {
+                        VStack {
+                            Spacer()
+                            HStack {
+                                Spacer()
+                                HStack(spacing: 12) {
+                                    Button {
+                                        store.selectPage(max(0, store.currentPageIndex - 1))
+                                    } label: { Image(systemName: "chevron.left") }
+                                    Text("\(store.currentPageIndex + 1)/\(store.currentNotebook?.pages.count ?? 1)")
+                                        .font(.caption.bold())
+                                    Button {
+                                        if let c = store.currentNotebook?.pages.count {
+                                            store.selectPage(min(c - 1, store.currentPageIndex + 1))
+                                        }
+                                    } label: { Image(systemName: "chevron.right") }
+                                    Divider().frame(height: 16)
+                                    Button("終了") { store.isPresentation = false }
+                                        .font(.caption.bold())
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(Color.black.opacity(0.75))
+                                .clipShape(Capsule())
+                                .padding(16)
+                            }
+                        }
+                        .zIndex(30)
+                    }
+                }
+
+                if !store.isPresentation && store.preferences.bottomToolbarMode {
+                    editorToolbar
+                }
+            }
+        }
+        .sheet(isPresented: $showExportSheet) { exportSheetView }
+        .sheet(isPresented: $showShareSheet) {
+            ShareActivityView(items: shareItems)
+        }
+        .sheet(item: $store.editingTextBox) { tb in
+            TextBoxEditorSheet(item: tb) { saved in
+                store.mutateCurrentPage(pushUndo: true) { p in
+                    if let idx = p.textBoxes.firstIndex(where: { $0.id == saved.id }) {
+                        if saved.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            p.textBoxes.remove(at: idx)
+                        } else {
+                            p.textBoxes[idx] = saved
+                        }
+                    } else if !saved.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        p.textBoxes.append(saved)
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showSettingsSheet) {
+            SettingsSheet(store: store, onPickCloudFolder: {})
+        }
+    }
+
+    // MARK: - Header Bar
+
+    private var editorHeader: some View {
+        HStack(spacing: 8) {
+            Button {
+                store.closeCurrentNotebook()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .semibold))
+            }
+
+            // Multi-Tab Switcher
+            Menu {
+                ForEach(store.openTabs) { tab in
+                    Button {
+                        if let nb = store.notebooks.first(where: { $0.id == tab.notebookId }) {
+                            store.openNotebook(nb, pageIndex: tab.pageIndex)
+                        }
+                    } label: {
+                        HStack {
+                            Text("\(tab.title) (P.\(tab.pageIndex + 1))")
+                            if tab.notebookId == store.currentNotebook?.id {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(store.currentNotebook?.title ?? "")
+                        .font(.subheadline.bold())
+                        .lineLimit(1)
+                    if store.openTabs.count > 1 {
+                        Text("(\(store.openTabs.count))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .foregroundStyle(.primary)
+            }
+
+            Spacer()
+
+            // Undo / Redo
+            Button { store.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                .disabled(!store.canUndo)
+            Button { store.redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                .disabled(!store.canRedo)
+
+            // Page navigation
+            if let nb = store.currentNotebook {
+                HStack(spacing: 4) {
+                    Button { store.selectPage(max(0, store.currentPageIndex - 1)) } label: { Image(systemName: "chevron.left") }
+                        .disabled(store.currentPageIndex == 0)
+                    Text("\(store.currentPageIndex + 1)/\(nb.pages.count)")
+                        .font(.caption.monospacedDigit().bold())
+                    Button { store.selectPage(min(nb.pages.count - 1, store.currentPageIndex + 1)) } label: { Image(systemName: "chevron.right") }
+                        .disabled(store.currentPageIndex >= nb.pages.count - 1)
+                    Button { store.addBlankPage() } label: { Image(systemName: "plus.rectangle.on.rectangle") }
+                }
+            }
+
+            // Overflow actions
+            Menu {
+                Button { store.isZoomBoxOpen.toggle() } label: {
+                    Label(store.tr("zoom_box"), systemImage: "plus.magnifyingglass")
+                }
+                Button { store.isDualView.toggle() } label: {
+                    Label(store.tr("dual_view"), systemImage: "rectangle.split.2x1")
+                }
+                Button { store.runOcrOnCurrentPage() } label: {
+                    Label(store.isRecognizingText ? "文字認識中..." : store.tr("ocr_search"), systemImage: "text.viewfinder")
+                }
+                Button { store.isReadOnly.toggle() } label: {
+                    Label(store.isReadOnly ? "編集モードに戻る" : store.tr("read_only"), systemImage: "eye")
+                }
+                Button { store.isPresentation = true } label: {
+                    Label(store.tr("presentation"), systemImage: "play.rectangle")
+                }
+                Divider()
+                Button { showExportSheet = true } label: {
+                    Label(store.tr("export"), systemImage: "square.and.arrow.up")
+                }
+                Button { showSettingsSheet = true } label: {
+                    Label(store.tr("settings"), systemImage: "gearshape")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 18))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(.systemBackground))
+        .overlay(Divider(), alignment: .bottom)
+    }
+
+    // MARK: - Tool Bar (Icon-only for inactive tools, label shown for active tool!)
+
+    private var editorToolbar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(store.preferences.toolOrder) { tool in
+                    let isSel = store.activeTool == tool
+                    Button {
+                        if tool == .PEN {
+                            if isSel { showPenPopover = true } else { store.activeTool = .PEN }
+                        } else if tool == .ERASER {
+                            if isSel { showEraserPopover = true }
+                            else { store.prevToolBeforeEraser = store.activeTool; store.activeTool = .ERASER }
+                        } else if tool == .LASSO {
+                            if isSel {
+                                store.lassoMode = store.lassoMode == .FREEHAND ? .RECTANGLE : .FREEHAND
+                                store.showBanner(store.lassoMode == .RECTANGLE ? "四角形選択モード" : "フリーハンド投げ縄モード")
+                            } else {
+                                store.activeTool = .LASSO
+                            }
+                        } else {
+                            store.activeTool = tool
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: tool.sfSymbol)
+                                .font(.system(size: 15, weight: .semibold))
+                            if isSel {
+                                Text(toolLabel(tool))
+                                    .font(.caption.bold())
+                            }
+                        }
+                        .padding(.horizontal, isSel ? 11 : 9)
+                        .padding(.vertical, 7)
+                        .background(isSel ? Color.accentColor : Color(.secondarySystemBackground))
+                        .foregroundStyle(isSel ? Color.white : Color.primary)
+                        .clipShape(Capsule())
+                    }
+                    .popover(isPresented: tool == .PEN ? $showPenPopover : (tool == .ERASER ? $showEraserPopover : .constant(false))) {
+                        if tool == .PEN { penSettingsPopover }
+                        else { eraserSettingsPopover }
+                    }
+                }
+
+                Divider().frame(height: 22)
+
+                Button {
+                    store.isZoomBoxOpen.toggle()
+                } label: {
+                    Image(systemName: "plus.magnifyingglass")
+                        .font(.system(size: 15, weight: .semibold))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(store.isZoomBoxOpen ? Color.accentColor : Color(.secondarySystemBackground))
+                        .foregroundStyle(store.isZoomBoxOpen ? Color.white : Color.primary)
+                        .clipShape(Capsule())
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
+        .background(Color(.systemBackground))
+        .overlay(Divider(), alignment: .bottom)
+    }
+
+    private func toolLabel(_ tool: ActiveTool) -> String {
+        if tool == .PEN { return store.tr("pen_\(store.penSettings.penType.rawValue)") }
+        if tool == .LASSO && store.lassoMode == .RECTANGLE { return "四角選択" }
+        return store.tr("tool_\(tool.rawValue)")
+    }
+
+    // MARK: - Popovers (Pen & Eraser)
+
+    private var penSettingsPopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("ペン種類").font(.caption.bold()).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                ForEach(PenType.allCases.filter(\.isDrawingPen)) { pt in
+                    Button(store.tr("pen_\(pt.rawValue)")) {
+                        store.penSettings.penType = pt
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(store.penSettings.penType == pt ? .accentColor : .secondary)
+                }
+            }
+
+            Text("線の種類").font(.caption.bold()).foregroundStyle(.secondary)
+            Picker("", selection: $store.penSettings.lineStyle) {
+                ForEach(StrokeLineStyle.allCases) { ls in Text(ls.labelJa).tag(ls) }
+            }
+            .pickerStyle(.segmented)
+
+            Text("太さ: \(String(format: "%.1f", store.penSettings.widthPt)) pt").font(.caption.bold())
+            Slider(value: $store.penSettings.widthPt, in: 0.5...12.0, step: 0.2)
+
+            Text("手ブレ補正（このペン専用）").font(.caption.bold()).foregroundStyle(.secondary)
+            Picker("", selection: Binding(
+                get: { store.preferences.stabilization(for: store.penSettings.penType).level },
+                set: { lvl in
+                    store.updatePreferences { $0.penStabilizations[store.penSettings.penType.rawValue] = .preset(lvl) }
+                }
+            )) {
+                ForEach(StabilizationLevel.allCases) { l in Text(l.labelJa).tag(l) }
+            }
+            .pickerStyle(.segmented)
+        }
+        .padding()
+        .frame(width: 310)
+    }
+
+    private var eraserSettingsPopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("消しゴムの種類").font(.caption.bold()).foregroundStyle(.secondary)
+            ForEach(EraserMode.allCases) { mode in
+                Button {
+                    store.eraserMode = mode
+                } label: {
+                    HStack {
+                        Text(mode.labelJa)
+                        Spacer()
+                        if store.eraserMode == mode { Image(systemName: "checkmark") }
+                    }
+                }
+                .foregroundStyle(.primary)
+            }
+            Divider()
+            Text("消しゴムサイズ: \(Int(store.eraserRadiusPt)) pt").font(.caption.bold())
+            Slider(value: $store.eraserRadiusPt, in: 6...42, step: 2)
+        }
+        .padding()
+        .frame(width: 250)
+    }
+
+    // MARK: - Lasso Action Bar
+
+    private var lassoActionBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                let sel = store.selection
+                let gid = UUID().uuidString
+                store.mutateCurrentPage(pushUndo: true) { p in
+                    for i in p.strokes.indices where sel.strokeIds.contains(p.strokes[i].id) { p.strokes[i].groupId = gid }
+                    for i in p.images.indices where sel.imageIds.contains(p.images[i].id) { p.images[i].groupId = gid }
+                    for i in p.textBoxes.indices where sel.textBoxIds.contains(p.textBoxes[i].id) { p.textBoxes[i].groupId = gid }
+                }
+                store.showBanner("グループ化しました")
+            } label: { Label("グループ", systemImage: "rectangle.3.group") }
+
+            Button {
+                let sel = store.selection
+                let newColor = store.penSettings.colorArgb
+                store.mutateCurrentPage(pushUndo: true) { p in
+                    for i in p.strokes.indices where sel.strokeIds.contains(p.strokes[i].id) { p.strokes[i].colorArgb = newColor }
+                }
+                store.showBanner("選択中の色を変更しました")
+            } label: { Label("色変更", systemImage: "paintpalette") }
+
+            Button(role: .destructive) {
+                let sel = store.selection
+                store.mutateCurrentPage(pushUndo: true) { p in
+                    p.strokes.removeAll { sel.strokeIds.contains($0.id) }
+                    p.images.removeAll { sel.imageIds.contains($0.id) }
+                    p.textBoxes.removeAll { sel.textBoxIds.contains($0.id) }
+                }
+                store.selection = LassoSelection()
+            } label: { Label("削除", systemImage: "trash") }
+
+            Button { store.selection = LassoSelection() } label: { Image(systemName: "xmark") }
+        }
+        .font(.caption.bold())
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(.ultraThinMaterial)
+        .clipShape(Capsule())
+        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+    }
+
+    // MARK: - Page List Sidebar
+
+    private func pageSidebarView(notebook: Notebook) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("ページ一覧 (\(notebook.pages.count))").font(.subheadline.bold())
+                Spacer()
+                Button(isSidebarSelectMode ? "完了" : "選択") {
+                    isSidebarSelectMode.toggle()
+                    selectedPageIndices.removeAll()
+                }
+                .font(.caption.bold())
+                Button { store.showPageSidebar = false } label: { Image(systemName: "xmark") }
+            }
+            .padding(12)
+            .background(Color(.secondarySystemBackground))
+
+            if isSidebarSelectMode && !selectedPageIndices.isEmpty {
+                HStack(spacing: 12) {
+                    Button("複製") {
+                        store.duplicatePages(at: selectedPageIndices)
+                        selectedPageIndices.removeAll()
+                        isSidebarSelectMode = false
+                    }
+                    Button("削除", role: .destructive) {
+                        store.deletePages(at: selectedPageIndices)
+                        selectedPageIndices.removeAll()
+                        isSidebarSelectMode = false
+                    }
+                }
+                .font(.caption.bold())
+                .padding(.vertical, 6)
+            }
+
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    ForEach(Array(notebook.pages.enumerated()), id: \.element.id) { idx, _ in
+                        let isCur = idx == store.currentPageIndex
+                        let isChecked = selectedPageIndices.contains(idx)
+                        HStack(spacing: 10) {
+                            if isSidebarSelectMode {
+                                Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(isChecked ? Color.accentColor : .secondary)
+                            }
+                            if let thumb = store.repository.renderPageImage(notebook, pageIndex: idx, scale: 0.25) {
+                                Image(uiImage: thumb)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 56, height: 74)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(isCur ? Color.accentColor : Color.gray.opacity(0.3), lineWidth: isCur ? 2 : 1))
+                            }
+                            Text("P.\(idx + 1)")
+                                .font(.subheadline.weight(isCur ? .bold : .regular))
+                            Spacer()
+                        }
+                        .padding(8)
+                        .background(isCur ? Color.accentColor.opacity(0.12) : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .onTapGesture {
+                            if isSidebarSelectMode {
+                                if isChecked { selectedPageIndices.remove(idx) } else { selectedPageIndices.insert(idx) }
+                            } else {
+                                store.selectPage(idx)
+                                store.showPageSidebar = false
+                            }
+                        }
+                        .onLongPressGesture {
+                            isSidebarSelectMode = true
+                            selectedPageIndices.insert(idx)
+                        }
+                    }
+                }
+                .padding(10)
+            }
+        }
+        .frame(width: 230)
+        .background(.regularMaterial)
+        .shadow(color: .black.opacity(0.18), radius: 12, x: 4)
+    }
+
+    // MARK: - Export Sheet
+
+    private var exportSheetView: some View {
+        NavigationView {
+            Form {
+                Section("書き出し設定") {
+                    Toggle("背景の罫線・方眼を含める", isOn: $exportIncludePaper)
+                }
+                Section("形式を選択") {
+                    Button {
+                        if let nb = store.currentNotebook,
+                           let pdfUrl = store.repository.exportNotebookAsPdf(nb, includePaperBackground: exportIncludePaper) {
+                            shareItems = [pdfUrl]
+                            showExportSheet = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
+                        }
+                    } label: {
+                        Label("全ページを PDF で書き出し・共有", systemImage: "doc.richtext")
+                    }
+                    Button {
+                        if let nb = store.currentNotebook,
+                           let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper) {
+                            shareItems = [img]
+                            showExportSheet = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
+                        }
+                    } label: {
+                        Label("現在のページを高画質 PNG 画像で共有", systemImage: "photo")
+                    }
+                }
+            }
+            .navigationTitle(store.tr("export"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(store.tr("close")) { showExportSheet = false }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - TextBox Editor & Share Sheet Helpers
+
+private struct TextBoxEditorSheet: View {
+    @State var item: TextBoxItem
+    let onSave: (TextBoxItem) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section("テキスト") {
+                    TextEditor(text: $item.text)
+                        .frame(minHeight: 110)
+                }
+                Section("書式・リンク") {
+                    Toggle("縦書き（日本語）", isOn: $item.isVertical)
+                    Toggle("太字", isOn: $item.isBold)
+                    HStack {
+                        Text("文字サイズ: \(Int(item.fontSizePt)) pt")
+                        Slider(value: $item.fontSizePt, in: 10...48, step: 1)
+                    }
+                    TextField("ハイパーリンク URL（任意）", text: Binding(
+                        get: { item.linkUrl ?? "" },
+                        set: { item.linkUrl = $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+                    ))
+                    .keyboardType(.URL)
+                    .autocapitalization(.none)
+                }
+            }
+            .navigationTitle("テキスト編集")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") { onSave(item); dismiss() }.bold()
+                }
+            }
+        }
+    }
+}
+
+private struct ShareActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
