@@ -50,6 +50,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Switch
+import com.usefulnote.app.model.CoverTemplate
 import com.usefulnote.app.model.PaperBackgroundColor
 import com.usefulnote.app.model.PaperOrientation
 import com.usefulnote.app.model.PaperSize
@@ -71,7 +73,8 @@ fun NewNotebookDialog(
         orientation: PaperOrientation,
         template: PaperTemplate,
         bgColor: PaperBackgroundColor,
-        folderName: String
+        folderName: String,
+        coverTemplate: String?
     ) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
@@ -80,6 +83,8 @@ fun NewNotebookDialog(
     var selectedTemplate by remember { mutableStateOf(defaultTemplate) }
     var selectedBgColor by remember { mutableStateOf(defaultBgColor) }
     var selectedFolder by remember { mutableStateOf(initialFolder) }
+    var hasCover by remember { mutableStateOf(true) }
+    var selectedCover by remember { mutableStateOf(CoverTemplate.KRAFT_BLUE) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -99,6 +104,94 @@ fun NewNotebookDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                // Live cover + paper preview side by side
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (hasCover) {
+                        Box(
+                            modifier = Modifier
+                                .height(104.dp)
+                                .aspectRatio(0.76f)
+                        ) {
+                            NotebookCoverPreview(
+                                cover = selectedCover,
+                                title = title.ifBlank { "My Notebook" },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    val (w, h) = selectedSize.dimensionsFor(selectedOrientation)
+                    val ratio = (w / h).coerceIn(0.6f, 1.5f)
+                    Box(
+                        modifier = Modifier
+                            .height(104.dp)
+                            .aspectRatio(ratio)
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
+                    ) {
+                        PaperMiniPreview(
+                            template = selectedTemplate,
+                            bgColor = selectedBgColor,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                // Cover ON/OFF toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("表紙を付ける", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "OFFにすると1ページ目の用紙を表示",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = hasCover, onCheckedChange = { hasCover = it })
+                }
+
+                if (hasCover) {
+                    Text("表紙テンプレート", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CoverTemplate.entries.forEach { cover ->
+                            val isSel = selectedCover == cover
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable { selectedCover = cover }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 56.dp, height = 74.dp)
+                                        .clip(RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 8.dp, bottomEnd = 8.dp))
+                                        .border(
+                                            width = if (isSel) 2.5.dp else 1.dp,
+                                            color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                            shape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 8.dp, bottomEnd = 8.dp)
+                                        )
+                                ) {
+                                    NotebookCoverPreview(cover = cover, title = "", modifier = Modifier.fillMaxSize())
+                                }
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    cover.labelJa,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (availableFolders.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -120,28 +213,6 @@ fun NewNotebookDialog(
                                 )
                             }
                         }
-                    }
-                }
-
-                // Live paper preview
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    val (w, h) = selectedSize.dimensionsFor(selectedOrientation)
-                    val ratio = (w / h).coerceIn(0.6f, 1.5f)
-                    Box(
-                        modifier = Modifier
-                            .height(104.dp)
-                            .aspectRatio(ratio)
-                            .clip(RoundedCornerShape(6.dp))
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
-                    ) {
-                        PaperMiniPreview(
-                            template = selectedTemplate,
-                            bgColor = selectedBgColor,
-                            modifier = Modifier.fillMaxSize()
-                        )
                     }
                 }
 
@@ -222,7 +293,15 @@ fun NewNotebookDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onCreate(title, selectedSize, selectedOrientation, selectedTemplate, selectedBgColor, selectedFolder)
+                    onCreate(
+                        title,
+                        selectedSize,
+                        selectedOrientation,
+                        selectedTemplate,
+                        selectedBgColor,
+                        selectedFolder,
+                        if (hasCover) selectedCover.name else null
+                    )
                 }
             ) {
                 Text("作成")
@@ -234,6 +313,50 @@ fun NewNotebookDialog(
             }
         }
     )
+}
+
+@Composable
+fun NotebookCoverPreview(
+    cover: CoverTemplate,
+    title: String = "",
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 10.dp, bottomEnd = 10.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(Color(cover.baseArgb))
+    ) {
+        // Left spine band
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.16f)
+                .fillMaxSize()
+                .background(Color(cover.spineArgb))
+        )
+        // Subtle decorative lines in bottom-right
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val accent = Color(cover.accentArgb).copy(alpha = 0.55f)
+            val lineW = size.width * 0.22f
+            val rightX = size.width - size.width * 0.12f
+            val baseY = size.height - size.height * 0.12f
+            for (i in 0..2) {
+                val y = baseY - i * (size.height * 0.045f)
+                drawLine(accent, Offset(rightX - lineW, y), Offset(rightX, y), strokeWidth = 2.2f)
+            }
+        }
+        if (title.isNotBlank()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (cover.isDark) Color(0xFFF8FAFC) else Color(0xFF1E293B),
+                maxLines = 3,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 24.dp, top = 14.dp, end = 24.dp)
+            )
+        }
+    }
 }
 
 @Composable

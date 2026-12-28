@@ -89,3 +89,27 @@ enum class WritingGuideStyle(val labelJa: String) {
     CHARACTER_BOX("文字マス"),
     FINE_GRID("補助方眼")
 }
+
+@Serializable
+enum class CoverTemplate(
+    val labelJa: String,
+    val baseArgb: Int,
+    val spineArgb: Int,
+    val accentArgb: Int,
+    val isDark: Boolean = false
+) {
+    KRAFT_BLUE("クラフト", 0xFFB09E88.toInt(), 0xFF7CB7F2.toInt(), 0xFF8C7B67.toInt(), false),
+    CLASSIC_NAVY("ネイビー", 0xFF1E3A5F.toInt(), 0xFF132640.toInt(), 0xFFD4AF37.toInt(), true),
+    SAGE_MINIMAL("セージ", 0xFF8FA998.toInt(), 0xFF6B8574.toInt(), 0xFFF4F1EA.toInt(), false),
+    BLUSH_CORAL("コーラル", 0xFFE6A4A0.toInt(), 0xFFD17D78.toInt(), 0xFFFFF5F5.toInt(), false),
+    MIDNIGHT_SLATE("ミッドナイト", 0xFF232732.toInt(), 0xFF12151C.toInt(), 0xFF94A3B8.toInt(), true),
+    SKY_BLUE("スカイブルー", 0xFF93C5FD.toInt(), 0xFF3B82F6.toInt(), 0xFFFFFFFF.toInt(), false),
+    WARM_CREAM("クリーム", 0xFFF5EFE6.toInt(), 0xFFD97757.toInt(), 0xFFB08968.toInt(), false),
+    LAVENDER_SOFT("ラベンダー", 0xFFC4B5FD.toInt(), 0xFF7C3AED.toInt(), 0xFFF5F3FF.toInt(), false);
+
+    companion object {
+        fun fromNameOrNull(name: String?): CoverTemplate? =
+            if (name.isNullOrBlank()) null else entries.firstOrNull { it.name == name }
+    }
+}
+

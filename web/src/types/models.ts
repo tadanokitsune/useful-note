@@ -117,6 +117,30 @@ export interface PageData {
   recognizedText?: string | null;
 }
 
+export type CoverTemplate =
+  | 'KRAFT_BLUE'
+  | 'CLASSIC_NAVY'
+  | 'SAGE_MINIMAL'
+  | 'BLUSH_CORAL'
+  | 'MIDNIGHT_SLATE'
+  | 'SKY_BLUE'
+  | 'WARM_CREAM'
+  | 'LAVENDER_SOFT';
+
+export const COVER_TEMPLATES: Record<
+  CoverTemplate,
+  { labelJa: string; baseHex: string; spineHex: string; accentHex: string; isDark: boolean }
+> = {
+  KRAFT_BLUE: { labelJa: 'クラフト', baseHex: '#b09e88', spineHex: '#7cb7f2', accentHex: '#8c7b67', isDark: false },
+  CLASSIC_NAVY: { labelJa: 'ネイビー', baseHex: '#1e3a5f', spineHex: '#132640', accentHex: '#d4af37', isDark: true },
+  SAGE_MINIMAL: { labelJa: 'セージ', baseHex: '#8fa998', spineHex: '#6b8574', accentHex: '#f4f1ea', isDark: false },
+  BLUSH_CORAL: { labelJa: 'コーラル', baseHex: '#e6a4a0', spineHex: '#d17d78', accentHex: '#fff5f5', isDark: false },
+  MIDNIGHT_SLATE: { labelJa: 'ミッドナイト', baseHex: '#232732', spineHex: '#12151c', accentHex: '#94a3b8', isDark: true },
+  SKY_BLUE: { labelJa: 'スカイブルー', baseHex: '#93c5fd', spineHex: '#3b82f6', accentHex: '#ffffff', isDark: false },
+  WARM_CREAM: { labelJa: 'クリーム', baseHex: '#f5efe6', spineHex: '#d97757', accentHex: '#b08968', isDark: false },
+  LAVENDER_SOFT: { labelJa: 'ラベンダー', baseHex: '#c4b5fd', spineHex: '#7c3aed', accentHex: '#f5f3ff', isDark: false },
+};
+
 export interface Notebook {
   id: string;
   title: string;
@@ -128,6 +152,7 @@ export interface Notebook {
   defaultBackgroundColor: PaperBackgroundColor;
   folderName: string;
   isPinned: boolean;
+  coverTemplate?: CoverTemplate | null;
   pages: PageData[];
 }
 

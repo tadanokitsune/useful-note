@@ -183,10 +183,11 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         orientation: PaperOrientation,
         template: PaperTemplate,
         bgColor: PaperBackgroundColor,
-        folderName: String = ""
+        folderName: String = "",
+        coverTemplate: String? = null
     ) {
         viewModelScope.launch {
-            val nb = repository.createNotebook(title, size, orientation, template, bgColor, folderName)
+            val nb = repository.createNotebook(title, size, orientation, template, bgColor, folderName, coverTemplate)
             val list = repository.listNotebooks()
             _uiState.update { it.copy(notebooks = list) }
             openNotebook(nb)

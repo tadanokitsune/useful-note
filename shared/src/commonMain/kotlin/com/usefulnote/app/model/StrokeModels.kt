@@ -456,6 +456,7 @@ data class Notebook(
     val isPdfNotebook: Boolean = false,
     val folderName: String = "",
     val isPinned: Boolean = false,
+    val coverTemplate: String? = null,
     val pages: List<PageData> = listOf(PageData())
 )
 

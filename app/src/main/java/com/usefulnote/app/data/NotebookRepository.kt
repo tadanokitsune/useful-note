@@ -80,7 +80,8 @@ class NotebookRepository(private val context: Context) {
         orientation: PaperOrientation,
         template: PaperTemplate,
         backgroundColor: PaperBackgroundColor,
-        folderName: String = ""
+        folderName: String = "",
+        coverTemplate: String? = null
     ): Notebook = withContext(Dispatchers.IO) {
         val (w, h) = paperSize.dimensionsFor(orientation)
         val notebook = Notebook(
@@ -90,6 +91,7 @@ class NotebookRepository(private val context: Context) {
             defaultOrientation = orientation,
             defaultTemplate = template,
             defaultBackgroundColor = backgroundColor,
+            coverTemplate = coverTemplate,
             pages = listOf(
                 PageData(
                     widthPt = w,

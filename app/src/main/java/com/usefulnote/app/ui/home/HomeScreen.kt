@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
@@ -97,7 +98,7 @@ fun HomeScreen(
     imageProvider: (String, String) -> Bitmap?,
     pdfThumbnailLoader: suspend (String, String, Int) -> Bitmap?,
     onOpenNotebook: (Notebook, Int) -> Unit,
-    onCreateNotebook: (String, PaperSize, PaperOrientation, PaperTemplate, PaperBackgroundColor, String) -> Unit,
+    onCreateNotebook: (String, PaperSize, PaperOrientation, PaperTemplate, PaperBackgroundColor, String, String?) -> Unit,
     onImportPdfClick: () -> Unit,
     onRenameNotebook: (String, String) -> Unit,
     onTogglePinNotebook: (String) -> Unit,
@@ -122,6 +123,7 @@ fun HomeScreen(
     onDownloadAndInstallUpdate: () -> Unit = {}
 ) {
     var showNewDialog by remember { mutableStateOf(false) }
+    var showNewCardMenu by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var deleteFolderTarget by remember { mutableStateOf<String?>(null) }
     var renameTarget by remember { mutableStateOf<Notebook?>(null) }
@@ -130,18 +132,13 @@ fun HomeScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
 
     var searchQuery by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf(initialFolderFilter?.takeIf { it.isNotBlank() } ?: "ALL") } // "ALL", "PINNED", or folder name
+    var selectedFilter by remember { mutableStateOf(initialFolderFilter?.takeIf { it.isNotBlank() } ?: "ALL") } // "ALL" or folder name
     androidx.compose.runtime.LaunchedEffect(initialFolderFilter) {
         if (!initialFolderFilter.isNullOrBlank()) {
             selectedFilter = initialFolderFilter
         }
     }
-    var sortMode by remember { mutableIntStateOf(0) } // 0=更新日順, 1=名前順, 2=作成日順
-    val sortLabel = when (sortMode) {
-        1 -> "名前順"
-        2 -> "作成日順"
-        else -> "更新日順"
-    }
+    var sortMode by remember { mutableIntStateOf(0) } // 0=Date, 1=Name, 2=Type
 
     val allFolders = remember(notebooks, preferences.customFolders) {
         (preferences.customFolders + notebooks.map { it.folderName })
@@ -149,6 +146,22 @@ fun HomeScreen(
             .filter { it.isNotBlank() }
             .distinct()
             .sorted()
+    }
+
+    val visibleFolders = remember(allFolders, notebooks, selectedFilter, searchQuery, sortMode) {
+        if (selectedFilter != "ALL" || searchQuery.isNotBlank()) {
+            emptyList()
+        } else {
+            val mapped = allFolders.map { fname ->
+                val members = notebooks.filter { it.folderName == fname }
+                val latest = members.maxOfOrNull { it.updatedAt } ?: 0L
+                Triple(fname, members.size, latest)
+            }
+            when (sortMode) {
+                1 -> mapped.sortedBy { it.first.lowercase() }
+                else -> mapped.sortedByDescending { it.third }
+            }
+        }
     }
 
     val contentMatchesByNbId = remember(notebooks, searchQuery) {
@@ -168,22 +181,22 @@ fun HomeScreen(
     }
 
     val filteredNotebooks = remember(notebooks, searchQuery, selectedFilter, sortMode, contentMatchesByNbId) {
+        val q = searchQuery.trim()
         val base = notebooks.filter { nb ->
-            val matchesFilter = when (selectedFilter) {
-                "ALL" -> true
-                "PINNED" -> nb.isPinned
-                else -> nb.folderName == selectedFilter
-            }
-            val q = searchQuery.trim()
-            val matchesQuery = q.isEmpty() ||
+            if (q.isNotEmpty()) {
                 nb.title.contains(q, ignoreCase = true) ||
-                nb.folderName.contains(q, ignoreCase = true) ||
-                contentMatchesByNbId.containsKey(nb.id)
-            matchesFilter && matchesQuery
+                    nb.folderName.contains(q, ignoreCase = true) ||
+                    contentMatchesByNbId.containsKey(nb.id)
+            } else if (selectedFilter == "ALL") {
+                // Root Goodnotes view: folders are cards, root shows unfiled notebooks
+                nb.folderName.isBlank()
+            } else {
+                nb.folderName == selectedFilter
+            }
         }
         when (sortMode) {
             1 -> base.sortedWith(compareByDescending<Notebook> { it.isPinned }.thenBy { it.title.lowercase() })
-            2 -> base.sortedWith(compareByDescending<Notebook> { it.isPinned }.thenByDescending { it.createdAt })
+            2 -> base.sortedWith(compareByDescending<Notebook> { it.isPinned }.thenBy { if (it.isPdfNotebook) 1 else 0 }.thenByDescending { it.updatedAt })
             else -> base.sortedWith(compareByDescending<Notebook> { it.isPinned }.thenByDescending { it.updatedAt })
         }
     }
@@ -291,24 +304,6 @@ fun HomeScreen(
                     }
                 }
             )
-        },
-        floatingActionButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalButton(
-                    onClick = { showNewFolderDialog = true },
-                    shape = RoundedCornerShape(16.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp)
-                ) {
-                    Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("フォルダ")
-                }
-                ExtendedFloatingActionButton(
-                    onClick = { showNewDialog = true },
-                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("新規ノート") }
-                )
-            }
         }
     ) { padding ->
         Column(
@@ -355,6 +350,56 @@ fun HomeScreen(
                 }
             }
 
+            // Goodnotes-style Documents Title Bar + Date / Name / Type Segmented Control
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    if (selectedFilter != "ALL") {
+                        IconButton(onClick = { selectedFilter = "ALL" }) {
+                            Icon(
+                                androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = com.usefulnote.app.ui.theme.tr("back")
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (selectedFilter == "ALL") "Documents" else selectedFilter,
+                        style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf("Date", "Name", "Type").forEachIndexed { idx, label ->
+                            val isSel = sortMode == idx
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSel) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                shadowElevation = if (isSel) 1.dp else 0.dp,
+                                modifier = Modifier.clickable { sortMode = idx }
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isSel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Search bar
             if (notebooks.isNotEmpty()) {
                 OutlinedTextField(
@@ -373,7 +418,7 @@ fun HomeScreen(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
                 )
             }
 
@@ -400,133 +445,80 @@ fun HomeScreen(
                 }
             }
 
-            // Folder filter chips (always shown when notebooks or folders exist, with +フォルダ button)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Unified Goodnotes Grid: + New... card + Folders + Notebooks coexist!
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 148.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                FilterChip(
-                    selected = selectedFilter == "ALL",
-                    onClick = { selectedFilter = "ALL" },
-                    label = { Text("すべて (${notebooks.size})") }
-                )
-                FilterChip(
-                    selected = selectedFilter == "PINNED",
-                    onClick = { selectedFilter = "PINNED" },
-                    leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                    label = { Text("お気に入り") }
-                )
-                allFolders.forEach { folder ->
-                    val isSel = selectedFilter == folder
-                    FilterChip(
-                        selected = isSel,
-                        onClick = { selectedFilter = folder },
-                        leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                        trailingIcon = if (isSel) {
-                            {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "フォルダを削除",
-                                    modifier = Modifier
-                                        .size(15.dp)
-                                        .clickable { deleteFolderTarget = folder }
+                // 1. Blue Dashed "+ New..." Card with chooser dropdown
+                item(key = "__new_card__") {
+                    Box {
+                        GoodnotesNewCard(
+                            onClick = { showNewCardMenu = true }
+                        )
+                        DropdownMenu(
+                            expanded = showNewCardMenu,
+                            onDismissRequest = { showNewCardMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(com.usefulnote.app.ui.theme.tr("new_note")) },
+                                leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
+                                onClick = {
+                                    showNewCardMenu = false
+                                    showNewDialog = true
+                                }
+                            )
+                            if (selectedFilter == "ALL") {
+                                DropdownMenuItem(
+                                    text = { Text(com.usefulnote.app.ui.theme.tr("add_folder")) },
+                                    leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
+                                    onClick = {
+                                        showNewCardMenu = false
+                                        showNewFolderDialog = true
+                                    }
                                 )
                             }
-                        } else {
-                            null
-                        },
-                        label = { Text(folder) }
-                    )
-                }
-                AssistChip(
-                    onClick = { showNewFolderDialog = true },
-                    leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("フォルダ追加") }
-                )
-                AssistChip(
-                    onClick = { sortMode = (sortMode + 1) % 3 },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(sortLabel) }
-                )
-                if (notebooks.isNotEmpty()) {
-                    AssistChip(
-                        onClick = onRecognizeAllNotebooks,
-                        enabled = !isRecognizingText,
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(if (isRecognizingText) "認識中..." else "全ノート文字認識") }
-                    )
-                }
-            }
-
-            if (filteredNotebooks.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Description,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                        )
-                        Text(
-                            if (notebooks.isEmpty()) "ノートがまだありません" else "条件に一致するノートがありません",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        if (notebooks.isEmpty()) {
-                            Text(
-                                "A4やB5の方眼・白紙ノートを作成するか、PDFを読み込んで手書き注釈を始めましょう。",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            DropdownMenuItem(
+                                text = { Text(com.usefulnote.app.ui.theme.tr("import_pdf")) },
+                                leadingIcon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null) },
+                                onClick = {
+                                    showNewCardMenu = false
+                                    onImportPdfClick()
+                                }
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Button(onClick = { showNewDialog = true }) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("新規ノート")
-                                }
-                                FilledTonalButton(onClick = onImportPdfClick) {
-                                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("PDFを読み込む")
-                                }
-                            }
                         }
                     }
                 }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 160.dp),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 88.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(filteredNotebooks, key = { it.id }) { nb ->
-                        val matchInfo = contentMatchesByNbId[nb.id]
-                        NotebookCard(
-                            notebook = nb,
-                            matchedSnippet = matchInfo,
-                            imageProvider = imageProvider,
-                            pdfThumbnailLoader = pdfThumbnailLoader,
-                            onClick = { onOpenNotebook(nb, matchInfo?.first ?: 0) },
-                            onTogglePin = { onTogglePinNotebook(nb.id) },
-                            onSetFolder = { folderTarget = nb },
-                            onDuplicate = { onDuplicateNotebook(nb.id) },
-                            onRename = { renameTarget = nb },
-                            onDelete = { deleteTarget = nb }
-                        )
-                    }
+
+                // 2. Sky-Blue 3D Folder Cards
+                items(visibleFolders, key = { "folder_${it.first}" }) { (fname, count, latestTs) ->
+                    GoodnotesFolderCard(
+                        folderName = fname,
+                        itemCount = count,
+                        updatedAt = latestTs,
+                        onOpen = { selectedFilter = fname },
+                        onDelete = { deleteFolderTarget = fname }
+                    )
+                }
+
+                // 3. Notebook Cards (Cover Template or 1st Page Preview)
+                items(filteredNotebooks, key = { it.id }) { nb ->
+                    val matchInfo = contentMatchesByNbId[nb.id]
+                    NotebookCard(
+                        notebook = nb,
+                        matchedSnippet = matchInfo,
+                        imageProvider = imageProvider,
+                        pdfThumbnailLoader = pdfThumbnailLoader,
+                        onClick = { onOpenNotebook(nb, matchInfo?.first ?: 0) },
+                        onTogglePin = { onTogglePinNotebook(nb.id) },
+                        onSetFolder = { folderTarget = nb },
+                        onDuplicate = { onDuplicateNotebook(nb.id) },
+                        onRename = { renameTarget = nb },
+                        onDelete = { deleteTarget = nb }
+                    )
                 }
             }
         }
@@ -541,9 +533,9 @@ fun HomeScreen(
             defaultTemplate = preferences.defaultPaperTemplate,
             defaultBgColor = preferences.defaultPaperBg,
             onDismiss = { showNewDialog = false },
-            onCreate = { title, size, ori, tmpl, bg, folder ->
+            onCreate = { title, size, ori, tmpl, bg, folder, cover ->
                 showNewDialog = false
-                onCreateNotebook(title, size, ori, tmpl, bg, folder)
+                onCreateNotebook(title, size, ori, tmpl, bg, folder, cover)
             }
         )
     }
@@ -745,8 +737,15 @@ private fun NotebookCard(
                     .clip(RoundedCornerShape(8.dp))
                     .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
             ) {
+                val cover = com.usefulnote.app.model.CoverTemplate.fromNameOrNull(notebook.coverTemplate)
                 val firstPage = notebook.pages.firstOrNull()
-                if (firstPage != null) {
+                if (cover != null) {
+                    NotebookCoverPreview(
+                        cover = cover,
+                        title = notebook.title,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (firstPage != null) {
                     PageStrokeThumbnail(
                         notebookId = notebook.id,
                         page = firstPage,
@@ -761,18 +760,20 @@ private fun NotebookCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (notebook.isPdfNotebook) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                ) {
-                    Text(
-                        text = if (notebook.isPdfNotebook) "PDF" else notebook.defaultPaperSize.labelJa,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
+                if (cover == null) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (notebook.isPdfNotebook) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                    ) {
+                        Text(
+                            text = if (notebook.isPdfNotebook) "PDF" else notebook.defaultPaperSize.labelJa,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
                 if (notebook.isPinned) {
                     Icon(
@@ -909,3 +910,162 @@ private fun NotebookCard(
         }
     }
 }
+
+@Composable
+private fun GoodnotesNewCard(
+    onClick: () -> Unit
+) {
+    val accentBlue = Color(0xFF3B82F6)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.78f),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+                    width = 4f,
+                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f)
+                )
+                drawRoundRect(
+                    color = accentBlue.copy(alpha = 0.05f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(28f, 28f)
+                )
+                drawRoundRect(
+                    color = accentBlue,
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(28f, 28f),
+                    style = stroke
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = "New",
+                tint = accentBlue,
+                modifier = Modifier.size(36.dp)
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "New...",
+            style = MaterialTheme.typography.titleSmall,
+            color = accentBlue
+        )
+    }
+}
+
+@Composable
+private fun GoodnotesFolderCard(
+    folderName: String,
+    itemCount: Int,
+    updatedAt: Long,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val dateStr = remember(updatedAt) {
+        if (updatedAt <= 0L) "$itemCount items"
+        else SimpleDateFormat("MM/dd HH:mm", Locale.JAPAN).format(Date(updatedAt))
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .padding(vertical = 4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.78f),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            androidx.compose.foundation.Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.18f)
+            ) {
+                val w = size.width
+                val h = size.height
+                val tabH = h * 0.16f
+                // Top folder tab
+                drawRoundRect(
+                    color = Color(0xFF3AB4EF),
+                    topLeft = androidx.compose.ui.geometry.Offset(0f, 0f),
+                    size = androidx.compose.ui.geometry.Size(w * 0.44f, tabH * 1.8f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(20f, 20f)
+                )
+                // Main sky-blue folder body
+                drawRoundRect(
+                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                        colors = listOf(Color(0xFF63D2FF), Color(0xFF39B8F5))
+                    ),
+                    topLeft = androidx.compose.ui.geometry.Offset(0f, tabH * 0.85f),
+                    size = androidx.compose.ui.geometry.Size(w, h - tabH * 0.85f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(26f, 26f)
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Black.copy(alpha = 0.16f),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 10.dp, bottom = 10.dp)
+            ) {
+                Text(
+                    text = "$itemCount",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Box {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { menuExpanded = true }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = folderName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color(0xFF2563EB),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Text(
+                    text = " ∨",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFF2563EB)
+                )
+            }
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                DropdownMenuItem(
+                    text = { Text(com.usefulnote.app.ui.theme.tr("delete")) },
+                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onDelete()
+                    }
+                )
+            }
+        }
+        Text(
+            text = dateStr,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+

@@ -34,8 +34,13 @@ import {
   Upload,
   ZoomIn,
   Camera,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  FolderPlus,
+  Star,
+  BookOpen,
+  Edit3,
   Moon,
   Sun,
   X,
@@ -54,6 +59,7 @@ import type {
   ActiveTool,
   AppLanguage,
   AppPreferences,
+  CoverTemplate,
   EraserMode,
   HighlighterSettings,
   LassoMode,
@@ -76,6 +82,7 @@ import type {
 } from './types/models';
 import {
   argbToHex,
+  COVER_TEMPLATES,
   hexToArgb,
   PAPER_BG_COLORS,
   PAPER_SIZES,
@@ -117,9 +124,12 @@ export default function App() {
   const [currentPageIdx, setCurrentPageIdx] = useState(0);
   const [openTabs, setOpenTabs] = useState<OpenTab[]>([]);
 
-  // Home state
+  // Home state (Goodnotes-style unified Documents grid)
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<string>('ALL');
+  const [homeSort, setHomeSort] = useState<'DATE' | 'NAME' | 'TYPE'>('DATE');
+  const [showNewMenu, setShowNewMenu] = useState(false);
+  const [openItemMenuId, setOpenItemMenuId] = useState<string | null>(null);
   const [showNewNoteModal, setShowNewNoteModal] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newSize, setNewSize] = useState<PaperSize>('A4');
@@ -127,6 +137,8 @@ export default function App() {
   const [newTemplate, setNewTemplate] = useState<PaperTemplate>('GRID_5MM');
   const [newBg, setNewBg] = useState<PaperBackgroundColor>('WHITE');
   const [newFolder, setNewFolder] = useState('');
+  const [newHasCover, setNewHasCover] = useState(true);
+  const [newCover, setNewCover] = useState<CoverTemplate>('KRAFT_BLUE');
 
   // Editor Tool State
   const [activeTool, setActiveTool] = useState<ActiveTool>('PEN');
@@ -471,34 +483,79 @@ export default function App() {
 
   const filteredNotebooks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return notebooks.filter((nb) => {
-      if (selectedFolder !== 'ALL' && nb.folderName !== selectedFolder) return false;
-      if (!q) return true;
-      if (nb.title.toLowerCase().includes(q)) return true;
-      return nb.pages.some(
-        (pg) =>
-          (pg.recognizedText || '').toLowerCase().includes(q) ||
-          pg.textBoxes.some((t) => t.text.toLowerCase().includes(q))
-      );
+    const list = notebooks.filter((nb) => {
+      if (q) {
+        if (nb.title.toLowerCase().includes(q) || nb.folderName.toLowerCase().includes(q)) return true;
+        return nb.pages.some(
+          (pg) =>
+            (pg.recognizedText || '').toLowerCase().includes(q) ||
+            pg.textBoxes.some((tb) => tb.text.toLowerCase().includes(q))
+        );
+      }
+      if (selectedFolder === 'ALL') {
+        // Root Goodnotes view: folders are shown as cards, so root shows unfiled notebooks
+        return !nb.folderName;
+      }
+      return nb.folderName === selectedFolder;
     });
-  }, [notebooks, searchQuery, selectedFolder]);
+    return [...list].sort((a, b) => {
+      if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+      if (homeSort === 'NAME') return a.title.localeCompare(b.title);
+      if (homeSort === 'TYPE') {
+        const aPdf = a.pages[0]?.pdfFileName ? 1 : 0;
+        const bPdf = b.pages[0]?.pdfFileName ? 1 : 0;
+        if (aPdf !== bPdf) return aPdf - bPdf;
+      }
+      return b.updatedAt - a.updatedAt;
+    });
+  }, [notebooks, searchQuery, selectedFolder, homeSort]);
+
+  const sortedFolders = useMemo(() => {
+    if (selectedFolder !== 'ALL' || searchQuery.trim()) return [];
+    const folderInfos = folders.map((name) => {
+      const members = notebooks.filter((n) => n.folderName === name);
+      const latest = members.reduce((m, n) => Math.max(m, n.updatedAt), 0);
+      return { name, count: members.length, updatedAt: latest };
+    });
+    return folderInfos.sort((a, b) => {
+      if (homeSort === 'NAME') return a.name.localeCompare(b.name);
+      return b.updatedAt - a.updatedAt;
+    });
+  }, [folders, notebooks, selectedFolder, searchQuery, homeSort]);
+
+  const formatShortDate = (ts: number) => {
+    if (!ts) return '';
+    const d = new Date(ts);
+    const now = new Date();
+    const isToday =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    const hm = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    if (isToday) return `Today at ${hm}`;
+    return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${hm}`;
+  };
 
   // Create new notebook
   const handleCreateNotebook = async () => {
     const nb = SharedEngine.createNewNotebook(
-      newTitle.trim() || '無題のノート',
+      newTitle.trim() || t('untitled_note'),
       newSize,
       newOrient,
       newTemplate,
       newBg,
       newFolder
     );
-    await NoteStorage.saveNotebook(nb);
+    const withCover: Notebook = {
+      ...nb,
+      coverTemplate: newHasCover ? newCover : null,
+    };
+    await NoteStorage.saveNotebook(withCover);
     const list = await NoteStorage.listNotebooks();
     setNotebooks(list);
     setShowNewNoteModal(false);
     setNewTitle('');
-    openNotebook(nb, 0);
+    openNotebook(withCover, 0);
   };
 
   // Import PDF
@@ -1171,7 +1228,50 @@ export default function App() {
             </div>
           </header>
 
-          <main className="home-body">
+          <main
+            className="home-body"
+            onClick={() => {
+              if (showNewMenu) setShowNewMenu(false);
+              if (openItemMenuId) setOpenItemMenuId(null);
+            }}
+          >
+            {/* Goodnotes-style Title Bar + Date/Name/Type Segmented Sort */}
+            <div className="gn-title-bar">
+              <div className="gn-page-title">
+                {selectedFolder !== 'ALL' && (
+                  <button
+                    className="icon-btn"
+                    onClick={() => setSelectedFolder('ALL')}
+                    title={t('back')}
+                  >
+                    <ArrowLeft size={22} />
+                  </button>
+                )}
+                <span>{selectedFolder === 'ALL' ? 'Documents' : selectedFolder}</span>
+              </div>
+
+              <div className="gn-segmented">
+                <button
+                  className={`gn-seg-btn ${homeSort === 'DATE' ? 'active' : ''}`}
+                  onClick={() => setHomeSort('DATE')}
+                >
+                  Date
+                </button>
+                <button
+                  className={`gn-seg-btn ${homeSort === 'NAME' ? 'active' : ''}`}
+                  onClick={() => setHomeSort('NAME')}
+                >
+                  Name
+                </button>
+                <button
+                  className={`gn-seg-btn ${homeSort === 'TYPE' ? 'active' : ''}`}
+                  onClick={() => setHomeSort('TYPE')}
+                >
+                  Type
+                </button>
+              </div>
+            </div>
+
             <div className="search-bar">
               <Search size={16} color="#64748b" />
               <input
@@ -1187,96 +1287,279 @@ export default function App() {
               )}
             </div>
 
-            <div className="chip-row" style={{ marginBottom: 12 }}>
-              <button
-                className={`chip ${selectedFolder === 'ALL' ? 'active' : ''}`}
-                onClick={() => setSelectedFolder('ALL')}
-              >
-                {t('all')} ({notebooks.length})
-              </button>
-              {folders.map((f) => (
-                <button
-                  key={f}
-                  className={`chip ${selectedFolder === f ? 'active' : ''}`}
-                  onClick={() => setSelectedFolder(f)}
-                >
-                  📁 {f}
-                </button>
-              ))}
-              <button
-                className="chip"
-                onClick={() => {
-                  const name = window.prompt(t('new_folder_prompt'));
-                  if (name && name.trim()) {
-                    updatePrefs({ customFolders: Array.from(new Set([...(preferences.customFolders || []), name.trim()])) });
-                  }
+            {/* Unified Goodnotes Grid: + New... + Folders + Notebooks */}
+            <div className="gn-grid">
+              {/* 1. Dashed "+ New..." Card */}
+              <div
+                className="gn-item"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenItemMenuId(null);
+                  setShowNewMenu((v) => !v);
                 }}
               >
-                <Plus size={12} /> {t('add_folder')}
-              </button>
-            </div>
-
-            {filteredNotebooks.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '64px 16px' }}>
-                <p style={{ fontSize: 16, fontWeight: 700, marginBottom: 8 }}>{t('empty_notes_title')}</p>
-                <p className="muted" style={{ marginBottom: 18 }}>
-                  {t('empty_notes_desc')}
-                </p>
-                <div className="row-gap" style={{ justifyContent: 'center' }}>
-                  <button className="btn-primary" onClick={() => setShowNewNoteModal(true)}>
-                    <FilePlus2 size={15} /> {t('create_new_note')}
-                  </button>
-                  <button className="btn-secondary" onClick={() => pdfInputRef.current?.click()}>
-                    <FileUp size={15} /> {t('open_pdf')}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="notebook-grid">
-                {filteredNotebooks.map((nb) => (
-                  <div key={nb.id} className="nb-card" onClick={() => openNotebook(nb, 0)}>
-                    <div className="nb-card-top">
-                      <span className="nb-title">
-                        {nb.isPinned ? '📌 ' : ''}
-                        {nb.title}
-                      </span>
-                      <span className="muted">{nb.pages.length}P</span>
-                    </div>
-                    <div className="nb-meta">
-                      {nb.folderName ? `📁 ${nb.folderName} ・ ` : ''}
-                      {PAPER_SIZES[nb.defaultPaperSize]?.labelJa || nb.defaultPaperSize} ・{' '}
-                      {t(`tpl_${nb.defaultTemplate}`)}
-                    </div>
-                    <div className="nb-meta">
-                      {t('updated')}: {new Date(nb.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                    </div>
-                    <div className="nb-card-actions" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        className="icon-btn"
-                        title={t('pin')}
-                        onClick={async () => {
-                          await NoteStorage.saveNotebook({ ...nb, isPinned: !nb.isPinned });
-                          setNotebooks(await NoteStorage.listNotebooks());
-                        }}
-                      >
-                        <Pin size={15} />
-                      </button>
-                      <button
-                        className="icon-btn"
-                        title={t('delete')}
-                        onClick={async () => {
-                          if (!window.confirm(`${nb.title}${t('delete_confirm')}`)) return;
-                          await NoteStorage.deleteNotebook(nb.id);
-                          setNotebooks(await NoteStorage.listNotebooks());
-                        }}
-                      >
-                        <Trash2 size={15} color="#dc2626" />
-                      </button>
-                    </div>
+                <div className="gn-thumb-wrap">
+                  <div className="gn-new-box">
+                    <Plus size={34} strokeWidth={1.8} />
                   </div>
-                ))}
+                </div>
+                <div className="gn-item-label">
+                  <span>New...</span>
+                </div>
+                {showNewMenu && (
+                  <div className="gn-dropdown" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      className="gn-dropdown-item"
+                      onClick={() => {
+                        setShowNewMenu(false);
+                        setNewFolder(selectedFolder === 'ALL' ? '' : selectedFolder);
+                        setShowNewNoteModal(true);
+                      }}
+                    >
+                      <BookOpen size={15} color="#2563eb" />
+                      <span>{t('new_note')}</span>
+                    </button>
+                    {selectedFolder === 'ALL' && (
+                      <button
+                        className="gn-dropdown-item"
+                        onClick={() => {
+                          setShowNewMenu(false);
+                          const name = window.prompt(t('new_folder_prompt'));
+                          if (name && name.trim()) {
+                            updatePrefs({
+                              customFolders: Array.from(new Set([...(preferences.customFolders || []), name.trim()])),
+                            });
+                          }
+                        }}
+                      >
+                        <FolderPlus size={15} color="#0ea5e9" />
+                        <span>{t('add_folder')}</span>
+                      </button>
+                    )}
+                    <button
+                      className="gn-dropdown-item"
+                      onClick={() => {
+                        setShowNewMenu(false);
+                        pdfInputRef.current?.click();
+                      }}
+                    >
+                      <FileUp size={15} color="#7c3aed" />
+                      <span>{t('import_pdf')}</span>
+                    </button>
+                  </div>
+                )}
               </div>
-            )}
+
+              {/* 2. Sky-Blue 3D Folder Cards (coexist in root Documents view) */}
+              {sortedFolders.map((folder) => {
+                const menuKey = `folder:${folder.name}`;
+                return (
+                  <div
+                    key={menuKey}
+                    className="gn-item"
+                    onClick={() => setSelectedFolder(folder.name)}
+                  >
+                    <div className="gn-thumb-wrap">
+                      <div className="gn-folder">
+                        <span className="gn-folder-count">{folder.count}</span>
+                      </div>
+                    </div>
+                    <div
+                      className="gn-item-label"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowNewMenu(false);
+                        setOpenItemMenuId(openItemMenuId === menuKey ? null : menuKey);
+                      }}
+                    >
+                      <span className="gn-item-label-text">{folder.name}</span>
+                      <ChevronDown size={14} />
+                    </div>
+                    <div className="gn-item-date">
+                      {folder.updatedAt ? formatShortDate(folder.updatedAt) : `${folder.count} items`}
+                    </div>
+                    {openItemMenuId === menuKey && (
+                      <div className="gn-dropdown" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          className="gn-dropdown-item danger"
+                          onClick={async () => {
+                            setOpenItemMenuId(null);
+                            if (!window.confirm(`${folder.name}${t('delete_confirm')}`)) return;
+                            updatePrefs({
+                              customFolders: (preferences.customFolders || []).filter((f) => f !== folder.name),
+                            });
+                            for (const nb of notebooks.filter((n) => n.folderName === folder.name)) {
+                              await NoteStorage.saveNotebook({ ...nb, folderName: '' });
+                            }
+                            setNotebooks(await NoteStorage.listNotebooks());
+                          }}
+                        >
+                          <Trash2 size={14} />
+                          <span>{t('delete')}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* 3. Notebook Cards (Cover Template OR Paper Thumbnail) */}
+              {filteredNotebooks.map((nb) => {
+                const cover = nb.coverTemplate ? COVER_TEMPLATES[nb.coverTemplate] : null;
+                const paperBg = PAPER_BG_COLORS[nb.defaultBackgroundColor] || PAPER_BG_COLORS.WHITE;
+                const menuKey = `nb:${nb.id}`;
+                return (
+                  <div key={nb.id} className="gn-item" onClick={() => openNotebook(nb, 0)}>
+                    <div className="gn-thumb-wrap">
+                      {cover ? (
+                        <div className="gn-book" style={{ background: cover.baseHex }}>
+                          <div className="gn-book-spine" style={{ background: cover.spineHex }} />
+                          <div
+                            className="gn-book-body"
+                            style={{ color: cover.isDark ? '#f8fafc' : cover.accentHex }}
+                          >
+                            <div
+                              style={{
+                                fontSize: 12,
+                                fontWeight: 700,
+                                color: cover.isDark ? '#f8fafc' : 'rgba(15,23,42,0.78)',
+                                paddingRight: 24,
+                                lineHeight: 1.3,
+                                overflow: 'hidden',
+                                display: '-webkit-box',
+                                WebkitLineClamp: 3,
+                                WebkitBoxOrient: 'vertical',
+                              }}
+                            >
+                              {nb.title}
+                            </div>
+                            <div className="gn-book-lines">
+                              <span />
+                              <span />
+                              <span />
+                            </div>
+                          </div>
+                          <button
+                            className="gn-star-btn"
+                            title={t('pin')}
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              await NoteStorage.saveNotebook({ ...nb, isPinned: !nb.isPinned });
+                              setNotebooks(await NoteStorage.listNotebooks());
+                            }}
+                          >
+                            <Star
+                              size={15}
+                              fill={nb.isPinned ? '#f59e0b' : 'none'}
+                              color={nb.isPinned ? '#f59e0b' : cover.isDark ? '#e2e8f0' : '#475569'}
+                            />
+                          </button>
+                        </div>
+                      ) : (
+                        <div
+                          className="gn-book-paper"
+                          style={{
+                            background: paperBg.hex,
+                            backgroundImage:
+                              nb.defaultTemplate === 'GRID_5MM'
+                                ? `linear-gradient(${paperBg.lineHex} 1px, transparent 1px), linear-gradient(90deg, ${paperBg.lineHex} 1px, transparent 1px)`
+                                : nb.defaultTemplate === 'RULED_7MM'
+                                ? `linear-gradient(${paperBg.lineHex} 1px, transparent 1px)`
+                                : 'none',
+                            backgroundSize: nb.defaultTemplate === 'GRID_5MM' ? '14px 14px' : '100% 18px',
+                          }}
+                        >
+                          <button
+                            className="gn-star-btn"
+                            title={t('pin')}
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              await NoteStorage.saveNotebook({ ...nb, isPinned: !nb.isPinned });
+                              setNotebooks(await NoteStorage.listNotebooks());
+                            }}
+                          >
+                            <Star
+                              size={15}
+                              fill={nb.isPinned ? '#f59e0b' : 'none'}
+                              color={nb.isPinned ? '#f59e0b' : '#64748b'}
+                            />
+                          </button>
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              color: paperBg.dark ? '#cbd5e1' : '#64748b',
+                              background: paperBg.dark ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.82)',
+                              padding: '2px 6px',
+                              borderRadius: 6,
+                              alignSelf: 'flex-start',
+                            }}
+                          >
+                            {nb.pages[0]?.pdfFileName ? 'PDF ' : ''}
+                            {nb.pages.length}P
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div
+                      className="gn-item-label"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowNewMenu(false);
+                        setOpenItemMenuId(openItemMenuId === menuKey ? null : menuKey);
+                      }}
+                    >
+                      <span className="gn-item-label-text">{nb.title}</span>
+                      <ChevronDown size={14} />
+                    </div>
+                    <div className="gn-item-date">{formatShortDate(nb.updatedAt)}</div>
+
+                    {openItemMenuId === menuKey && (
+                      <div className="gn-dropdown" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          className="gn-dropdown-item"
+                          onClick={async () => {
+                            setOpenItemMenuId(null);
+                            const renamed = window.prompt(t('title'), nb.title);
+                            if (renamed && renamed.trim()) {
+                              await NoteStorage.saveNotebook({ ...nb, title: renamed.trim(), updatedAt: Date.now() });
+                              setNotebooks(await NoteStorage.listNotebooks());
+                            }
+                          }}
+                        >
+                          <Edit3 size={14} />
+                          <span>{t('title')}</span>
+                        </button>
+                        <button
+                          className="gn-dropdown-item"
+                          onClick={async () => {
+                            setOpenItemMenuId(null);
+                            await NoteStorage.saveNotebook({ ...nb, isPinned: !nb.isPinned });
+                            setNotebooks(await NoteStorage.listNotebooks());
+                          }}
+                        >
+                          <Pin size={14} />
+                          <span>{t('pin')}</span>
+                        </button>
+                        <button
+                          className="gn-dropdown-item danger"
+                          onClick={async () => {
+                            setOpenItemMenuId(null);
+                            if (!window.confirm(`${nb.title}${t('delete_confirm')}`)) return;
+                            await NoteStorage.deleteNotebook(nb.id);
+                            setNotebooks(await NoteStorage.listNotebooks());
+                          }}
+                        >
+                          <Trash2 size={14} />
+                          <span>{t('delete')}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </main>
         </>
       ) : (
@@ -2279,6 +2562,62 @@ export default function App() {
                   onChange={(e) => setNewTitle(e.target.value)}
                 />
               </div>
+
+              {/* Cover ON/OFF & Visual Cover Template Picker */}
+              <label className="switch-row">
+                <span>
+                  <strong>表紙を付ける</strong>
+                  <small className="muted block">OFFにすると1ページ目の用紙をそのまま表示します</small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={newHasCover}
+                  onChange={(e) => setNewHasCover(e.target.checked)}
+                />
+              </label>
+
+              {newHasCover && (
+                <div className="form-row">
+                  <label>表紙テンプレート</label>
+                  <div className="cover-picker-row">
+                    {(Object.keys(COVER_TEMPLATES) as CoverTemplate[]).map((cid) => {
+                      const c = COVER_TEMPLATES[cid];
+                      return (
+                        <div
+                          key={cid}
+                          className={`cover-mini-card ${newCover === cid ? 'active' : ''}`}
+                          onClick={() => setNewCover(cid)}
+                        >
+                          <div className="cover-mini-book" style={{ background: c.baseHex }}>
+                            <div className="cover-mini-spine" style={{ background: c.spineHex }} />
+                            <div
+                              style={{
+                                flex: 1,
+                                display: 'flex',
+                                alignItems: 'flex-end',
+                                justifyContent: 'flex-end',
+                                padding: 6,
+                              }}
+                            >
+                              <div
+                                style={{
+                                  width: 14,
+                                  height: 6,
+                                  borderTop: `1.5px solid ${c.accentHex}`,
+                                  borderBottom: `1.5px solid ${c.accentHex}`,
+                                  opacity: 0.7,
+                                }}
+                              />
+                            </div>
+                          </div>
+                          <span className="cover-mini-label">{c.labelJa}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="form-row">
                 <label>{t('paper_size')}</label>
                 <div className="chip-row">
