@@ -366,6 +366,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
+              <div className="form-row">
+                <label>ページ表示方向</label>
+                <div className="chip-row">
+                  {(
+                    [
+                      ['VERTICAL', '上下に連続'],
+                      ['HORIZONTAL', '左右に連続'],
+                      ['SINGLE', '1ページ'],
+                    ] as const
+                  ).map(([dir, label]) => (
+                    <button
+                      key={dir}
+                      className={`chip ${(preferences.pageScrollDirection || 'VERTICAL') === dir ? 'active' : ''}`}
+                      onClick={() => onUpdatePreferences({ pageScrollDirection: dir })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <label className="switch-row">
                 <span>
                   <strong>{t('bottom_toolbar')}</strong>
@@ -378,12 +399,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </label>
 
               <div className="form-row">
-                <label>{t('tool_order_title')}</label>
+                <div className="row-between">
+                  <label>{t('tool_order_title')}・表示切替</label>
+                  <button
+                    className="btn-secondary small"
+                    onClick={() =>
+                      onUpdatePreferences({
+                        toolOrder: ['PEN', 'HIGHLIGHTER', 'ERASER', 'LASSO', 'TEXT', 'TAPE', 'LASER', 'HAND'],
+                        hiddenTools: [],
+                      })
+                    }
+                  >
+                    初期化
+                  </button>
+                </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   {(preferences.toolOrder?.length
                     ? preferences.toolOrder
                     : (['PEN', 'HIGHLIGHTER', 'ERASER', 'LASSO', 'TEXT', 'TAPE', 'LASER', 'HAND'] as ActiveTool[])
                   ).map((tool, idx, arr) => {
+                    const hidden = (preferences.hiddenTools || []).includes(tool) && tool !== 'PEN';
                     const move = (dir: -1 | 1) => {
                       const next = [...arr];
                       const target = idx + dir;
@@ -391,9 +426,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       [next[idx], next[target]] = [next[target], next[idx]];
                       onUpdatePreferences({ toolOrder: next });
                     };
+                    const toggleVis = () => {
+                      if (tool === 'PEN') return;
+                      const cur = new Set<ActiveTool>(preferences.hiddenTools || []);
+                      if (cur.has(tool)) cur.delete(tool);
+                      else cur.add(tool);
+                      onUpdatePreferences({ hiddenTools: Array.from(cur) });
+                    };
                     return (
-                      <div key={tool} className="row-between" style={{ padding: '4px 8px', background: 'var(--bg)', borderRadius: 8 }}>
-                        <span style={{ fontSize: 13, fontWeight: 600 }}>{t(`tool_${tool}`)}</span>
+                      <div key={tool} className="row-between" style={{ padding: '4px 8px', background: 'var(--bg)', borderRadius: 8, opacity: hidden ? 0.55 : 1 }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: tool === 'PEN' ? 'default' : 'pointer', fontSize: 13, fontWeight: 600 }}>
+                          <input
+                            type="checkbox"
+                            checked={!hidden}
+                            disabled={tool === 'PEN'}
+                            onChange={toggleVis}
+                          />
+                          {t(`tool_${tool}`)}
+                        </label>
                         <div className="row-gap">
                           <button className="btn-secondary small" disabled={idx === 0} onClick={() => move(-1)}>
                             ▲

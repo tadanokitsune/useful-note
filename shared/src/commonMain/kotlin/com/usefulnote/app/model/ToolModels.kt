@@ -159,6 +159,13 @@ enum class AppLanguage(val code: String, val nativeLabel: String, val tesseractL
 }
 
 @Serializable
+enum class PageScrollDirection(val labelJa: String) {
+    VERTICAL("上下に連続"),
+    HORIZONTAL("左右に連続"),
+    SINGLE("1ページ")
+}
+
+@Serializable
 data class AppPreferences(
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val inputMode: InputMode = InputMode.AUTO,
@@ -174,7 +181,9 @@ data class AppPreferences(
     val stylusDoubleTapAction: StylusButtonAction = StylusButtonAction.PREVIOUS_TOOL,
     val darkMode: Boolean = false,
     val bottomToolbarMode: Boolean = false,
+    val pageScrollDirection: PageScrollDirection = PageScrollDirection.VERTICAL,
     val toolOrder: List<ActiveTool> = ActiveTool.entries,
+    val hiddenTools: Set<ActiveTool> = emptySet(),
     val customFolders: List<String> = emptyList(),
     val folderColors: Map<String, Int> = emptyMap(),
     val deletedNotebookIds: Map<String, Long> = emptyMap(),
@@ -194,6 +203,9 @@ data class AppPreferences(
         val missing = ActiveTool.entries.filter { it !in valid }
         return valid + missing
     }
+
+    fun visibleToolOrder(): List<ActiveTool> =
+        normalizedToolOrder().filter { it !in hiddenTools || it == ActiveTool.PEN }
 }
 
 object DefaultPalettes {

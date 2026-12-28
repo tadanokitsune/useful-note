@@ -66,6 +66,7 @@ interface NoteCanvasProps {
   onPdfRegionSelected?: (rect: RectBounds) => void;
   onStatusFeedback: (msg: string) => void;
   onZoomPercentChanged?: (pct: number) => void;
+  onSelectionViewRectChanged?: (rect: { left: number; top: number; right: number; bottom: number } | null) => void;
   onTwoFingerUndo?: () => void;
   onThreeFingerRedo?: () => void;
 }
@@ -391,6 +392,16 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       const b = selBounds.bottom + oy;
       const cx = (l + r) * 0.5;
       const cy = (t + b) * 0.5;
+
+      const vl = Math.round(l * v.scale + v.panX);
+      const vt = Math.round(t * v.scale + v.panY);
+      const vr = Math.round(r * v.scale + v.panX);
+      const vb = Math.round(b * v.scale + v.panY);
+      const key = `${vl},${vt},${vr},${vb}`;
+      if ((st as unknown as { lastSelRectKey?: string }).lastSelRectKey !== key) {
+        (st as unknown as { lastSelRectKey?: string }).lastSelRectKey = key;
+        p.onSelectionViewRectChanged?.({ left: vl, top: vt, right: vr, bottom: vb });
+      }
 
       ctx.save();
       if (st.selTransformMode === 'ROTATE') {

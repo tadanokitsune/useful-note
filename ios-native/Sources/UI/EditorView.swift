@@ -150,14 +150,25 @@ struct EditorView: View {
                         .zIndex(17)
                     }
 
-                    // Lasso Selection Action Bar
+                    // Lasso Selection Action Bar (positioned right near selection bounds!)
                     if !store.selection.isEmpty && !store.isPresentation {
-                        VStack {
-                            Spacer()
-                            lassoActionBar
-                                .padding(.bottom, store.isZoomBoxOpen ? 240 : 18)
+                        GeometryReader { geo in
+                            let barW: CGFloat = min(640, geo.size.width - 24)
+                            if let vr = store.lassoSelectionViewRect {
+                                let cx = min(max(barW * 0.5 + 12, vr.midX), max(barW * 0.5 + 12, geo.size.width - barW * 0.5 - 12))
+                                let preferAbove = vr.minY > 70
+                                let cy = preferAbove ? max(32, vr.minY - 30) : min(geo.size.height - 32, vr.maxY + 32)
+                                lassoActionBar
+                                    .position(x: cx, y: cy)
+                            } else {
+                                VStack {
+                                    Spacer()
+                                    lassoActionBar
+                                        .padding(.bottom, store.isZoomBoxOpen ? 240 : 18)
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
                         }
-                        .frame(maxWidth: .infinity)
                         .zIndex(18)
                     }
 
@@ -540,7 +551,7 @@ struct EditorView: View {
     private var editorToolbar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(store.preferences.normalizedToolOrder()) { tool in
+                ForEach(store.preferences.visibleToolOrder()) { tool in
                     let isSel = store.activeTool == tool
                     Button {
                         if tool == .PEN {

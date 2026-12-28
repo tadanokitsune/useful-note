@@ -47,6 +47,7 @@ interface NoteCanvasCallbacks {
     fun onSelectionScaledXY(pivotX: Float, pivotY: Float, scaleX: Float, scaleY: Float, preserveStrokeWidth: Boolean)
     fun onSelectionRotated(pivotX: Float, pivotY: Float, angleDeg: Float)
     fun onSelectionCleared()
+    fun onSelectionViewRectChanged(leftPx: Float, topPx: Float, rightPx: Float, bottomPx: Float) {}
     fun onShapeSnappedFeedback(labelJa: String)
     fun onZoomTargetMoved(newRect: RectBounds)
     fun onTextBoxTap(pageX: Float, pageY: Float)
@@ -322,6 +323,10 @@ class NoteCanvasView(context: Context) : View(context) {
     private var selectionDragStartY = 0f
     private var selectionDragOffsetX = 0f
     private var selectionDragOffsetY = 0f
+    private var lastReportedSelL = -9999f
+    private var lastReportedSelT = -9999f
+    private var lastReportedSelR = -9999f
+    private var lastReportedSelB = -9999f
     private enum class ResizeAxis { NONE, UNIFORM, LEFT, RIGHT, TOP, BOTTOM }
 
     private var selectionScale = 1f
@@ -619,6 +624,21 @@ class NoteCanvasView(context: Context) : View(context) {
                     b.right + selectionDragOffsetX,
                     b.bottom + selectionDragOffsetY
                 )
+            }
+            val vl = rect.left * zoomScale + panX
+            val vt = rect.top * zoomScale + panY
+            val vr = rect.right * zoomScale + panX
+            val vb = rect.bottom * zoomScale + panY
+            if (kotlin.math.abs(vl - lastReportedSelL) > 2f ||
+                kotlin.math.abs(vt - lastReportedSelT) > 2f ||
+                kotlin.math.abs(vr - lastReportedSelR) > 2f ||
+                kotlin.math.abs(vb - lastReportedSelB) > 2f
+            ) {
+                lastReportedSelL = vl
+                lastReportedSelT = vt
+                lastReportedSelR = vr
+                lastReportedSelB = vb
+                post { callbacks?.onSelectionViewRectChanged(vl, vt, vr, vb) }
             }
             canvas.save()
             if (isRotatingSelection) {

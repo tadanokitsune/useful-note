@@ -224,7 +224,9 @@ export interface AppPreferences {
   lassoRequireFullEnclosure?: boolean;
   darkMode: boolean;
   bottomToolbarMode: boolean;
+  pageScrollDirection?: 'VERTICAL' | 'HORIZONTAL' | 'SINGLE';
   toolOrder: ActiveTool[];
+  hiddenTools?: ActiveTool[];
   customFolders: string[];
   folderColors?: Record<string, number>;
   deletedNotebookIds?: Record<string, number>;

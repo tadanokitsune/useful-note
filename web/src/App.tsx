@@ -204,6 +204,7 @@ export default function App() {
     linkUrl: string;
   } | null>(null);
   const [lassoSelection, setLassoSelection] = useState<LassoSelectionDto | null>(null);
+  const [lassoViewRect, setLassoViewRect] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [showStudyTimer, setShowStudyTimer] = useState(false);
   const [showMarginModal, setShowMarginModal] = useState(false);
@@ -2080,7 +2081,9 @@ export default function App() {
                   {(preferences.toolOrder?.length
                     ? preferences.toolOrder
                     : (['PEN', 'HIGHLIGHTER', 'ERASER', 'LASSO', 'TEXT', 'TAPE', 'LASER', 'HAND'] as ActiveTool[])
-                  ).map((tool) => {
+                  )
+                    .filter((tool) => tool === 'PEN' || !(preferences.hiddenTools || []).includes(tool))
+                    .map((tool) => {
                     if (tool === 'PEN') {
                       return (
                         <button
@@ -2586,6 +2589,7 @@ export default function App() {
                   onPdfRegionSelected={handlePdfRegionSelected}
                   onStatusFeedback={showBanner}
                   onZoomPercentChanged={setZoomPercent}
+                  onSelectionViewRectChanged={setLassoViewRect}
                   onTwoFingerUndo={handleUndo}
                   onThreeFingerRedo={handleRedo}
                 />
@@ -2663,9 +2667,27 @@ export default function App() {
                   />
                 )}
 
-                {/* Lasso Selection Action Bar */}
+                {/* Lasso Selection Action Bar (positioned right near selection bounds!) */}
                 {lassoSelection && (
-                  <div className="lasso-bar">
+                  <div
+                    className="lasso-bar"
+                    style={
+                      lassoViewRect
+                        ? {
+                            bottom: 'auto',
+                            top:
+                              lassoViewRect.top > 68
+                                ? Math.max(12, lassoViewRect.top - 52)
+                                : Math.min(window.innerHeight - 130, lassoViewRect.bottom + 12),
+                            left: Math.max(
+                              140,
+                              Math.min(window.innerWidth - 140, (lassoViewRect.left + lassoViewRect.right) * 0.5)
+                            ),
+                            transform: 'translateX(-50%)',
+                          }
+                        : undefined
+                    }
+                  >
                     {lassoSelection.textBoxIds.length === 1 &&
                       lassoSelection.strokeIds.length === 0 &&
                       lassoSelection.imageIds.length === 0 && (() => {
@@ -3827,7 +3849,9 @@ export default function App() {
           {(preferences.toolOrder?.length
             ? preferences.toolOrder
             : (['PEN', 'HIGHLIGHTER', 'ERASER', 'LASSO', 'TEXT', 'TAPE', 'LASER', 'HAND'] as ActiveTool[])
-          ).map((tool) => {
+          )
+            .filter((tool) => tool === 'PEN' || !(preferences.hiddenTools || []).includes(tool))
+            .map((tool) => {
             const label =
               tool === 'PEN'
                 ? t(`pen_${penSettings.penType}`)

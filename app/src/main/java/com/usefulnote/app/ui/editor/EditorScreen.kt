@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -269,6 +270,7 @@ fun EditorScreen(
     var showLayerMenu by remember { mutableStateOf(false) }
     var pendingTextTap by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var editingTextBox by remember { mutableStateOf<com.usefulnote.app.model.TextBoxItem?>(null) }
+    var lassoViewRect by remember { mutableStateOf<RectBounds?>(null) }
     var showNotebookSearch by remember { mutableStateOf(false) }
     var rulerVisible by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
@@ -312,7 +314,13 @@ fun EditorScreen(
             ) = onSelectionScaledXY(pivotX, pivotY, scaleX, scaleY, preserveStrokeWidth)
             override fun onSelectionRotated(pivotX: Float, pivotY: Float, angleDeg: Float) =
                 onSelectionRotated(pivotX, pivotY, angleDeg)
-            override fun onSelectionCleared() = onSelectionCleared()
+            override fun onSelectionCleared() {
+                lassoViewRect = null
+                onSelectionCleared()
+            }
+            override fun onSelectionViewRectChanged(leftPx: Float, topPx: Float, rightPx: Float, bottomPx: Float) {
+                lassoViewRect = RectBounds(leftPx, topPx, rightPx, bottomPx)
+            }
             override fun onShapeSnappedFeedback(labelJa: String) = onShapeSnappedFeedback("${labelJa}に補正しました")
             override fun onZoomTargetMoved(newRect: RectBounds) = onZoomTargetMoved(newRect)
             override fun onTextBoxTap(pageX: Float, pageY: Float) {
@@ -348,7 +356,7 @@ fun EditorScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            state.preferences.normalizedToolOrder().forEach { tool ->
+            state.preferences.visibleToolOrder().forEach { tool ->
                 when (tool) {
                     ActiveTool.PEN -> {
                         ToolChipButton(
@@ -1372,12 +1380,27 @@ fun EditorScreen(
                     }
                 }
 
-                // Floating Lasso Action Bar
+                // Floating Lasso Action Bar (positioned right near selection bounds!)
+                val selRectPx = lassoViewRect
                 androidx.compose.animation.AnimatedVisibility(
                     visible = !state.lassoSelection.isEmpty,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp, start = 8.dp, end = 8.dp)
+                    modifier = if (selRectPx != null) {
+                        val density = androidx.compose.ui.platform.LocalDensity.current
+                        val barH = with(density) { 48.dp.toPx() }
+                        val topY = if (selRectPx.top > barH + 28f) {
+                            (selRectPx.top - barH - 12f).coerceAtLeast(12f)
+                        } else {
+                            (selRectPx.bottom + 14f).coerceAtLeast(12f)
+                        }
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .offset { androidx.compose.ui.unit.IntOffset(0, topY.toInt()) }
+                            .padding(horizontal = 8.dp)
+                    } else {
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp, start = 8.dp, end = 8.dp)
+                    }
                 ) {
                     Surface(
                         shape = RoundedCornerShape(24.dp),

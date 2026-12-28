@@ -771,6 +771,21 @@ struct StickerItem: Codable, Identifiable, Equatable {
     var createdAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
 }
 
+enum PageScrollDirection: String, Codable, CaseIterable, Identifiable {
+    case VERTICAL
+    case HORIZONTAL
+    case SINGLE
+
+    var id: String { rawValue }
+    var labelJa: String {
+        switch self {
+        case .VERTICAL: return "上下に連続"
+        case .HORIZONTAL: return "左右に連続"
+        case .SINGLE: return "1ページ"
+        }
+    }
+}
+
 struct AppPreferences: Codable, Equatable {
     var appLanguage: AppLanguage = .SYSTEM
     var inputMode: InputMode = .AUTO
@@ -786,7 +801,9 @@ struct AppPreferences: Codable, Equatable {
     var stylusDoubleTapAction: StylusButtonAction = .TOGGLE_ERASER
     var darkMode: Bool = false
     var bottomToolbarMode: Bool = false
+    var pageScrollDirection: PageScrollDirection = .VERTICAL
     var toolOrder: [ActiveTool] = ActiveTool.allCases
+    var hiddenTools: Set<String> = []
     var customFolders: [String] = []
     var folderColors: [String: Int32] = [:]
     var deletedNotebookIds: [String: Int64] = [:]
@@ -819,7 +836,9 @@ struct AppPreferences: Codable, Equatable {
         stylusDoubleTapAction = try c.decodeIfPresent(StylusButtonAction.self, forKey: .stylusDoubleTapAction) ?? .TOGGLE_ERASER
         darkMode = try c.decodeIfPresent(Bool.self, forKey: .darkMode) ?? false
         bottomToolbarMode = try c.decodeIfPresent(Bool.self, forKey: .bottomToolbarMode) ?? false
+        pageScrollDirection = try c.decodeIfPresent(PageScrollDirection.self, forKey: .pageScrollDirection) ?? .VERTICAL
         toolOrder = try c.decodeIfPresent([ActiveTool].self, forKey: .toolOrder) ?? ActiveTool.allCases
+        hiddenTools = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenTools) ?? []
         customFolders = try c.decodeIfPresent([String].self, forKey: .customFolders) ?? []
         folderColors = try c.decodeIfPresent([String: Int32].self, forKey: .folderColors) ?? [:]
         deletedNotebookIds = try c.decodeIfPresent([String: Int64].self, forKey: .deletedNotebookIds) ?? [:]
@@ -846,6 +865,10 @@ struct AppPreferences: Codable, Equatable {
             result.append(t)
         }
         return result
+    }
+
+    func visibleToolOrder() -> [ActiveTool] {
+        normalizedToolOrder().filter { !hiddenTools.contains($0.rawValue) || $0 == .PEN }
     }
 
     func stabilization(for pen: PenType) -> StabilizationConfig {

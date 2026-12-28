@@ -11,6 +11,7 @@ struct FloatingPenBarView: View {
     @State private var isVertical: Bool = false
     @State private var showColorPicker: Bool = false
     @State private var pickedColor: Color = .blue
+    @State private var editingSlotIndex: Int? = nil
 
     private var activePenType: PenType {
         store.activeTool == .HIGHLIGHTER ? .HIGHLIGHTER : store.penSettings.penType
@@ -36,13 +37,17 @@ struct FloatingPenBarView: View {
                     .frame(width: 24, height: 24)
             }
 
-            // 3 Width / Preset Slots (tap to apply, long-press to save current width/color/lineStyle)
+            // 3 Width / Preset Slots (1st tap applies; tap selected slot again to edit/save!)
             ForEach(0..<min(3, config.widthPresets.count), id: \.self) { idx in
                 let w = config.widthPresets[idx]
                 let isSel = config.selectedWidthIndex == idx
                 let slotColor = (idx < config.presetColors.count ? config.presetColors[idx] : nil) ?? activeColorArgb
                 Button {
-                    applyPreset(idx)
+                    if isSel {
+                        editingSlotIndex = idx
+                    } else {
+                        applyPreset(idx)
+                    }
                 } label: {
                     VStack(spacing: 2) {
                         Capsule()
@@ -59,6 +64,12 @@ struct FloatingPenBarView: View {
                         RoundedRectangle(cornerRadius: 8)
                             .stroke(isSel ? Color.accentColor : Color.clear, lineWidth: 1.5)
                     )
+                }
+                .popover(isPresented: Binding(
+                    get: { editingSlotIndex == idx },
+                    set: { if !$0 { editingSlotIndex = nil } }
+                )) {
+                    slotEditorPopover(idx: idx)
                 }
                 .contextMenu {
                     Button {
@@ -185,6 +196,44 @@ struct FloatingPenBarView: View {
             cfg.paletteColors.append(argb)
             store.updatePreferences { $0.penBarConfigs[activePenType.rawValue] = cfg }
         }
+    }
+
+    private func slotEditorPopover(idx: Int) -> some View {
+        let isHl = store.activeTool == .HIGHLIGHTER
+        let currentW = isHl ? store.highlighterSettings.widthPt : store.penSettings.widthPt
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("スロット \(idx + 1) の設定").font(.subheadline.bold())
+            VStack(alignment: .leading, spacing: 4) {
+                Text("太さ: \(String(format: "%.1f", currentW)) pt").font(.caption.bold())
+                Slider(
+                    value: Binding(
+                        get: { isHl ? store.highlighterSettings.widthPt : store.penSettings.widthPt },
+                        set: { v in
+                            if isHl { store.highlighterSettings.widthPt = v }
+                            else { store.penSettings.widthPt = v }
+                        }
+                    ),
+                    in: isHl ? 6.0...36.0 : 0.5...12.0,
+                    step: isHl ? 1.0 : 0.2
+                )
+            }
+            if !isHl {
+                Picker("線種", selection: $store.penSettings.lineStyle) {
+                    ForEach(StrokeLineStyle.allCases) { ls in Text(ls.labelJa).tag(ls) }
+                }
+                .pickerStyle(.segmented)
+            }
+            Button {
+                saveCurrentToPreset(idx)
+                editingSlotIndex = nil
+            } label: {
+                Label("この設定をスロット\(idx + 1)に保存", systemImage: "square.and.arrow.down")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding()
+        .frame(width: 260)
     }
 
     private func saveCurrentToPreset(_ idx: Int) {

@@ -55,6 +55,7 @@ final class AppStore: ObservableObject {
     @Published var fitResetTrigger: Int = 0
 
     @Published var selection: LassoSelection = LassoSelection()
+    @Published var lassoSelectionViewRect: CGRect? = nil
     @Published var selectedTextBoxId: String? = nil
     @Published var selectedTextBoxViewRect: CGRect? = nil
     @Published var editingTextBox: TextBoxItem? = nil
@@ -882,9 +883,23 @@ final class AppStore: ObservableObject {
         updatePreferences { $0.toolOrder = order }
     }
 
+    func toggleToolVisibility(_ tool: ActiveTool) {
+        if tool == .PEN { return }
+        updatePreferences { prefs in
+            if prefs.hiddenTools.contains(tool.rawValue) {
+                prefs.hiddenTools.remove(tool.rawValue)
+            } else {
+                prefs.hiddenTools.insert(tool.rawValue)
+            }
+        }
+    }
+
     func resetToolOrder() {
-        updatePreferences { $0.toolOrder = ActiveTool.allCases }
-        showBanner("ツールの順番を初期状態に戻しました")
+        updatePreferences {
+            $0.toolOrder = ActiveTool.allCases
+            $0.hiddenTools = []
+        }
+        showBanner("ツールバー設定を初期状態に戻しました")
     }
 
     func toggleSqueezePalette(at viewPoint: CGPoint) {

@@ -83,6 +83,12 @@ struct SettingsSheet: View {
                     )) {
                         ForEach(WritingGuideStyle.allCases) { g in Text(g.labelJa).tag(g) }
                     }
+                    Picker("ページ表示方向", selection: Binding(
+                        get: { store.preferences.pageScrollDirection },
+                        set: { v in store.updatePreferences { $0.pageScrollDirection = v } }
+                    )) {
+                        ForEach(PageScrollDirection.allCases) { d in Text(d.labelJa).tag(d) }
+                    }
                     Toggle(store.tr("dark_mode"), isOn: Binding(
                         get: { store.preferences.darkMode },
                         set: { v in store.updatePreferences { $0.darkMode = v } }
@@ -93,15 +99,26 @@ struct SettingsSheet: View {
                     ))
                 }
 
-                // 2b. Tool Order Customization
-                Section("ツールバーの順番") {
+                // 2b. Tool Order & Visibility Customization
+                Section("ツールバーの表示・順番") {
                     let order = store.preferences.normalizedToolOrder()
                     ForEach(Array(order.enumerated()), id: \.element.id) { idx, tool in
+                        let isHidden = store.preferences.hiddenTools.contains(tool.rawValue) && tool != .PEN
                         HStack {
+                            Button {
+                                store.toggleToolVisibility(tool)
+                            } label: {
+                                Image(systemName: isHidden ? "eye.slash" : "eye")
+                                    .foregroundStyle(isHidden ? Color.secondary : Color.accentColor)
+                                    .frame(width: 22)
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(tool == .PEN)
                             Image(systemName: tool.sfSymbol)
                                 .frame(width: 22)
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(isHidden ? Color.secondary : Color.accentColor)
                             Text(store.tr("tool_\(tool.rawValue)"))
+                                .foregroundStyle(isHidden ? .secondary : .primary)
                             Spacer()
                             Button {
                                 store.moveToolOrder(from: idx, to: idx - 1)
@@ -119,7 +136,7 @@ struct SettingsSheet: View {
                             .disabled(idx == order.count - 1)
                         }
                     }
-                    Button("ツールの順番を初期化") {
+                    Button("ツールバー設定を初期化") {
                         store.resetToolOrder()
                     }
                 }

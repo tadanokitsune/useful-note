@@ -2397,11 +2397,29 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.savePreferences(updated) }
     }
 
-    fun resetToolOrder() {
-        val updated = _uiState.value.preferences.copy(toolOrder = ActiveTool.entries)
+    fun toggleToolVisibility(tool: ActiveTool) {
+        if (tool == ActiveTool.PEN) return
+        val cur = _uiState.value.preferences.hiddenTools.toMutableSet()
+        if (!cur.add(tool)) cur.remove(tool)
+        val updated = _uiState.value.preferences.copy(hiddenTools = cur)
         _uiState.update { it.copy(preferences = updated) }
         viewModelScope.launch { repository.savePreferences(updated) }
-        showBanner("ツールの順番を初期設定に戻しました")
+    }
+
+    fun setPageScrollDirection(direction: com.usefulnote.app.model.PageScrollDirection) {
+        val updated = _uiState.value.preferences.copy(pageScrollDirection = direction)
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
+    fun resetToolOrder() {
+        val updated = _uiState.value.preferences.copy(
+            toolOrder = ActiveTool.entries,
+            hiddenTools = emptySet()
+        )
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+        showBanner("ツールバー設定を初期設定に戻しました")
     }
 
     // ---- Cloud Sync (Google Drive / OneDrive / SAF / future Web & iCloud) ----

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,6 +74,7 @@ import com.usefulnote.app.model.ActiveTool
 import com.usefulnote.app.model.AppPreferences
 import com.usefulnote.app.model.CloudSyncProvider
 import com.usefulnote.app.model.InputMode
+import com.usefulnote.app.model.PageScrollDirection
 import com.usefulnote.app.model.PaperBackgroundColor
 import com.usefulnote.app.model.PaperSize
 import com.usefulnote.app.model.PaperTemplate
@@ -97,12 +99,14 @@ fun GlobalSettingsDialog(
     onSelectAppLanguage: (com.usefulnote.app.model.AppLanguage) -> Unit = {},
     onToggleDarkMode: () -> Unit,
     onToggleBottomToolbar: () -> Unit,
+    onSelectPageScrollDirection: (PageScrollDirection) -> Unit = {},
     onSelectInputMode: (InputMode) -> Unit,
     onSelectStabilizationLevel: (StabilizationLevel) -> Unit,
     onToggleHoldToSnap: (Boolean) -> Unit,
     onChangeHoldToSnapDelay: (Long) -> Unit,
     onUpdateDefaultPaper: (PaperSize, PaperTemplate, PaperBackgroundColor) -> Unit,
     onMoveToolInOrder: (Int, Int) -> Unit,
+    onToggleToolVisibility: (ActiveTool) -> Unit = {},
     onResetToolOrder: () -> Unit,
     onSelectCloudProvider: (CloudSyncProvider) -> Unit,
     onPickCloudFolder: () -> Unit,
@@ -167,6 +171,7 @@ fun GlobalSettingsDialog(
                             onSelectAppLanguage = onSelectAppLanguage,
                             onToggleDarkMode = onToggleDarkMode,
                             onToggleBottomToolbar = onToggleBottomToolbar,
+                            onSelectPageScrollDirection = onSelectPageScrollDirection,
                             onSelectInputMode = onSelectInputMode,
                             onSelectStabilizationLevel = onSelectStabilizationLevel,
                             onToggleHoldToSnap = onToggleHoldToSnap,
@@ -175,7 +180,9 @@ fun GlobalSettingsDialog(
                         )
                         1 -> ToolOrderSettingsTab(
                             toolOrder = preferences.normalizedToolOrder(),
+                            hiddenTools = preferences.hiddenTools,
                             onMoveToolInOrder = onMoveToolInOrder,
+                            onToggleToolVisibility = onToggleToolVisibility,
                             onResetToolOrder = onResetToolOrder
                         )
                         2 -> CloudSyncSettingsTab(
@@ -217,6 +224,7 @@ private fun GeneralSettingsTab(
     onSelectAppLanguage: (com.usefulnote.app.model.AppLanguage) -> Unit = {},
     onToggleDarkMode: () -> Unit,
     onToggleBottomToolbar: () -> Unit,
+    onSelectPageScrollDirection: (PageScrollDirection) -> Unit = {},
     onSelectInputMode: (InputMode) -> Unit,
     onSelectStabilizationLevel: (StabilizationLevel) -> Unit,
     onToggleHoldToSnap: (Boolean) -> Unit,
@@ -254,6 +262,16 @@ private fun GeneralSettingsTab(
         checked = preferences.bottomToolbarMode,
         onCheckedChange = { onToggleBottomToolbar() }
     )
+    Text("ページ表示方向", style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PageScrollDirection.entries.forEach { dir ->
+            FilterChip(
+                selected = preferences.pageScrollDirection == dir,
+                onClick = { onSelectPageScrollDirection(dir) },
+                label = { Text(dir.labelJa) }
+            )
+        }
+    }
 
     HorizontalDivider()
 
@@ -362,7 +380,9 @@ private fun GeneralSettingsTab(
 @Composable
 private fun ToolOrderSettingsTab(
     toolOrder: List<ActiveTool>,
+    hiddenTools: Set<ActiveTool> = emptySet(),
     onMoveToolInOrder: (Int, Int) -> Unit,
+    onToggleToolVisibility: (ActiveTool) -> Unit = {},
     onResetToolOrder: () -> Unit
 ) {
     Row(
@@ -370,44 +390,69 @@ private fun ToolOrderSettingsTab(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("ツールバーの並び順", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        Text("ツールバーの表示・並び順", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
         TextButton(onClick = onResetToolOrder) {
             Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
-            Text("初期順に戻す")
+            Text("初期設定に戻す")
         }
     }
     Text(
-        "よく使うツールを先頭に移動すると、編集画面のツールバー左側に優先表示されます。",
+        "よく使うツールを先頭に移動したり、使わないツールを目のアイコンで非表示にできます。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         toolOrder.forEachIndexed { index, tool ->
+            val isHidden = tool in hiddenTools && tool != ActiveTool.PEN
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isHidden) 0.3f else 0.6f),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        IconButton(
+                            onClick = { onToggleToolVisibility(tool) },
+                            enabled = tool != ActiveTool.PEN,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                if (isHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (isHidden) "表示する" else "非表示にする",
+                                tint = if (isHidden) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         Text(
                             text = "${index + 1}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Icon(toolIconFor(tool), contentDescription = null, modifier = Modifier.size(20.dp))
-                        Text(tool.labelJa, style = MaterialTheme.typography.bodyMedium)
+                        Icon(
+                            toolIconFor(tool),
+                            contentDescription = null,
+                            tint = if (isHidden) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            tool.labelJa,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isHidden) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                            else MaterialTheme.colorScheme.onSurface
+                        )
                     }
                     Row {
                         IconButton(

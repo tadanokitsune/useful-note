@@ -116,6 +116,17 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         rot.delegate = self
         addGestureRecognizer(rot)
 
+        // 2-finger tap -> Undo, 3-finger tap -> Redo
+        let twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTapUndo(_:)))
+        twoFingerTap.numberOfTouchesRequired = 2
+        twoFingerTap.delegate = self
+        addGestureRecognizer(twoFingerTap)
+
+        let threeFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleThreeFingerTapRedo(_:)))
+        threeFingerTap.numberOfTouchesRequired = 3
+        threeFingerTap.delegate = self
+        addGestureRecognizer(threeFingerTap)
+
         // Apple Pencil hover tracking (for Apple Pencil Pro Squeeze palette position)
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(handlePencilHover(_:)))
         addGestureRecognizer(hover)
@@ -127,6 +138,30 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     }
 
     private var lastHoverViewPoint: CGPoint?
+    private var cachedStaticImage: UIImage?
+    private var cachedStaticKey: String = ""
+
+    @objc private func handleTwoFingerTapUndo(_ g: UITapGestureRecognizer) {
+        guard g.state == .ended else { return }
+        cancelActiveStroke()
+        Task { @MainActor [weak self] in
+            guard let store = self?.store, store.canUndo else { return }
+            store.undo()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            store.showBanner("1つ戻しました")
+        }
+    }
+
+    @objc private func handleThreeFingerTapRedo(_ g: UITapGestureRecognizer) {
+        guard g.state == .ended else { return }
+        cancelActiveStroke()
+        Task { @MainActor [weak self] in
+            guard let store = self?.store, store.canRedo else { return }
+            store.redo()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            store.showBanner("1つ進めました")
+        }
+    }
 
     @objc private func handlePencilHover(_ g: UIHoverGestureRecognizer) {
         if g.state == .began || g.state == .changed {
@@ -1213,29 +1248,96 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext(), let store = store, let nb = store.currentNotebook, let page = activePage else { return }
 
-        ctx.saveGState()
-        ctx.translateBy(x: panOffset.x, y: panOffset.y)
-        ctx.scaleBy(x: viewScale, y: viewScale)
+        // Publish latest view-space rect for nearby Lasso Action Bar
+        if !readOnlyOverride && !store.selection.isEmpty, let sb = store.selection.bounds?.cgRect {
+            let vr = CGRect(
+                x: sb.origin.x * viewScale + panOffset.x,
+                y: sb.origin.y * viewScale + panOffset.y,
+                width: sb.width * viewScale,
+                height: sb.height * viewScale
+            )
+            if store.lassoSelectionViewRect != vr {
+                Task { @MainActor [weak self] in
+                    self?.store?.lassoSelectionViewRect = vr
+                }
+            }
+        } else if !readOnlyOverride && store.lassoSelectionViewRect != nil {
+            Task { @MainActor [weak self] in
+                self?.store?.lassoSelectionViewRect = nil
+            }
+        }
 
-        // Subtle paper shadow
-        let pageRect = CGRect(x: 0, y: 0, width: page.widthPt, height: page.heightPt)
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: 4), blur: 14, color: UIColor(white: 0, alpha: 0.16).cgColor)
-        ctx.setFillColor(UIColor.white.cgColor)
-        ctx.fill(pageRect)
-        ctx.restoreGState()
+        let isInteractiveMutation = isMovingSelection || isScalingSelection || isScalingXOnly || isScalingYOnly || isRotatingSelection || isDraggingTextBox || draggingVertexIdx >= 0
+        let canUseStaticCache = !isInteractiveMutation && bounds.width > 10 && bounds.height > 10
+        let staticKey = "\(nb.id)|\(page.id)|\(page.widthPt)|\(page.heightPt)|\(page.template.rawValue)|\(page.backgroundColor.rawValue)|\(page.strokes.count)|\(page.strokes.last?.id ?? "")|\(page.images.count)|\(page.textBoxes.count)|\(page.maskTapes.count)|\(page.maskTapes.filter(\.isRevealed).count)|\(Int(panOffset.x * 10))|\(Int(panOffset.y * 10))|\(Int(viewScale * 1000))|\(Int(bounds.width))|\(Int(bounds.height))|\(store.selection.isEmpty)|\(store.selection.strokeIds.count)|\(store.selectedTextBoxId ?? "")"
 
-        let pdfPage = store.repository.loadPdfPage(notebookId: nb.id, page: page)
-        PageRenderer.drawPage(
-            in: ctx,
-            page: page,
-            pdfPage: pdfPage,
-            imageProvider: { store.repository.loadImage(notebookId: nb.id, fileName: $0) },
-            includePaperBackground: true,
-            includeMaskTapes: true,
-            activeStroke: activeStroke,
-            selection: readOnlyOverride ? nil : store.selection
-        )
+        if canUseStaticCache {
+            if cachedStaticImage == nil || cachedStaticKey != staticKey {
+                let fmt = UIGraphicsImageRendererFormat()
+                fmt.scale = min(2.0, UIScreen.main.scale)
+                fmt.opaque = false
+                let renderer = UIGraphicsImageRenderer(size: bounds.size, format: fmt)
+                cachedStaticImage = renderer.image { rCtx in
+                    let bctx = rCtx.cgContext
+                    bctx.saveGState()
+                    bctx.translateBy(x: panOffset.x, y: panOffset.y)
+                    bctx.scaleBy(x: viewScale, y: viewScale)
+
+                    let pageRect = CGRect(x: 0, y: 0, width: page.widthPt, height: page.heightPt)
+                    bctx.saveGState()
+                    bctx.setShadow(offset: CGSize(width: 0, height: 4), blur: 14, color: UIColor(white: 0, alpha: 0.16).cgColor)
+                    bctx.setFillColor(UIColor.white.cgColor)
+                    bctx.fill(pageRect)
+                    bctx.restoreGState()
+
+                    let pdfPage = store.repository.loadPdfPage(notebookId: nb.id, page: page)
+                    PageRenderer.drawPage(
+                        in: bctx,
+                        page: page,
+                        pdfPage: pdfPage,
+                        imageProvider: { store.repository.loadImage(notebookId: nb.id, fileName: $0) },
+                        includePaperBackground: true,
+                        includeMaskTapes: true,
+                        activeStroke: nil,
+                        selection: readOnlyOverride ? nil : store.selection
+                    )
+                    bctx.restoreGState()
+                }
+                cachedStaticKey = staticKey
+            }
+            cachedStaticImage?.draw(in: bounds)
+
+            ctx.saveGState()
+            ctx.translateBy(x: panOffset.x, y: panOffset.y)
+            ctx.scaleBy(x: viewScale, y: viewScale)
+            if let active = activeStroke {
+                PageRenderer.drawStroke(in: ctx, stroke: active)
+            }
+        } else {
+            cachedStaticImage = nil
+            ctx.saveGState()
+            ctx.translateBy(x: panOffset.x, y: panOffset.y)
+            ctx.scaleBy(x: viewScale, y: viewScale)
+
+            let pageRect = CGRect(x: 0, y: 0, width: page.widthPt, height: page.heightPt)
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: 4), blur: 14, color: UIColor(white: 0, alpha: 0.16).cgColor)
+            ctx.setFillColor(UIColor.white.cgColor)
+            ctx.fill(pageRect)
+            ctx.restoreGState()
+
+            let pdfPage = store.repository.loadPdfPage(notebookId: nb.id, page: page)
+            PageRenderer.drawPage(
+                in: ctx,
+                page: page,
+                pdfPage: pdfPage,
+                imageProvider: { store.repository.loadImage(notebookId: nb.id, fileName: $0) },
+                includePaperBackground: true,
+                includeMaskTapes: true,
+                activeStroke: activeStroke,
+                selection: readOnlyOverride ? nil : store.selection
+            )
+        }
 
         // Writing Guide Overlay (文字バランスガイド)
         if !readOnlyOverride && store.preferences.writingGuideStyle != .NONE {
