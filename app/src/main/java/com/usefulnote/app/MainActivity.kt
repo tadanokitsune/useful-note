@@ -178,10 +178,14 @@ class MainActivity : ComponentActivity() {
                         onDownloadAndInstallUpdate = {
                             viewModel.downloadAndInstallUpdate { res ->
                                 when (res) {
-                                    is com.usefulnote.app.data.InstallIntentResult.LaunchInstaller -> startActivity(res.intent)
+                                    is com.usefulnote.app.data.InstallIntentResult.LaunchInstaller -> {
+                                        runCatching { startActivity(res.intent) }.onFailure { err ->
+                                            viewModel.showBanner("インストーラ起動失敗: ${err.localizedMessage ?: "ブラウザから更新してください"}")
+                                        }
+                                    }
                                     is com.usefulnote.app.data.InstallIntentResult.RequestInstallPermission -> {
                                         viewModel.showBanner("「この提供元のアプリを許可」をONにして戻ってから、もう一度更新をタップしてください")
-                                        startActivity(res.intent)
+                                        runCatching { startActivity(res.intent) }
                                     }
                                     is com.usefulnote.app.data.InstallIntentResult.Error -> viewModel.showBanner(res.message)
                                 }
@@ -416,10 +420,14 @@ class MainActivity : ComponentActivity() {
                         onDownloadAndInstallUpdate = {
                             viewModel.downloadAndInstallUpdate { res ->
                                 when (res) {
-                                    is com.usefulnote.app.data.InstallIntentResult.LaunchInstaller -> startActivity(res.intent)
+                                    is com.usefulnote.app.data.InstallIntentResult.LaunchInstaller -> {
+                                        runCatching { startActivity(res.intent) }.onFailure { err ->
+                                            viewModel.showBanner("インストーラ起動失敗: ${err.localizedMessage ?: "ブラウザから更新してください"}")
+                                        }
+                                    }
                                     is com.usefulnote.app.data.InstallIntentResult.RequestInstallPermission -> {
                                         viewModel.showBanner("「この提供元のアプリを許可」をONにして戻ってから、もう一度更新をタップしてください")
-                                        startActivity(res.intent)
+                                        runCatching { startActivity(res.intent) }
                                     }
                                     is com.usefulnote.app.data.InstallIntentResult.Error -> viewModel.showBanner(res.message)
                                 }

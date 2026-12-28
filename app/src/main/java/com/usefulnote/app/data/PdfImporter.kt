@@ -216,98 +216,141 @@ class PdfImporter(
     private suspend fun importPptxAsNotebook(uri: Uri, displayName: String): Notebook? = withContext(Dispatchers.IO) {
         runCatching {
             val notebookId = UUID.randomUUID().toString()
+            val pdfFileName = "source.pdf"
+            val destPdf = repository.pdfFile(notebookId, pdfFileName)
             val entries = readZipEntries(uri)
             val slideKeys = entries.keys
                 .filter { Regex("^ppt/slides/slide\\d+\\.xml$", RegexOption.IGNORE_CASE).matches(it) }
                 .sortedBy { Regex("slide(\\d+)\\.xml", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.toIntOrNull() ?: 0 }
 
-            val slideW = 792f
-            val slideH = 446f
+            val slideW = 792
+            val slideH = 446
+            val pdfDoc = android.graphics.pdf.PdfDocument()
             val pages = mutableListOf<PageData>()
 
-            for (slideKey in slideKeys) {
-                val xmlBytes = entries[slideKey] ?: continue
-                val paragraphs = extractXmlParagraphs(xmlBytes, pTag = "p", tTag = "t")
+            val titlePaint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#0F172A")
+                textSize = 23f
+                isFakeBoldText = true
+            }
+            val bodyPaint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#334155")
+                textSize = 14f
+            }
+            val footerPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#94A3B8")
+                textSize = 10f
+            }
+            val barPaint = android.graphics.Paint().apply { color = Color.parseColor("#2563EB") }
+            val dividerPaint = android.graphics.Paint().apply {
+                color = Color.parseColor("#E2E8F0")
+                strokeWidth = 1f
+            }
 
-                // Extract slide images via _rels
-                val slideFile = slideKey.substringAfterLast('/')
-                val relsBytes = entries["ppt/slides/_rels/$slideFile.rels"]
-                val images = mutableListOf<com.usefulnote.app.model.PastedImage>()
-                if (relsBytes != null) {
-                    val targets = extractImageRelTargets(relsBytes)
-                    targets.take(4).forEachIndexed { idx, target ->
-                        val normalized = target.replace(Regex("^(\\.\\./)+"), "ppt/")
-                        val mediaBytes = entries[normalized] ?: entries["ppt/media/${target.substringAfterLast('/')}"] ?: return@forEachIndexed
-                        val ext = normalized.substringAfterLast('.', "png").lowercase()
-                        if (ext !in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")) return@forEachIndexed
-                        val fn = "pptx_img_${UUID.randomUUID()}.$ext"
-                        val dest = repository.assetFile(notebookId, fn)
-                        dest.writeBytes(mediaBytes)
-                        val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        android.graphics.BitmapFactory.decodeFile(dest.absolutePath, opts)
-                        val bw = opts.outWidth.coerceAtLeast(1).toFloat()
-                        val bh = opts.outHeight.coerceAtLeast(1).toFloat()
-                        val maxW = if (paragraphs.isNotEmpty()) slideW * 0.42f else slideW * 0.78f
-                        val maxH = slideH * 0.65f
-                        val sc = minOf(maxW / bw, maxH / bh)
-                        val w = bw * sc
-                        val h = bh * sc
-                        images.add(
-                            com.usefulnote.app.model.PastedImage(
-                                fileName = fn,
-                                x = if (paragraphs.isNotEmpty()) slideW - w - 28f else (slideW - w) * 0.5f,
-                                y = 70f + idx * 24f,
-                                width = w,
-                                height = h,
-                                zIndex = idx
-                            )
-                        )
+            try {
+                for ((sIdx, slideKey) in slideKeys.withIndex()) {
+                    val xmlBytes = entries[slideKey] ?: continue
+                    val paragraphs = extractXmlParagraphs(xmlBytes, pTag = "p", tTag = "t")
+
+                    val slideFile = slideKey.substringAfterLast('/')
+                    val relsBytes = entries["ppt/slides/_rels/$slideFile.rels"]
+                    val bitmaps = mutableListOf<Bitmap>()
+                    if (relsBytes != null) {
+                        for (target in extractImageRelTargets(relsBytes).take(4)) {
+                            val normalized = target.replace(Regex("^(\\.\\./)+"), "ppt/")
+                            val mediaBytes = entries[normalized] ?: entries["ppt/media/${target.substringAfterLast('/')}"] ?: continue
+                            val bmp = android.graphics.BitmapFactory.decodeByteArray(mediaBytes, 0, mediaBytes.size)
+                            if (bmp != null) bitmaps.add(bmp)
+                        }
                     }
-                }
 
-                val textBoxes = mutableListOf<com.usefulnote.app.model.TextBoxItem>()
-                var curY = 36f
-                val textMaxW = if (images.isNotEmpty()) slideW * 0.50f else slideW - 72f
-                paragraphs.forEachIndexed { idx, para ->
-                    if (curY > slideH - 36f) return@forEachIndexed
-                    val isHeading = idx == 0
-                    val fontSize = if (isHeading) 22f else 14f
-                    val wrapped = wrapSimpleText(para, textMaxW, fontSize)
-                    textBoxes.add(
-                        com.usefulnote.app.model.TextBoxItem(
-                            text = wrapped,
-                            x = 36f,
-                            y = curY,
-                            width = textMaxW,
-                            fontSizePt = fontSize,
-                            colorArgb = if (isHeading) 0xFF0F172A.toInt() else 0xFF334155.toInt(),
-                            zIndex = 10 + idx
+                    val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(slideW, slideH, sIdx + 1).create()
+                    val pdfPage = pdfDoc.startPage(pageInfo)
+                    val canvas = pdfPage.canvas
+                    canvas.drawColor(Color.WHITE)
+                    canvas.drawRect(0f, 0f, slideW.toFloat(), 6f, barPaint)
+
+                    if (bitmaps.isNotEmpty()) {
+                        val maxW = if (paragraphs.isNotEmpty()) slideW * 0.42f else slideW * 0.80f
+                        val maxH = slideH * 0.68f
+                        bitmaps.forEachIndexed { idx, bmp ->
+                            val sc = minOf(maxW / bmp.width.coerceAtLeast(1), maxH / bmp.height.coerceAtLeast(1))
+                            val w = bmp.width * sc
+                            val h = bmp.height * sc
+                            val x = if (paragraphs.isNotEmpty()) slideW - w - 32f else (slideW - w) * 0.5f
+                            val y = 70f + idx * 24f
+                            canvas.drawBitmap(bmp, null, android.graphics.RectF(x, y, x + w, y + h), null)
+                            bmp.recycle()
+                        }
+                    }
+
+                    var curY = 40f
+                    val textMaxW = (if (bitmaps.isNotEmpty()) slideW * 0.50f else slideW - 80f).toInt().coerceAtLeast(120)
+                    paragraphs.forEachIndexed { idx, para ->
+                        if (curY > slideH - 36f) return@forEachIndexed
+                        val isHeading = idx == 0
+                        val tp = if (isHeading) titlePaint else bodyPaint
+                        val display = if (isHeading) para else "• $para"
+                        val layout = android.text.StaticLayout.Builder
+                            .obtain(display, 0, display.length, tp, textMaxW)
+                            .setLineSpacing(4f, 1.15f)
+                            .build()
+                        if (curY + layout.height <= slideH - 28f || idx == 0) {
+                            canvas.save()
+                            canvas.translate(40f, curY)
+                            layout.draw(canvas)
+                            canvas.restore()
+                            curY += layout.height
+                            if (isHeading) {
+                                canvas.drawLine(40f, curY + 6f, 40f + textMaxW, curY + 6f, dividerPaint)
+                                curY += 18f
+                            } else {
+                                curY += 8f
+                            }
+                        }
+                    }
+
+                    canvas.drawText("${sIdx + 1} / ${slideKeys.size}", slideW - 56f, slideH - 16f, footerPaint)
+                    pdfDoc.finishPage(pdfPage)
+
+                    pages.add(
+                        PageData(
+                            widthPt = slideW.toFloat(),
+                            heightPt = slideH.toFloat(),
+                            template = PaperTemplate.BLANK,
+                            backgroundColor = PaperBackgroundColor.WHITE,
+                            pdfFileName = pdfFileName,
+                            pdfPageIndex = sIdx,
+                            recognizedText = paragraphs.joinToString("\n")
                         )
                     )
-                    val lines = wrapped.count { it == '\n' } + 1
-                    curY += lines * (fontSize * 1.45f) + if (isHeading) 16f else 8f
                 }
 
-                pages.add(
-                    PageData(
-                        widthPt = slideW,
-                        heightPt = slideH,
-                        template = PaperTemplate.BLANK,
-                        backgroundColor = PaperBackgroundColor.WHITE,
-                        images = images,
-                        textBoxes = textBoxes,
-                        recognizedText = paragraphs.joinToString("\n")
+                if (pages.isEmpty()) {
+                    val pi = android.graphics.pdf.PdfDocument.PageInfo.Builder(slideW, slideH, 1).create()
+                    val pg = pdfDoc.startPage(pi)
+                    pg.canvas.drawColor(Color.WHITE)
+                    pdfDoc.finishPage(pg)
+                    pages.add(
+                        PageData(
+                            widthPt = slideW.toFloat(),
+                            heightPt = slideH.toFloat(),
+                            template = PaperTemplate.BLANK,
+                            pdfFileName = pdfFileName,
+                            pdfPageIndex = 0
+                        )
                     )
-                )
+                }
+                FileOutputStream(destPdf).use { out -> pdfDoc.writeTo(out) }
+            } finally {
+                pdfDoc.close()
             }
 
-            if (pages.isEmpty()) {
-                pages.add(PageData(widthPt = slideW, heightPt = slideH, template = PaperTemplate.BLANK))
-            }
             val title = displayName.substringBeforeLast('.').ifBlank { "スライドノート" }
             val nb = Notebook(
                 id = notebookId,
                 title = title,
+                isPdfNotebook = true,
                 defaultOrientation = com.usefulnote.app.model.PaperOrientation.LANDSCAPE,
                 defaultTemplate = PaperTemplate.BLANK,
                 defaultBackgroundColor = PaperBackgroundColor.WHITE,
@@ -321,99 +364,116 @@ class PdfImporter(
     private suspend fun importDocxAsNotebook(uri: Uri, displayName: String): Notebook? = withContext(Dispatchers.IO) {
         runCatching {
             val notebookId = UUID.randomUUID().toString()
+            val pdfFileName = "source.pdf"
+            val destPdf = repository.pdfFile(notebookId, pdfFileName)
             val entries = readZipEntries(uri)
             val docBytes = entries["word/document.xml"] ?: return@withContext null
             val paragraphs = extractXmlParagraphs(docBytes, pTag = "p", tTag = "t")
 
-            val pageW = 595f
-            val pageH = 842f
-            val marginX = 48f
-            val marginTop = 52f
-            val marginBottom = 52f
-            val contentW = pageW - marginX * 2f
+            val pageW = 595
+            val pageH = 842
+            val marginX = 50f
+            val marginTop = 54f
+            val marginBottom = 54f
+            val contentW = (pageW - marginX * 2f).toInt()
 
+            val headingPaint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#0F172A")
+                textSize = 17f
+                isFakeBoldText = true
+            }
+            val bodyPaint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#1E293B")
+                textSize = 11.5f
+            }
+            val footerPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#94A3B8")
+                textSize = 9.5f
+            }
+
+            val pdfDoc = android.graphics.pdf.PdfDocument()
             val pages = mutableListOf<PageData>()
-            val curBoxes = mutableListOf<com.usefulnote.app.model.TextBoxItem>()
-            val curText = mutableListOf<String>()
+            var pageIdx = 0
+            var curPdfPage = pdfDoc.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(pageW, pageH, 1).create())
+            curPdfPage.canvas.drawColor(Color.WHITE)
             var curY = marginTop
+            val curText = mutableListOf<String>()
 
-            fun flush() {
+            fun finishCurrentAndStartNext(startNext: Boolean) {
+                curPdfPage.canvas.drawText("${pageIdx + 1}", pageW * 0.5f - 4f, pageH - 24f, footerPaint)
+                pdfDoc.finishPage(curPdfPage)
                 pages.add(
                     PageData(
-                        widthPt = pageW,
-                        heightPt = pageH,
+                        widthPt = pageW.toFloat(),
+                        heightPt = pageH.toFloat(),
                         template = PaperTemplate.BLANK,
                         backgroundColor = PaperBackgroundColor.WHITE,
-                        textBoxes = curBoxes.toList(),
+                        pdfFileName = pdfFileName,
+                        pdfPageIndex = pageIdx,
                         recognizedText = curText.joinToString("\n")
                     )
                 )
-                curBoxes.clear()
                 curText.clear()
-                curY = marginTop
-            }
-
-            paragraphs.forEachIndexed { idx, para ->
-                val isHeading = idx == 0 && para.length < 60
-                val fontSize = if (isHeading) 18f else 13f
-                val wrapped = wrapSimpleText(para, contentW, fontSize)
-                val blockH = (wrapped.count { it == '\n' } + 1) * (fontSize * 1.48f) + if (isHeading) 14f else 8f
-                if (curY + blockH > pageH - marginBottom && curBoxes.isNotEmpty()) {
-                    flush()
-                }
-                curBoxes.add(
-                    com.usefulnote.app.model.TextBoxItem(
-                        text = wrapped,
-                        x = marginX,
-                        y = curY,
-                        width = contentW,
-                        fontSizePt = fontSize,
-                        colorArgb = if (isHeading) 0xFF0F172A.toInt() else 0xFF1E293B.toInt(),
-                        zIndex = 10 + idx
+                pageIdx++
+                if (startNext) {
+                    curPdfPage = pdfDoc.startPage(
+                        android.graphics.pdf.PdfDocument.PageInfo.Builder(pageW, pageH, pageIdx + 1).create()
                     )
-                )
-                curText.add(para)
-                curY += blockH
+                    curPdfPage.canvas.drawColor(Color.WHITE)
+                    curY = marginTop
+                }
             }
-            if (curBoxes.isNotEmpty() || pages.isEmpty()) flush()
 
-            // Append embedded images from word/media/*
-            val mediaKeys = entries.keys.filter {
-                Regex("^word/media/.+\\.(png|jpe?g|webp|gif|bmp)$", RegexOption.IGNORE_CASE).matches(it)
-            }.take(12)
-            if (mediaKeys.isNotEmpty()) {
-                var imgY = marginTop
-                val batch = mutableListOf<com.usefulnote.app.model.PastedImage>()
+            try {
+                paragraphs.forEachIndexed { idx, para ->
+                    val isHeading = idx == 0 && para.length < 60
+                    val tp = if (isHeading) headingPaint else bodyPaint
+                    val layout = android.text.StaticLayout.Builder
+                        .obtain(para, 0, para.length, tp, contentW)
+                        .setLineSpacing(3.5f, 1.25f)
+                        .build()
+                    val blockH = layout.height.toFloat() + if (isHeading) 14f else 8f
+                    if (curY + layout.height > pageH - marginBottom && curY > marginTop + 5f) {
+                        finishCurrentAndStartNext(true)
+                    }
+                    curPdfPage.canvas.save()
+                    curPdfPage.canvas.translate(marginX, curY)
+                    layout.draw(curPdfPage.canvas)
+                    curPdfPage.canvas.restore()
+                    curText.add(para)
+                    curY += blockH
+                }
+
+                // Draw embedded images cleanly into the PDF pages
+                val mediaKeys = entries.keys.filter {
+                    Regex("^word/media/.+\\.(png|jpe?g|webp|gif|bmp)$", RegexOption.IGNORE_CASE).matches(it)
+                }.take(12)
                 for (mk in mediaKeys) {
                     val bytes = entries[mk] ?: continue
-                    val ext = mk.substringAfterLast('.', "png").lowercase()
-                    val fn = "docx_img_${UUID.randomUUID()}.$ext"
-                    val dest = repository.assetFile(notebookId, fn)
-                    dest.writeBytes(bytes)
-                    val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    android.graphics.BitmapFactory.decodeFile(dest.absolutePath, opts)
-                    val bw = opts.outWidth.coerceAtLeast(1).toFloat()
-                    val bh = opts.outHeight.coerceAtLeast(1).toFloat()
-                    val sc = minOf(contentW / bw, 300f / bh)
-                    val w = bw * sc
-                    val h = bh * sc
-                    if (imgY + h > pageH - marginBottom && batch.isNotEmpty()) {
-                        pages.add(PageData(widthPt = pageW, heightPt = pageH, template = PaperTemplate.BLANK, images = batch.toList()))
-                        batch.clear()
-                        imgY = marginTop
+                    val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+                    val sc = minOf(contentW.toFloat() / bmp.width.coerceAtLeast(1), 320f / bmp.height.coerceAtLeast(1))
+                    val w = bmp.width * sc
+                    val h = bmp.height * sc
+                    if (curY + h > pageH - marginBottom && curY > marginTop + 5f) {
+                        finishCurrentAndStartNext(true)
                     }
-                    batch.add(com.usefulnote.app.model.PastedImage(fileName = fn, x = (pageW - w) * 0.5f, y = imgY, width = w, height = h, zIndex = batch.size))
-                    imgY += h + 20f
+                    val left = (pageW - w) * 0.5f
+                    curPdfPage.canvas.drawBitmap(bmp, null, android.graphics.RectF(left, curY, left + w, curY + h), null)
+                    bmp.recycle()
+                    curY += h + 18f
                 }
-                if (batch.isNotEmpty()) {
-                    pages.add(PageData(widthPt = pageW, heightPt = pageH, template = PaperTemplate.BLANK, images = batch.toList()))
-                }
+
+                finishCurrentAndStartNext(false)
+                FileOutputStream(destPdf).use { out -> pdfDoc.writeTo(out) }
+            } finally {
+                pdfDoc.close()
             }
 
             val title = displayName.substringBeforeLast('.').ifBlank { "ドキュメント" }
             val nb = Notebook(
                 id = notebookId,
                 title = title,
+                isPdfNotebook = true,
                 defaultTemplate = PaperTemplate.BLANK,
                 defaultBackgroundColor = PaperBackgroundColor.WHITE,
                 pages = pages

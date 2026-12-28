@@ -221,17 +221,11 @@ fun HomeScreen(
                     }
                 },
                 actions = {
-                    FilledTonalButton(
-                        onClick = onImportPdfClick,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
+                    IconButton(onClick = onImportPdfClick) {
                         Icon(
-                            androidx.compose.material.icons.Icons.Default.Upload,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            Icons.Default.Upload,
+                            contentDescription = com.usefulnote.app.ui.theme.tr("import_pdf")
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text(com.usefulnote.app.ui.theme.tr("import_pdf"), style = MaterialTheme.typography.labelMedium)
                     }
                     IconButton(
                         onClick = {
@@ -555,18 +549,80 @@ fun HomeScreen(
 
     if (showNewFolderDialog) {
         var newFolderName by remember { mutableStateOf("") }
+        var selectedColor by remember { mutableStateOf(FOLDER_COLOR_OPTIONS.first().argb) }
+        val previewPalette = remember(selectedColor) {
+            FOLDER_COLOR_OPTIONS.firstOrNull { it.argb == selectedColor } ?: FOLDER_COLOR_OPTIONS.first()
+        }
         AlertDialog(
             onDismissRequest = { showNewFolderDialog = false },
-            title = { Text("新規フォルダを作成") },
+            title = { Text(com.usefulnote.app.ui.theme.tr("add_folder")) },
             text = {
-                OutlinedTextField(
-                    value = newFolderName,
-                    onValueChange = { newFolderName = it },
-                    label = { Text("フォルダ名") },
-                    placeholder = { Text("例: 数学、資格勉強、PDF資料") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        androidx.compose.foundation.Canvas(
+                            modifier = Modifier.size(width = 76.dp, height = 64.dp)
+                        ) {
+                            val w = size.width
+                            val h = size.height
+                            val tabH = h * 0.16f
+                            drawRoundRect(
+                                color = previewPalette.bottomColor,
+                                topLeft = androidx.compose.ui.geometry.Offset(0f, 0f),
+                                size = androidx.compose.ui.geometry.Size(w * 0.44f, tabH * 1.8f),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(14f, 14f)
+                            )
+                            drawRoundRect(
+                                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    colors = listOf(previewPalette.topColor, previewPalette.bottomColor)
+                                ),
+                                topLeft = androidx.compose.ui.geometry.Offset(0f, tabH * 0.85f),
+                                size = androidx.compose.ui.geometry.Size(w, h - tabH * 0.85f),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(18f, 18f)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = newFolderName,
+                        onValueChange = { newFolderName = it },
+                        label = { Text(com.usefulnote.app.ui.theme.tr("folder")) },
+                        placeholder = { Text("例: 数学、資格勉強、PDF資料") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = com.usefulnote.app.ui.theme.tr("change_folder_color"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FOLDER_COLOR_OPTIONS.forEach { opt ->
+                            val isSel = opt.argb == selectedColor
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .border(
+                                        width = if (isSel) 2.5.dp else 0.dp,
+                                        color = if (isSel) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                        shape = androidx.compose.foundation.shape.CircleShape
+                                    )
+                                    .padding(if (isSel) 3.dp else 0.dp)
+                                    .clickable { selectedColor = opt.argb }
+                            ) {
+                                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawCircle(opt.bottomColor)
+                                }
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Button(
@@ -574,15 +630,18 @@ fun HomeScreen(
                         val trimmed = newFolderName.trim()
                         if (trimmed.isNotEmpty()) {
                             onAddFolder(trimmed)
+                            onSetFolderColor(trimmed, selectedColor)
                             selectedFilter = trimmed
                         }
                         showNewFolderDialog = false
                     },
                     enabled = newFolderName.isNotBlank()
-                ) { Text("作成") }
+                ) { Text(com.usefulnote.app.ui.theme.tr("create")) }
             },
             dismissButton = {
-                TextButton(onClick = { showNewFolderDialog = false }) { Text("キャンセル") }
+                TextButton(onClick = { showNewFolderDialog = false }) {
+                    Text(com.usefulnote.app.ui.theme.tr("cancel"))
+                }
             }
         )
     }

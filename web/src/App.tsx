@@ -142,6 +142,9 @@ export default function App() {
   const [newFolder, setNewFolder] = useState('');
   const [newHasCover, setNewHasCover] = useState(true);
   const [newCover, setNewCover] = useState<CoverTemplate>('KRAFT_BLUE');
+  const [showNewFolderModal, setShowNewFolderModal] = useState(false);
+  const [newFolderNameInput, setNewFolderNameInput] = useState('');
+  const [newFolderColorArgb, setNewFolderColorArgb] = useState<number>(FOLDER_COLOR_PALETTE[0].argb);
 
   // Editor Tool State
   const [activeTool, setActiveTool] = useState<ActiveTool>('PEN');
@@ -1183,8 +1186,12 @@ export default function App() {
               <button className="btn-secondary" onClick={() => backupInputRef.current?.click()}>
                 <Upload size={15} /> {t('restore')}
               </button>
-              <button className="btn-secondary" onClick={() => pdfInputRef.current?.click()}>
-                <Upload size={15} /> {t('import_pdf')}
+              <button
+                className="icon-btn"
+                onClick={() => pdfInputRef.current?.click()}
+                title={t('import_pdf')}
+              >
+                <Upload size={18} />
               </button>
               <button className="btn-primary" onClick={() => setShowNewNoteModal(true)}>
                 <FilePlus2 size={15} /> {t('new_note')}
@@ -1337,12 +1344,9 @@ export default function App() {
                         className="gn-dropdown-item"
                         onClick={() => {
                           setShowNewMenu(false);
-                          const name = window.prompt(t('new_folder_prompt'));
-                          if (name && name.trim()) {
-                            updatePrefs({
-                              customFolders: Array.from(new Set([...(preferences.customFolders || []), name.trim()])),
-                            });
-                          }
+                          setNewFolderNameInput('');
+                          setNewFolderColorArgb(FOLDER_COLOR_PALETTE[0].argb);
+                          setShowNewFolderModal(true);
                         }}
                       >
                         <FolderPlus size={15} color="#0ea5e9" />
@@ -3368,6 +3372,106 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* New Folder Modal with Color Picker */}
+      {showNewFolderModal && (() => {
+        const selectedSwatch =
+          FOLDER_COLOR_PALETTE.find((fc) => fc.argb === newFolderColorArgb) || FOLDER_COLOR_PALETTE[0];
+        const handleCreateFolder = () => {
+          const trimmed = newFolderNameInput.trim();
+          if (!trimmed) return;
+          updatePrefs({
+            customFolders: Array.from(new Set([...(preferences.customFolders || []), trimmed])),
+            folderColors: { ...(preferences.folderColors || {}), [trimmed]: selectedSwatch.argb },
+          });
+          setShowNewFolderModal(false);
+        };
+        return (
+          <div className="modal-backdrop" onClick={() => setShowNewFolderModal(false)}>
+            <div className="modal-card" style={{ maxWidth: 380 }} onClick={(e) => e.stopPropagation()}>
+              <h3>{t('add_folder')}</h3>
+              <div style={{ display: 'flex', justifyContent: 'center', margin: '12px 0 16px' }}>
+                <div style={{ width: 88, height: 72, position: 'relative' }}>
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '44%',
+                      height: '26%',
+                      borderRadius: '8px 8px 0 0',
+                      background: selectedSwatch.bottomHex,
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      height: '82%',
+                      borderRadius: 12,
+                      background: `linear-gradient(180deg, ${selectedSwatch.topHex} 0%, ${selectedSwatch.bottomHex} 100%)`,
+                      boxShadow: '0 6px 14px rgba(15, 23, 42, 0.14)',
+                    }}
+                  />
+                </div>
+              </div>
+              <div className="form-group">
+                <label>{t('folder')}</label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={newFolderNameInput}
+                  onChange={(e) => setNewFolderNameInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && newFolderNameInput.trim()) handleCreateFolder();
+                  }}
+                  placeholder={t('new_folder_prompt')}
+                />
+              </div>
+              <div className="form-group">
+                <label>{t('change_folder_color')}</label>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', paddingTop: 4 }}>
+                  {FOLDER_COLOR_PALETTE.map((fc) => {
+                    const isSel = fc.argb === selectedSwatch.argb;
+                    return (
+                      <button
+                        key={fc.argb}
+                        type="button"
+                        onClick={() => setNewFolderColorArgb(fc.argb)}
+                        style={{
+                          width: 28,
+                          height: 28,
+                          borderRadius: '50%',
+                          background: fc.bottomHex,
+                          border: isSel ? '3px solid var(--text)' : '2px solid transparent',
+                          boxShadow: isSel ? '0 0 0 2px var(--surface) inset' : 'none',
+                          cursor: 'pointer',
+                          padding: 0,
+                        }}
+                        title={fc.labelJa}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="modal-actions">
+                <button className="btn-secondary" onClick={() => setShowNewFolderModal(false)}>
+                  {t('cancel')}
+                </button>
+                <button
+                  className="btn-primary"
+                  disabled={!newFolderNameInput.trim()}
+                  onClick={handleCreateFolder}
+                >
+                  {t('create')}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Bottom Toolbar when Thumb Mode is ON */}
       {currentNotebook && !isPresentation && preferences.bottomToolbarMode && (

@@ -170,57 +170,54 @@ class AppUpdateManager(private val context: Context) {
             val tmpFile = File(updatesDir, "UsefulNote-update.apk.tmp")
             if (tmpFile.exists()) tmpFile.delete()
 
-            // For private repos with token, hit the GitHub API asset endpoint and follow 302 redirect
-            // WITHOUT forwarding the Authorization header to the signed storage URL.
-            val downloadUrl: String
-            val useAuthOnDirect: Boolean
-            if (trimmedToken.isNotEmpty() && info.apkAssetApiUrl.isNotEmpty()) {
-                val initConn = (URL(info.apkAssetApiUrl).openConnection() as HttpURLConnection).apply {
+            var currentUrl = if (trimmedToken.isNotEmpty() && info.apkAssetApiUrl.isNotEmpty()) {
+                info.apkAssetApiUrl
+            } else {
+                info.apkBrowserUrl.ifBlank { info.apkAssetApiUrl }
+            }
+            require(currentUrl.isNotBlank()) { "APKのダウンロードURLが見つかりません" }
+
+            var sendAuth = trimmedToken.isNotEmpty() && currentUrl == info.apkAssetApiUrl
+            var finalConn: HttpURLConnection? = null
+
+            // Follow up to 6 redirects manually, stripping Authorization when leaving api.github.com
+            for (hop in 0 until 6) {
+                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     instanceFollowRedirects = false
-                    connectTimeout = 15_000
-                    readTimeout = 30_000
-                    setRequestProperty("Accept", "application/octet-stream")
+                    connectTimeout = 20_000
+                    readTimeout = 90_000
                     setRequestProperty("User-Agent", "UsefulNote-Android")
-                    setRequestProperty("Authorization", "Bearer $trimmedToken")
-                }
-                val resp = initConn.responseCode
-                val loc = initConn.getHeaderField("Location")
-                initConn.disconnect()
-                if (resp in 300..399 && !loc.isNullOrBlank()) {
-                    downloadUrl = loc
-                    useAuthOnDirect = false
-                } else if (resp in 200..299) {
-                    downloadUrl = info.apkAssetApiUrl
-                    useAuthOnDirect = true
-                } else {
-                    error("APKダウンロード開始に失敗しました（HTTP $resp）")
-                }
-            } else {
-                downloadUrl = info.apkBrowserUrl.ifBlank { info.apkAssetApiUrl }
-                useAuthOnDirect = false
-            }
-
-            val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                instanceFollowRedirects = true
-                connectTimeout = 15_000
-                readTimeout = 60_000
-                setRequestProperty("User-Agent", "UsefulNote-Android")
-                if (useAuthOnDirect && trimmedToken.isNotEmpty()) {
                     setRequestProperty("Accept", "application/octet-stream")
-                    setRequestProperty("Authorization", "Bearer $trimmedToken")
+                    if (sendAuth && trimmedToken.isNotEmpty()) {
+                        setRequestProperty("Authorization", "Bearer $trimmedToken")
+                    }
                 }
-            }
-
-            try {
                 val code = conn.responseCode
+                if (code in 300..399) {
+                    val loc = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    if (loc.isNullOrBlank()) {
+                        error("リダイレクト先が取得できませんでした（HTTP $code）")
+                    }
+                    val nextUrl = URL(URL(currentUrl), loc).toString()
+                    sendAuth = nextUrl.startsWith("https://api.github.com/") && trimmedToken.isNotEmpty()
+                    currentUrl = nextUrl
+                    continue
+                }
                 if (code !in 200..299) {
+                    conn.disconnect()
                     error("APKのダウンロードに失敗しました（HTTP $code）")
                 }
+                finalConn = conn
+                break
+            }
+
+            val conn = finalConn ?: error("リダイレクト回数が上限を超えました")
+            try {
                 val totalBytes = conn.contentLengthLong
                 var downloaded = 0L
-                val buf = ByteArray(16 * 1024)
+                val buf = ByteArray(32 * 1024)
                 conn.inputStream.use { input ->
                     FileOutputStream(tmpFile).use { output ->
                         while (true) {
@@ -229,24 +226,40 @@ class AppUpdateManager(private val context: Context) {
                             output.write(buf, 0, read)
                             downloaded += read
                             if (totalBytes > 0L) {
-                                onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+                                onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 0.99f))
                             }
                         }
+                        output.flush()
                     }
                 }
             } finally {
                 conn.disconnect()
             }
 
+            // Verify downloaded file is a real APK (ZIP header PK\x03\x04 and > 1MB)
+            val validApk = tmpFile.exists() && tmpFile.length() > 1_000_000L && runCatching {
+                tmpFile.inputStream().use { ins ->
+                    val hdr = ByteArray(4)
+                    ins.read(hdr) == 4 && hdr[0] == 0x50.toByte() && hdr[1] == 0x4B.toByte()
+                }
+            }.getOrDefault(false)
+            if (!validApk) {
+                tmpFile.delete()
+                error("ダウンロードしたAPKが破損しているか無効です（サイズ: ${tmpFile.length()} bytes）")
+            }
+
             if (outFile.exists()) outFile.delete()
-            tmpFile.renameTo(outFile)
+            if (!tmpFile.renameTo(outFile)) {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
+            }
             onProgress(1f)
             outFile
         }
     }
 
     fun buildInstallIntent(apkFile: File): InstallIntentResult {
-        if (!apkFile.exists()) {
+        if (!apkFile.exists() || apkFile.length() < 1_000_000L) {
             return InstallIntentResult.Error("ダウンロード済みAPKが見つかりません")
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
@@ -259,7 +272,10 @@ class AppUpdateManager(private val context: Context) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
         val installIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
+            clipData = android.content.ClipData.newRawUri("UsefulNote APK", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+            putExtra(Intent.EXTRA_RETURN_RESULT, false)
         }
         return InstallIntentResult.LaunchInstaller(installIntent)
     }
