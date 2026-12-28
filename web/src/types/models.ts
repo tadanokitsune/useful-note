@@ -227,6 +227,9 @@ export interface AppPreferences {
   customFolders: string[];
   folderColors?: Record<string, number>;
   deletedNotebookIds?: Record<string, number>;
+  cloudSyncFolderName?: string;
+  lastCloudSyncAt?: number;
+  lastCloudSyncSummary?: string;
   defaultPaperSize: PaperSize;
   defaultPaperTemplate: PaperTemplate;
   defaultPaperBg: PaperBackgroundColor;

@@ -1,6 +1,8 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import {
   ArrowLeft,
+  Cloud,
+  CloudOff,
   Columns2,
   Copy,
   Download,
@@ -8,6 +10,7 @@ import {
   Eye,
   FilePlus2,
   FolderSync,
+  RefreshCw,
   Grid,
   Hand,
   Highlighter,
@@ -145,6 +148,9 @@ export default function App() {
   const [showNewFolderModal, setShowNewFolderModal] = useState(false);
   const [newFolderNameInput, setNewFolderNameInput] = useState('');
   const [newFolderColorArgb, setNewFolderColorArgb] = useState<number>(FOLDER_COLOR_PALETTE[0].argb);
+  const [isCloudSyncing, setIsCloudSyncing] = useState(false);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [showCloudMenu, setShowCloudMenu] = useState(false);
 
   // Editor Tool State
   const [activeTool, setActiveTool] = useState<ActiveTool>('PEN');
@@ -657,27 +663,183 @@ export default function App() {
   };
 
   // Cloud folder bidirectional sync (100% Android UsefulNoteSync compatible)
-  const handleCloudSync = async () => {
+  const handleCloudSync = async (forcePickFolder = false) => {
+    if (isCloudSyncing) return;
+    setIsCloudSyncing(true);
+    setCloudSyncError(null);
     try {
-      const res = await NoteStorage.syncWithCloudFolder();
+      const res = await NoteStorage.syncWithCloudFolder(forcePickFolder);
       const updatedList = await NoteStorage.listNotebooks();
       const validIds = new Set(updatedList.map((n) => n.id));
       setNotebooks(updatedList);
       setOpenTabs((prev) => prev.filter((tab) => validIds.has(tab.notebookId)));
       setCurrentNotebook((cur) => (cur && validIds.has(cur.id) ? updatedList.find((n) => n.id === cur.id) || cur : null));
       setPreferences(await NoteStorage.loadPreferences());
-      const parts: string[] = [];
-      if (res.uploaded > 0) parts.push(`↑${res.uploaded}件アップロード`);
-      if (res.downloaded > 0) parts.push(`↓${res.downloaded}件ダウンロード`);
-      if (res.merged > 0) parts.push(`⇄${res.merged}件自動マージ`);
-      if (res.deleted > 0) parts.push(`🗑${res.deleted}件削除`);
-      const summary = parts.length > 0 ? parts.join(' / ') : '最新の状態です';
-      showBanner(`同期完了 (${res.folderName}): ${summary}`);
+      showBanner(`同期完了 (${res.folderName}): ${res.summary}`);
     } catch (err) {
-      if ((err as Error).name !== 'AbortError') {
-        showBanner((err as Error).message);
+      const e = err as Error;
+      if (e.name !== 'AbortError') {
+        setCloudSyncError(e.message || '同期に失敗しました');
+        showBanner(e.message);
       }
+    } finally {
+      setIsCloudSyncing(false);
     }
+  };
+
+  const hasUnsyncedChanges = useMemo(() => {
+    const lastSync = preferences.lastCloudSyncAt;
+    if (!lastSync) return false;
+    const newestNbUpdate = notebooks.reduce((max, n) => Math.max(max, n.updatedAt || 0), 0);
+    const newestDelete = Object.values(preferences.deletedNotebookIds || {}).reduce(
+      (max, ts) => Math.max(max, ts || 0),
+      0
+    );
+    return Math.max(newestNbUpdate, newestDelete) > lastSync + 1500;
+  }, [notebooks, preferences.lastCloudSyncAt, preferences.deletedNotebookIds]);
+
+  const cloudStatusKind: 'syncing' | 'error' | 'synced' | 'unsynced' | 'idle' = isCloudSyncing
+    ? 'syncing'
+    : cloudSyncError
+    ? 'error'
+    : preferences.lastCloudSyncAt
+    ? hasUnsyncedChanges
+      ? 'unsynced'
+      : 'synced'
+    : 'idle';
+
+  const formatSyncTime = (ts?: number) => {
+    if (!ts) return '';
+    const d = new Date(ts);
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${mm}/${dd} ${hh}:${min}`;
+  };
+
+  const renderCloudStatusWidget = () => {
+    const iconColor =
+      cloudStatusKind === 'syncing'
+        ? '#2563eb'
+        : cloudStatusKind === 'error'
+        ? '#ef4444'
+        : cloudStatusKind === 'synced'
+        ? '#059669'
+        : cloudStatusKind === 'unsynced'
+        ? '#d97706'
+        : 'currentColor';
+
+    const statusLabel =
+      cloudStatusKind === 'syncing'
+        ? '同期中...'
+        : cloudStatusKind === 'error'
+        ? '同期エラー'
+        : cloudStatusKind === 'synced'
+        ? '同期済み'
+        : cloudStatusKind === 'unsynced'
+        ? '未同期の変更あり'
+        : 'クラウド未連携';
+
+    return (
+      <div style={{ position: 'relative' }} onClick={(e) => e.stopPropagation()}>
+        <button
+          className="icon-btn cloud-status-btn"
+          onClick={() => setShowCloudMenu((v) => !v)}
+          title={`${t('cloud_sync')} — ${statusLabel}`}
+          style={{ color: iconColor }}
+        >
+          {cloudStatusKind === 'syncing' ? (
+            <RefreshCw size={18} className="cloud-spin" />
+          ) : cloudStatusKind === 'error' ? (
+            <CloudOff size={18} />
+          ) : (
+            <Cloud size={18} />
+          )}
+          {cloudStatusKind !== 'idle' && (
+            <span className={`cloud-status-badge ${cloudStatusKind}`}>
+              {cloudStatusKind === 'synced' ? '✓' : cloudStatusKind === 'error' ? '!' : ''}
+            </span>
+          )}
+        </button>
+
+        {showCloudMenu && (
+          <div className="cloud-popover" onClick={(e) => e.stopPropagation()}>
+            <div className="row-between">
+              <strong style={{ fontSize: 14 }}>{t('cloud_sync')}</strong>
+              <span className={`cloud-status-pill ${cloudStatusKind}`}>{statusLabel}</span>
+            </div>
+
+            {preferences.cloudSyncFolderName ? (
+              <div style={{ fontSize: 12, color: 'var(--text)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <div>
+                  <span className="muted">同期フォルダ: </span>
+                  <strong>{preferences.cloudSyncFolderName}</strong>
+                </div>
+                {preferences.lastCloudSyncAt && (
+                  <div>
+                    <span className="muted">最終同期: </span>
+                    <span>{formatSyncTime(preferences.lastCloudSyncAt)}</span>
+                  </div>
+                )}
+                {preferences.lastCloudSyncSummary && (
+                  <div className="muted" style={{ marginTop: 2 }}>
+                    {preferences.lastCloudSyncSummary}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="muted" style={{ lineHeight: 1.5 }}>
+                Google Drive・OneDrive・iCloud Drive等の同期フォルダを選ぶと、Android版と双方向同期できます。
+              </div>
+            )}
+
+            {cloudSyncError && (
+              <div
+                style={{
+                  fontSize: 12,
+                  color: '#dc2626',
+                  background: 'rgba(239, 68, 68, 0.08)',
+                  padding: '6px 8px',
+                  borderRadius: 8,
+                }}
+              >
+                {cloudSyncError}
+              </div>
+            )}
+
+            <div className="row-gap" style={{ marginTop: 2 }}>
+              <button
+                className="btn-primary"
+                style={{ flex: 1, justifyContent: 'center' }}
+                disabled={isCloudSyncing}
+                onClick={() => {
+                  setShowCloudMenu(false);
+                  handleCloudSync(false);
+                }}
+              >
+                <RefreshCw size={14} className={isCloudSyncing ? 'cloud-spin' : ''} />
+                <span>{preferences.cloudSyncFolderName ? '今すぐ同期' : 'フォルダを選択して同期'}</span>
+              </button>
+            </div>
+            {preferences.cloudSyncFolderName && (
+              <button
+                className="btn-secondary"
+                style={{ width: '100%', justifyContent: 'center' }}
+                disabled={isCloudSyncing}
+                onClick={() => {
+                  setShowCloudMenu(false);
+                  handleCloudSync(true);
+                }}
+              >
+                <FolderSync size={14} />
+                <span>同期フォルダを変更</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
   };
 
   // Backup export / import (Android JSON compatible!)
@@ -1182,9 +1344,7 @@ export default function App() {
               <span className="brand-badge">Web + KMP Engine</span>
             </div>
             <div className="row-gap" style={{ flexWrap: 'wrap' }}>
-              <button className="btn-secondary" onClick={handleCloudSync}>
-                <FolderSync size={15} /> {t('cloud_sync')}
-              </button>
+              {renderCloudStatusWidget()}
               <button className="btn-secondary" onClick={handleExportBackup}>
                 <Download size={15} /> {t('backup')}
               </button>
@@ -1258,6 +1418,7 @@ export default function App() {
             onClick={() => {
               if (showNewMenu) setShowNewMenu(false);
               if (openItemMenuId) setOpenItemMenuId(null);
+              if (showCloudMenu) setShowCloudMenu(false);
             }}
           >
             {/* Goodnotes-style Title Bar + Date/Name/Type Segmented Sort */}
@@ -1810,6 +1971,7 @@ export default function App() {
                   >
                     <Presentation size={17} />
                   </button>
+                  {renderCloudStatusWidget()}
                   <button className="icon-btn" onClick={() => setShowExportModal(true)} title={t('export')}>
                     <Download size={17} />
                   </button>

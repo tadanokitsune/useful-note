@@ -195,13 +195,15 @@ export const NoteStorage = {
    *       assets/<imageFileName>
    * Also supports selecting `UsefulNoteSync` directly.
    */
-  async syncWithCloudFolder(): Promise<{
+  async syncWithCloudFolder(forcePickFolder = false): Promise<{
     uploaded: number;
     downloaded: number;
     merged: number;
     deleted: number;
     mergedFolders: string[];
     folderName: string;
+    syncedAt: number;
+    summary: string;
   }> {
     const picker = (
       window as unknown as {
@@ -213,7 +215,37 @@ export const NoteStorage = {
         'このブラウザはフォルダ直接同期に未対応です（PC版 Chrome / Edge を推奨。Safari等はバックアップ書き出し/復元をご利用ください）'
       );
     }
-    const rootHandle = await picker({ mode: 'readwrite' });
+
+    type PermHandle = FileSystemDirectoryHandle & {
+      queryPermission?: (opts: { mode: string }) => Promise<string>;
+      requestPermission?: (opts: { mode: string }) => Promise<string>;
+    };
+
+    let rootHandle: FileSystemDirectoryHandle | null = null;
+    if (!forcePickFolder) {
+      try {
+        const saved = await idbGet<PermHandle>(STORE_META, 'cloudSyncDirHandle');
+        if (saved) {
+          let perm = saved.queryPermission ? await saved.queryPermission({ mode: 'readwrite' }) : 'granted';
+          if (perm !== 'granted' && saved.requestPermission) {
+            perm = await saved.requestPermission({ mode: 'readwrite' });
+          }
+          if (perm === 'granted') {
+            rootHandle = saved;
+          }
+        }
+      } catch {
+        rootHandle = null;
+      }
+    }
+    if (!rootHandle) {
+      rootHandle = await picker({ mode: 'readwrite' });
+      try {
+        await idbPut(STORE_META, rootHandle, 'cloudSyncDirHandle');
+      } catch {
+        // Ignore if browser restricts storing handles
+      }
+    }
 
     const arrayBufferToDataUrl = (buf: ArrayBuffer, mime: string): Promise<string> =>
       new Promise((resolve, reject) => {
@@ -479,10 +511,21 @@ export const NoteStorage = {
     );
     await mw.close();
 
+    const syncedAt = Date.now();
+    const parts: string[] = [];
+    if (uploaded > 0) parts.push(`↑${uploaded}件アップロード`);
+    if (downloaded > 0) parts.push(`↓${downloaded}件ダウンロード`);
+    if (merged > 0) parts.push(`⇄${merged}件自動マージ`);
+    if (deleted > 0) parts.push(`🗑${deleted}件削除`);
+    const summary = parts.length > 0 ? parts.join(' / ') : '最新の状態です';
+
     await this.savePreferences({
       ...prefs,
       customFolders: mergedFolders,
       deletedNotebookIds: mergedDeletedNotebooks,
+      cloudSyncFolderName: rootHandle.name,
+      lastCloudSyncAt: syncedAt,
+      lastCloudSyncSummary: summary,
     });
 
     return {
@@ -492,6 +535,8 @@ export const NoteStorage = {
       deleted,
       mergedFolders,
       folderName: rootHandle.name,
+      syncedAt,
+      summary,
     };
   },
 
