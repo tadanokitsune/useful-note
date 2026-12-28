@@ -2125,21 +2125,37 @@ export default function App() {
                       );
                     }
                     if (tool === 'LASSO') {
+                      const fullEnc = !!preferences.lassoRequireFullEnclosure;
                       return (
-                        <button
-                          key="LASSO"
-                          className={`tool-btn ${activeTool === 'LASSO' ? 'active' : ''}`}
-                          onClick={() => {
-                            if (activeTool === 'LASSO') {
-                              setLassoMode((m) => (m === 'FREEHAND' ? 'RECTANGLE' : 'FREEHAND'));
-                            } else {
-                              setActiveTool('LASSO');
-                            }
-                          }}
-                        >
-                          {lassoMode === 'RECTANGLE' ? <Square size={15} /> : <Lasso size={15} />}
-                          {activeTool === 'LASSO' && <span>{lassoMode === 'RECTANGLE' ? t('tool_LASSO_RECT') : t('tool_LASSO')}</span>}
-                        </button>
+                        <React.Fragment key="LASSO">
+                          <button
+                            className={`tool-btn ${activeTool === 'LASSO' ? 'active' : ''}`}
+                            onClick={() => {
+                              if (activeTool === 'LASSO') {
+                                setLassoMode((m) => (m === 'FREEHAND' ? 'RECTANGLE' : 'FREEHAND'));
+                              } else {
+                                setActiveTool('LASSO');
+                              }
+                            }}
+                          >
+                            {lassoMode === 'RECTANGLE' ? <Square size={15} /> : <Lasso size={15} />}
+                            {activeTool === 'LASSO' && <span>{lassoMode === 'RECTANGLE' ? t('tool_LASSO_RECT') : t('tool_LASSO')}</span>}
+                          </button>
+                          {activeTool === 'LASSO' && (
+                            <button
+                              className={`tool-btn ${fullEnc ? 'active' : ''}`}
+                              style={{ fontSize: 11, padding: '4px 7px' }}
+                              title="投げ縄の選択判定を切り替え（一部囲い / 全体囲い）"
+                              onClick={() => {
+                                const next = !fullEnc;
+                                updatePrefs({ lassoRequireFullEnclosure: next });
+                                showBanner(next ? '投げ縄: 全体を囲んだもののみ選択' : '投げ縄: 一部囲いでも選択');
+                              }}
+                            >
+                              <span>{fullEnc ? '全体囲い' : '一部囲い'}</span>
+                            </button>
+                          )}
+                        </React.Fragment>
                       );
                     }
                     if (tool === 'TEXT') {
@@ -2452,11 +2468,11 @@ export default function App() {
                     if (activeTool === 'ERASER') setActiveTool(prevToolBeforeEraser);
                   }}
                   onLassoPolygonCompleted={(poly) => {
-                    const sel = SharedEngine.findLassoPolygon(currentPage, poly);
+                    const sel = SharedEngine.findLassoPolygon(currentPage, poly, !!preferences.lassoRequireFullEnclosure);
                     setLassoSelection(sel);
                   }}
                   onLassoRectCompleted={(rect) => {
-                    const sel = SharedEngine.findLassoRect(currentPage, rect);
+                    const sel = SharedEngine.findLassoRect(currentPage, rect, !!preferences.lassoRequireFullEnclosure);
                     setLassoSelection(sel);
                   }}
                   onSelectionMoved={(dx, dy) => {

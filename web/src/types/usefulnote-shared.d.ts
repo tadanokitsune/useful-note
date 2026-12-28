@@ -50,8 +50,8 @@ declare module 'usefulnote-shared' {
 
   export function isScratchOutGestureJson(pointsJson: string): boolean;
 
-  export function findLassoSelectionPolygonJson(pageJson: string, polygonJson: string): string;
-  export function findLassoSelectionRectJson(pageJson: string, rectJson: string): string;
+  export function findLassoSelectionPolygonJson(pageJson: string, polygonJson: string, requireFullEnclosure?: boolean): string;
+  export function findLassoSelectionRectJson(pageJson: string, rectJson: string, requireFullEnclosure?: boolean): string;
 
   export function eraseStrokesAtJson(
     strokesJson: string,

@@ -26,6 +26,16 @@ struct ZoomWritingBoxView: View {
                     .font(.caption.bold())
                     .foregroundStyle(Color.accentColor)
                 Spacer()
+                Button {
+                    store.zoomBoxAutoAdvance.toggle()
+                } label: {
+                    Text(store.zoomBoxAutoAdvance ? "自動送りON" : "自動送りOFF")
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(store.zoomBoxAutoAdvance ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.14))
+                        .clipShape(Capsule())
+                }
                 Button { scaleTarget(1.2) } label: { Image(systemName: "minus.magnifyingglass") }
                 Button { scaleTarget(0.82) } label: { Image(systemName: "plus.magnifyingglass") }
                 Button { store.undo() } label: { Image(systemName: "arrow.uturn.backward") }.disabled(!store.canUndo)
@@ -220,6 +230,17 @@ private final class ZoomBoxCanvasUIView: UIView {
         stabilizer = nil
         activeStroke = nil
         store.mutateCurrentPage(pushUndo: true) { $0.strokes.append(st) }
+        // Auto-advance right when writing reaches right 25% of the zoom target box
+        if store.zoomBoxAutoAdvance, let page = store.currentPage, let last = st.points.last {
+            let zr = store.zoomTargetRect
+            if last.x > zr.left + zr.width * 0.75 {
+                let w = zr.width
+                let nl = min(page.widthPt - w, zr.left + w * 0.55)
+                if nl > zr.left + 1 {
+                    store.zoomTargetRect = RectBounds(left: nl, top: zr.top, right: nl + w, bottom: zr.bottom)
+                }
+            }
+        }
         setNeedsDisplay()
     }
 

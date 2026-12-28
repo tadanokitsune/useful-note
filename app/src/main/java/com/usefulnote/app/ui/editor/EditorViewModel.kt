@@ -1302,9 +1302,15 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         showBanner("選択モード: ${mode.labelJa}")
     }
 
+    fun setLassoRequireFullEnclosure(requireFull: Boolean) {
+        updatePreferences(_uiState.value.preferences.copy(lassoRequireFullEnclosure = requireFull))
+        showBanner(if (requireFull) "投げ縄: 全体を囲んだもののみ選択" else "投げ縄: 一部囲いでも選択")
+    }
+
     fun completeLassoPolygon(polygon: List<Pair<Float, Float>>) {
         val page = _uiState.value.currentPage ?: return
-        val selection = LassoEngine.selectInPolygon(page, polygon)
+        val requireFull = _uiState.value.preferences.lassoRequireFullEnclosure
+        val selection = LassoEngine.selectInPolygon(page, polygon, requireFull)
         _uiState.update { it.copy(lassoSelection = selection) }
         if (!selection.isEmpty) {
             val count = selection.strokeIds.size + selection.imageIds.size + selection.textBoxIds.size
@@ -1318,7 +1324,8 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
 
     fun completeLassoRect(rect: RectBounds) {
         val page = _uiState.value.currentPage ?: return
-        val selection = LassoEngine.selectInRect(page, rect)
+        val requireFull = _uiState.value.preferences.lassoRequireFullEnclosure
+        val selection = LassoEngine.selectInRect(page, rect, requireFull)
         _uiState.update { it.copy(lassoSelection = selection) }
         if (!selection.isEmpty) {
             val count = selection.strokeIds.size + selection.imageIds.size + selection.textBoxIds.size

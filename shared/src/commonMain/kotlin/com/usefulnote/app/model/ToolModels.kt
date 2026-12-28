@@ -169,6 +169,7 @@ data class AppPreferences(
     val holdToSnapEnabled: Boolean = true,
     val holdToSnapDelayMs: Long = 450L,
     val autoFillClosedShapes: Boolean = false,
+    val lassoRequireFullEnclosure: Boolean = false,
     val stylusSideButtonAction: StylusButtonAction = StylusButtonAction.TOGGLE_ERASER,
     val stylusDoubleTapAction: StylusButtonAction = StylusButtonAction.PREVIOUS_TOOL,
     val darkMode: Boolean = false,

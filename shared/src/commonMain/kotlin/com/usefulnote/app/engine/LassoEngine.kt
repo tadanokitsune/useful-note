@@ -54,7 +54,8 @@ object LassoEngine {
 
     fun selectInPolygon(
         page: PageData,
-        polygon: List<Pair<Float, Float>>
+        polygon: List<Pair<Float, Float>>,
+        requireFullEnclosure: Boolean = false
     ): LassoSelection {
         if (polygon.size < 3) return LassoSelection()
 
@@ -87,10 +88,15 @@ object LassoEngine {
             for (pt in stroke.points) {
                 if (isPointInPolygon(pt.x, pt.y, polygon)) insideCount++
             }
-            val ratio = insideCount.toFloat() / stroke.points.size.toFloat()
             val b = stroke.bounds()
-            val centerInside = b != null && isPointInPolygon(b.centerX, b.centerY, polygon)
-            if (ratio >= 0.35f || centerInside) {
+            val matched = if (requireFullEnclosure) {
+                insideCount == stroke.points.size
+            } else {
+                val ratio = insideCount.toFloat() / stroke.points.size.toFloat()
+                val centerInside = b != null && isPointInPolygon(b.centerX, b.centerY, polygon)
+                ratio >= 0.35f || centerInside
+            }
+            if (matched) {
                 selectedStrokes.add(stroke.id)
                 if (b != null) {
                     combinedBounds = combinedBounds?.union(b) ?: b
@@ -100,15 +106,18 @@ object LassoEngine {
 
         for (img in page.images) {
             val b = img.bounds()
-            val testPoints = listOf(
-                b.centerX to b.centerY,
+            val corners = listOf(
                 b.left to b.top,
                 b.right to b.top,
                 b.left to b.bottom,
                 b.right to b.bottom
             )
-            val hits = testPoints.count { (tx, ty) -> isPointInPolygon(tx, ty, polygon) }
-            if (hits >= 1) {
+            val matched = if (requireFullEnclosure) {
+                corners.all { (tx, ty) -> isPointInPolygon(tx, ty, polygon) }
+            } else {
+                (corners + (b.centerX to b.centerY)).any { (tx, ty) -> isPointInPolygon(tx, ty, polygon) }
+            }
+            if (matched) {
                 selectedImages.add(img.id)
                 combinedBounds = combinedBounds?.union(b) ?: b
             }
@@ -116,8 +125,18 @@ object LassoEngine {
 
         for (tb in page.textBoxes) {
             val b = tb.bounds()
-            val testPoints = listOf(b.centerX to b.centerY, b.left to b.top, b.right to b.bottom)
-            if (testPoints.any { (tx, ty) -> isPointInPolygon(tx, ty, polygon) }) {
+            val corners = listOf(
+                b.left to b.top,
+                b.right to b.top,
+                b.left to b.bottom,
+                b.right to b.bottom
+            )
+            val matched = if (requireFullEnclosure) {
+                corners.all { (tx, ty) -> isPointInPolygon(tx, ty, polygon) }
+            } else {
+                (corners + (b.centerX to b.centerY)).any { (tx, ty) -> isPointInPolygon(tx, ty, polygon) }
+            }
+            if (matched) {
                 selectedTexts.add(tb.id)
                 combinedBounds = combinedBounds?.union(b) ?: b
             }
@@ -137,7 +156,8 @@ object LassoEngine {
 
     fun selectInRect(
         page: PageData,
-        rect: RectBounds
+        rect: RectBounds,
+        requireFullEnclosure: Boolean = false
     ): LassoSelection {
         val clamped = RectBounds(
             left = rect.left.coerceIn(0f, page.widthPt),
@@ -157,28 +177,43 @@ object LassoEngine {
             for (pt in stroke.points) {
                 if (clamped.contains(pt.x, pt.y)) insideCount++
             }
-            val ratio = insideCount.toFloat() / stroke.points.size.toFloat()
             val b = stroke.bounds()
-            val centerInside = b != null && clamped.contains(b.centerX, b.centerY)
-            if (ratio >= 0.30f || centerInside) {
+            val matched = if (requireFullEnclosure) {
+                insideCount == stroke.points.size
+            } else {
+                val ratio = insideCount.toFloat() / stroke.points.size.toFloat()
+                val centerInside = b != null && clamped.contains(b.centerX, b.centerY)
+                ratio >= 0.30f || centerInside
+            }
+            if (matched) {
                 selectedStrokes.add(stroke.id)
             }
         }
 
         for (img in page.images) {
             val b = img.bounds()
-            val intersects = b.left <= clamped.right && b.right >= clamped.left &&
-                b.top <= clamped.bottom && b.bottom >= clamped.top
-            if (intersects) {
+            val matched = if (requireFullEnclosure) {
+                b.left >= clamped.left && b.right <= clamped.right &&
+                    b.top >= clamped.top && b.bottom <= clamped.bottom
+            } else {
+                b.left <= clamped.right && b.right >= clamped.left &&
+                    b.top <= clamped.bottom && b.bottom >= clamped.top
+            }
+            if (matched) {
                 selectedImages.add(img.id)
             }
         }
 
         for (tb in page.textBoxes) {
             val b = tb.bounds()
-            val intersects = b.left <= clamped.right && b.right >= clamped.left &&
-                b.top <= clamped.bottom && b.bottom >= clamped.top
-            if (intersects) {
+            val matched = if (requireFullEnclosure) {
+                b.left >= clamped.left && b.right <= clamped.right &&
+                    b.top >= clamped.top && b.bottom <= clamped.bottom
+            } else {
+                b.left <= clamped.right && b.right >= clamped.left &&
+                    b.top <= clamped.bottom && b.bottom >= clamped.top
+            }
+            if (matched) {
                 selectedTexts.add(tb.id)
             }
         }

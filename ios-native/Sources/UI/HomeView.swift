@@ -203,6 +203,7 @@ struct HomeView: View {
                                     renameTarget = nb
                                     renameInput = nb.title
                                 },
+                                onDuplicate: { store.duplicateNotebook(nb.id) },
                                 onMoveFolder: { moveFolderTarget = nb },
                                 onDelete: { store.deleteNotebook(nb.id) }
                             )
@@ -245,6 +246,18 @@ struct HomeView: View {
                     .popover(isPresented: $showCloudPopover) {
                         cloudPopoverContent
                     }
+
+                    // Batch OCR all notebooks for global search
+                    Button {
+                        store.recognizeAllNotebooksForSearch()
+                    } label: {
+                        if store.isRecognizingText {
+                            ProgressView().scaleEffect(0.75)
+                        } else {
+                            Image(systemName: "text.viewfinder")
+                        }
+                    }
+                    .disabled(store.isRecognizingText)
 
                     // Icon-only Upload button
                     Button {
@@ -579,6 +592,7 @@ private struct NotebookGridCardView: View {
     let onOpen: () -> Void
     let onTogglePin: () -> Void
     let onRename: () -> Void
+    let onDuplicate: () -> Void
     let onMoveFolder: () -> Void
     let onDelete: () -> Void
 
@@ -605,6 +619,7 @@ private struct NotebookGridCardView: View {
 
             Menu {
                 Button(action: onRename) { Label("名前を変更", systemImage: "pencil") }
+                Button(action: onDuplicate) { Label("ノートを複製", systemImage: "plus.square.on.square") }
                 Button(action: onMoveFolder) { Label("フォルダに移動", systemImage: "folder") }
                 Button(action: onTogglePin) { Label(notebook.isPinned ? "お気に入り解除" : "お気に入り", systemImage: "star") }
                 Divider()

@@ -420,16 +420,35 @@ struct LassoSelection: Equatable {
     var imageIds: Set<String> = []
     var textBoxIds: Set<String> = []
     var bounds: RectBounds? = nil
+    var regionBounds: RectBounds? = nil
 
-    var isEmpty: Bool { strokeIds.isEmpty && imageIds.isEmpty && textBoxIds.isEmpty }
+    var hasElements: Bool { !strokeIds.isEmpty || !imageIds.isEmpty || !textBoxIds.isEmpty }
+    var isEmpty: Bool { !hasElements && regionBounds == nil }
+    var screenshotBounds: RectBounds? {
+        if let rb = regionBounds, let b = bounds {
+            return RectBounds(left: min(rb.left, b.left), top: min(rb.top, b.top), right: max(rb.right, b.right), bottom: max(rb.bottom, b.bottom))
+        }
+        return regionBounds ?? bounds
+    }
 }
 
 enum LassoEngine {
-    static func select(page: PageData, polygon: [CGPoint], isRect: Bool) -> LassoSelection {
+    static func select(
+        page: PageData,
+        polygon: [CGPoint],
+        isRect: Bool,
+        requireFullEnclosure: Bool = false
+    ) -> LassoSelection {
         guard polygon.count >= 2 else { return LassoSelection() }
         let xs = polygon.map { Double($0.x) }
         let ys = polygon.map { Double($0.y) }
-        let rect = RectBounds(left: xs.min() ?? 0, top: ys.min() ?? 0, right: xs.max() ?? 0, bottom: ys.max() ?? 0)
+        let rect = RectBounds(
+            left: max(0, min(page.widthPt, xs.min() ?? 0)),
+            top: max(0, min(page.heightPt, ys.min() ?? 0)),
+            right: max(0, min(page.widthPt, xs.max() ?? 0)),
+            bottom: max(0, min(page.heightPt, ys.max() ?? 0))
+        )
+        let hasValidRegion = rect.width >= 8 && rect.height >= 8
 
         func contains(_ pt: CGPoint) -> Bool {
             if isRect {
@@ -451,21 +470,52 @@ enum LassoEngine {
         var sel = LassoSelection()
         var groupIds: Set<String> = []
 
-        for st in page.strokes {
-            let hit = st.points.contains { contains(CGPoint(x: $0.x, y: $0.y)) }
+        for st in page.strokes where !st.points.isEmpty {
+            let hit: Bool
+            if requireFullEnclosure {
+                hit = st.points.allSatisfy { contains(CGPoint(x: $0.x, y: $0.y)) }
+            } else {
+                hit = st.points.contains { contains(CGPoint(x: $0.x, y: $0.y)) } || contains(st.bounds.center)
+            }
             if hit {
                 sel.strokeIds.insert(st.id)
                 if let g = st.groupId { groupIds.insert(g) }
             }
         }
         for im in page.images {
-            if contains(im.bounds.center) {
+            let b = im.bounds
+            let corners = [
+                CGPoint(x: b.left, y: b.top), CGPoint(x: b.right, y: b.top),
+                CGPoint(x: b.left, y: b.bottom), CGPoint(x: b.right, y: b.bottom)
+            ]
+            let hit: Bool
+            if requireFullEnclosure {
+                hit = corners.allSatisfy { contains($0) }
+            } else if isRect {
+                hit = b.left <= rect.right && b.right >= rect.left && b.top <= rect.bottom && b.bottom >= rect.top
+            } else {
+                hit = contains(b.center) || corners.contains { contains($0) }
+            }
+            if hit {
                 sel.imageIds.insert(im.id)
                 if let g = im.groupId { groupIds.insert(g) }
             }
         }
         for tb in page.textBoxes {
-            if contains(tb.bounds.center) {
+            let b = tb.bounds
+            let corners = [
+                CGPoint(x: b.left, y: b.top), CGPoint(x: b.right, y: b.top),
+                CGPoint(x: b.left, y: b.bottom), CGPoint(x: b.right, y: b.bottom)
+            ]
+            let hit: Bool
+            if requireFullEnclosure {
+                hit = corners.allSatisfy { contains($0) }
+            } else if isRect {
+                hit = b.left <= rect.right && b.right >= rect.left && b.top <= rect.bottom && b.bottom >= rect.top
+            } else {
+                hit = contains(b.center) || corners.contains { contains($0) }
+            }
+            if hit {
                 sel.textBoxIds.insert(tb.id)
                 if let g = tb.groupId { groupIds.insert(g) }
             }
@@ -478,7 +528,8 @@ enum LassoEngine {
             for tb in page.textBoxes where tb.groupId != nil && groupIds.contains(tb.groupId!) { sel.textBoxIds.insert(tb.id) }
         }
 
-        sel.bounds = computeBounds(page: page, selection: sel)
+        sel.regionBounds = hasValidRegion ? rect : nil
+        sel.bounds = computeBounds(page: page, selection: sel) ?? (hasValidRegion ? rect : nil)
         return sel
     }
 
@@ -491,5 +542,32 @@ enum LassoEngine {
         return rects.dropFirst().reduce(first) { acc, r in
             RectBounds(left: min(acc.left, r.left), top: min(acc.top, r.top), right: max(acc.right, r.right), bottom: max(acc.bottom, r.bottom))
         }
+    }
+
+    /// Snaps the start/end vertices of a straight line to nearby endpoints of existing strokes.
+    static func snapStraightLineEndpoints(
+        start: CGPoint,
+        end: CGPoint,
+        existingStrokes: [Stroke],
+        thresholdPt: CGFloat = 14
+    ) -> (CGPoint, CGPoint) {
+        var candidates: [CGPoint] = []
+        for st in existingStrokes {
+            if let f = st.points.first { candidates.append(CGPoint(x: f.x, y: f.y)) }
+            if let l = st.points.last { candidates.append(CGPoint(x: l.x, y: l.y)) }
+        }
+        func nearest(to pt: CGPoint) -> CGPoint {
+            var best = pt
+            var bestD = thresholdPt
+            for c in candidates {
+                let d = hypot(c.x - pt.x, c.y - pt.y)
+                if d < bestD {
+                    bestD = d
+                    best = c
+                }
+            }
+            return best
+        }
+        return (nearest(to: start), nearest(to: end))
     }
 }

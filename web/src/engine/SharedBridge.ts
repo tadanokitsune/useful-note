@@ -115,13 +115,13 @@ export const SharedEngine = {
     return shared.isScratchOutGestureJson(JSON.stringify(points));
   },
 
-  findLassoPolygon(page: PageData, polygon: { x: number; y: number }[]): LassoSelectionDto {
-    const res = shared.findLassoSelectionPolygonJson(JSON.stringify(page), JSON.stringify(polygon));
+  findLassoPolygon(page: PageData, polygon: { x: number; y: number }[], requireFullEnclosure = false): LassoSelectionDto {
+    const res = shared.findLassoSelectionPolygonJson(JSON.stringify(page), JSON.stringify(polygon), requireFullEnclosure);
     return JSON.parse(res) as LassoSelectionDto;
   },
 
-  findLassoRect(page: PageData, rect: RectBounds): LassoSelectionDto {
-    const res = shared.findLassoSelectionRectJson(JSON.stringify(page), JSON.stringify(rect));
+  findLassoRect(page: PageData, rect: RectBounds, requireFullEnclosure = false): LassoSelectionDto {
+    const res = shared.findLassoSelectionRectJson(JSON.stringify(page), JSON.stringify(rect), requireFullEnclosure);
     return JSON.parse(res) as LassoSelectionDto;
   },
 

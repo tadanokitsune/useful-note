@@ -36,6 +36,9 @@ final class AppStore: ObservableObject {
     @Published var dualSecondaryPageIndex: Int = 0
     @Published var isZoomBoxOpen: Bool = false
     @Published var zoomTargetRect: RectBounds = RectBounds(left: 24, top: 48, right: 140, bottom: 108)
+    @Published var zoomBoxAutoAdvance: Bool = true
+    @Published var zoomBoxHeightPt: CGFloat = 230
+    @Published var zoomBoxWidthRatio: CGFloat = 1.0
     @Published var showPageSidebar: Bool = false
     @Published var isRulerVisible: Bool = false
     @Published var rulerCenterPt: CGPoint = CGPoint(x: 297, y: 400)
@@ -47,6 +50,8 @@ final class AppStore: ObservableObject {
 
     @Published var selection: LassoSelection = LassoSelection()
     @Published var editingTextBox: TextBoxItem? = nil
+    @Published var ocrConvertedText: String = ""
+    @Published var showOcrConvertSheet: Bool = false
 
     // Undo / Redo per current page
     private var undoStack: [PageData] = []
@@ -384,6 +389,404 @@ final class AppStore: ObservableObject {
         showBanner("ステッカー「\(label)」を追加しました")
     }
 
+    // MARK: - Custom Stickers (Save from Lasso / Text / Insert / Delete)
+
+    func saveSelectionAsSticker(name: String) {
+        guard let page = currentPage, !selection.strokeIds.isEmpty, let bounds = selection.bounds else {
+            showBanner("手書きを選択してからステッカー保存してください")
+            return
+        }
+        let selectedStrokes = page.strokes.filter { selection.strokeIds.contains($0.id) }.map { st -> Stroke in
+            var copy = st
+            copy.id = UUID().uuidString
+            copy.groupId = nil
+            copy.points = st.points.map { pt in
+                var p = pt
+                p.x -= bounds.left
+                p.y -= bounds.top
+                return p
+            }
+            return copy
+        }
+        let item = StickerItem(
+            name: name.isEmpty ? "手書きステッカー" : name,
+            strokes: selectedStrokes,
+            widthPt: max(24, bounds.width),
+            heightPt: max(24, bounds.height)
+        )
+        updatePreferences { $0.customStickers.insert(item, at: 0) }
+        showBanner("マイステッカー「\(item.name)」を保存しました")
+    }
+
+    func createTextSticker(name: String, text: String, colorArgb: Int32) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let item = StickerItem(
+            name: name.isEmpty ? trimmed : name,
+            text: trimmed,
+            textColorArgb: colorArgb,
+            widthPt: max(70, Double(trimmed.count) * 18 + 20),
+            heightPt: 40
+        )
+        updatePreferences { $0.customStickers.insert(item, at: 0) }
+        showBanner("テキストステッカー「\(item.name)」を作成しました")
+    }
+
+    func deleteCustomSticker(_ id: String) {
+        updatePreferences { $0.customStickers.removeAll { $0.id == id } }
+    }
+
+    func insertCustomSticker(_ sticker: StickerItem) {
+        guard let page = currentPage else { return }
+        let cx = page.widthPt * 0.5 - sticker.widthPt * 0.5
+        let cy = page.heightPt * 0.45 - sticker.heightPt * 0.5
+        if let txt = sticker.text, !txt.isEmpty {
+            let tb = TextBoxItem(
+                text: txt,
+                x: max(16, cx),
+                y: max(16, cy),
+                width: max(80, sticker.widthPt),
+                height: max(36, sticker.heightPt),
+                fontSizePt: 20,
+                colorArgb: sticker.textColorArgb,
+                isBold: true
+            )
+            mutateCurrentPage(pushUndo: true) { $0.textBoxes.append(tb) }
+        } else if !sticker.strokes.isEmpty {
+            let gid = UUID().uuidString
+            let shifted = sticker.strokes.map { st -> Stroke in
+                var copy = st
+                copy.id = UUID().uuidString
+                copy.groupId = gid
+                copy.points = st.points.map { pt in
+                    var p = pt
+                    p.x += max(16, cx)
+                    p.y += max(16, cy)
+                    return p
+                }
+                return copy
+            }
+            mutateCurrentPage(pushUndo: true) { $0.strokes.append(contentsOf: shifted) }
+        }
+        showBanner("ステッカー「\(sticker.name)」を挿入しました")
+    }
+
+    // MARK: - Advanced Lasso Operations
+
+    func duplicateLassoSelection() {
+        guard selection.hasElements else { return }
+        let offset = 20.0
+        var newStrokeIds: Set<String> = []
+        var newImageIds: Set<String> = []
+        var newTextIds: Set<String> = []
+        var groupMap: [String: String] = [:]
+        func remap(_ g: String?) -> String? {
+            guard let g = g else { return nil }
+            if let existing = groupMap[g] { return existing }
+            let n = UUID().uuidString
+            groupMap[g] = n
+            return n
+        }
+        mutateCurrentPage(pushUndo: true) { p in
+            let sCopies = p.strokes.filter { selection.strokeIds.contains($0.id) }.map { st -> Stroke in
+                var c = st
+                c.id = UUID().uuidString
+                c.groupId = remap(st.groupId)
+                c.points = st.points.map { var pt = $0; pt.x += offset; pt.y += offset; return pt }
+                newStrokeIds.insert(c.id)
+                return c
+            }
+            let iCopies = p.images.filter { selection.imageIds.contains($0.id) }.map { im -> PastedImage in
+                var c = im
+                c.id = UUID().uuidString
+                c.groupId = remap(im.groupId)
+                c.x += offset; c.y += offset
+                newImageIds.insert(c.id)
+                return c
+            }
+            let tCopies = p.textBoxes.filter { selection.textBoxIds.contains($0.id) }.map { tb -> TextBoxItem in
+                var c = tb
+                c.id = UUID().uuidString
+                c.groupId = remap(tb.groupId)
+                c.x += offset; c.y += offset
+                newTextIds.insert(c.id)
+                return c
+            }
+            p.strokes.append(contentsOf: sCopies)
+            p.images.append(contentsOf: iCopies)
+            p.textBoxes.append(contentsOf: tCopies)
+        }
+        if let p = currentPage {
+            var nextSel = LassoSelection(strokeIds: newStrokeIds, imageIds: newImageIds, textBoxIds: newTextIds)
+            nextSel.bounds = LassoEngine.computeBounds(page: p, selection: nextSel)
+            selection = nextSel
+        }
+        showBanner("選択範囲を複製しました")
+    }
+
+    func ungroupLassoSelection() {
+        guard selection.hasElements else { return }
+        mutateCurrentPage(pushUndo: true) { p in
+            for i in p.strokes.indices where selection.strokeIds.contains(p.strokes[i].id) { p.strokes[i].groupId = nil }
+            for i in p.images.indices where selection.imageIds.contains(p.images[i].id) { p.images[i].groupId = nil }
+            for i in p.textBoxes.indices where selection.textBoxIds.contains(p.textBoxes[i].id) { p.textBoxes[i].groupId = nil }
+        }
+        showBanner("グループを解除しました")
+    }
+
+    func restyleLassoSelectionWidth(_ newWidthPt: Double) {
+        guard !selection.strokeIds.isEmpty else { return }
+        mutateCurrentPage(pushUndo: true) { p in
+            for i in p.strokes.indices where selection.strokeIds.contains(p.strokes[i].id) {
+                let oldW = max(0.3, p.strokes[i].baseWidthPt)
+                let ratio = newWidthPt / oldW
+                p.strokes[i].baseWidthPt = newWidthPt
+                for j in p.strokes[i].points.indices {
+                    p.strokes[i].points[j].width *= ratio
+                }
+            }
+        }
+        showBanner("線の太さを \(String(format: "%.1f", newWidthPt))pt に変更しました")
+    }
+
+    func reorderLassoSelectionLayer(_ action: LayerOrderAction) {
+        guard selection.hasElements else { return }
+        mutateCurrentPage(pushUndo: true) { p in
+            let allZ = p.images.map(\.zOrder) + p.textBoxes.map(\.zOrder)
+            let maxZ = allZ.max() ?? 0
+            let minZ = allZ.min() ?? 0
+            func nextZ(_ cur: Int) -> Int {
+                switch action {
+                case .BRING_TO_FRONT: return maxZ + 1
+                case .BRING_FORWARD: return cur + 1
+                case .SEND_BACKWARD: return cur - 1
+                case .SEND_TO_BACK: return minZ - 1
+                }
+            }
+            for i in p.images.indices where selection.imageIds.contains(p.images[i].id) {
+                p.images[i].zOrder = nextZ(p.images[i].zOrder)
+            }
+            for i in p.textBoxes.indices where selection.textBoxIds.contains(p.textBoxes[i].id) {
+                p.textBoxes[i].zOrder = nextZ(p.textBoxes[i].zOrder)
+            }
+            // Also reorder strokes array for visual Z order
+            if !selection.strokeIds.isEmpty {
+                let sel = p.strokes.filter { selection.strokeIds.contains($0.id) }
+                let rest = p.strokes.filter { !selection.strokeIds.contains($0.id) }
+                switch action {
+                case .BRING_TO_FRONT, .BRING_FORWARD:
+                    p.strokes = rest + sel
+                case .SEND_BACKWARD, .SEND_TO_BACK:
+                    p.strokes = sel + rest
+                }
+            }
+        }
+        showBanner("レイヤー順序を変更しました（\(action.labelJa)）")
+    }
+
+    func captureLassoScreenshotImage(scale: CGFloat = 3.0) -> UIImage? {
+        guard let nb = currentNotebook, let page = currentPage,
+              let rect = selection.screenshotBounds, rect.width >= 6, rect.height >= 6 else { return nil }
+        guard let fullImg = repository.renderPageImage(nb, pageIndex: currentPageIndex, scale: scale, includePaperBackground: true),
+              let cg = fullImg.cgImage else { return nil }
+        let pxPerPtX = CGFloat(cg.width) / CGFloat(max(1, page.widthPt))
+        let pxPerPtY = CGFloat(cg.height) / CGFloat(max(1, page.heightPt))
+        let cropRect = CGRect(
+            x: max(0, CGFloat(rect.left) * pxPerPtX),
+            y: max(0, CGFloat(rect.top) * pxPerPtY),
+            width: min(CGFloat(cg.width), CGFloat(rect.width) * pxPerPtX),
+            height: min(CGFloat(cg.height), CGFloat(rect.height) * pxPerPtY)
+        ).integral
+        guard cropRect.width >= 2, cropRect.height >= 2, let cropped = cg.cropping(to: cropRect) else { return nil }
+        return UIImage(cgImage: cropped, scale: scale, orientation: .up)
+    }
+
+    func cropSelectionAndPasteAsImage() {
+        guard let img = captureLassoScreenshotImage(scale: 3.0),
+              let nb = currentNotebook, let rect = selection.screenshotBounds else {
+            showBanner("スクショ範囲を取得できませんでした")
+            return
+        }
+        guard let savedName = repository.saveImage(img, notebookId: nb.id) else { return }
+        let item = PastedImage(
+            fileName: savedName,
+            x: rect.left + 16,
+            y: rect.top + 16,
+            width: rect.width,
+            height: rect.height
+        )
+        mutateCurrentPage(pushUndo: true) { $0.images.append(item) }
+        selection = LassoSelection()
+        showBanner("高画質スクショをページに貼り付けました")
+    }
+
+    func copyLassoScreenshotToClipboard() {
+        guard let img = captureLassoScreenshotImage(scale: 3.0) else {
+            showBanner("スクショ範囲を取得できませんでした")
+            return
+        }
+        UIPasteboard.general.image = img
+        showBanner("高画質スクショをクリップボードにコピーしました")
+    }
+
+    func recognizeLassoToText() {
+        guard let img = captureLassoScreenshotImage(scale: 2.5) else {
+            showBanner("選択範囲の画像を生成できませんでした")
+            return
+        }
+        isRecognizingText = true
+        let lang = preferences.appLanguage
+        Task {
+            let text = await TextRecognitionManager.recognizeImage(img, language: lang)
+            isRecognizingText = false
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                showBanner("選択範囲から文字を認識できませんでした")
+            } else {
+                ocrConvertedText = text
+                showOcrConvertSheet = true
+            }
+        }
+    }
+
+    func applyOcrTextToPage(text: String, replaceSelection: Bool) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let page = currentPage else { return }
+        let rect = selection.bounds ?? RectBounds(left: page.widthPt * 0.2, top: page.heightPt * 0.2, right: page.widthPt * 0.8, bottom: page.heightPt * 0.35)
+        let tb = TextBoxItem(
+            text: trimmed,
+            x: rect.left,
+            y: rect.top,
+            width: max(140, rect.width),
+            height: max(40, rect.height),
+            fontSizePt: 16,
+            colorArgb: penSettings.colorArgb
+        )
+        mutateCurrentPage(pushUndo: true) { p in
+            if replaceSelection {
+                p.strokes.removeAll { selection.strokeIds.contains($0.id) }
+            }
+            p.textBoxes.append(tb)
+        }
+        selection = LassoSelection()
+        showOcrConvertSheet = false
+        showBanner("認識したテキストを配置しました")
+    }
+
+    // MARK: - Page Management, Bookmarks, Mask Tapes, Notebook Duplicate
+
+    func rotatePages90(at indices: Set<Int>) {
+        guard var nb = currentNotebook else { return }
+        for idx in indices where idx >= 0 && idx < nb.pages.count {
+            let oldW = nb.pages[idx].widthPt
+            let oldH = nb.pages[idx].heightPt
+            nb.pages[idx].widthPt = oldH
+            nb.pages[idx].heightPt = oldW
+            for i in nb.pages[idx].strokes.indices {
+                for j in nb.pages[idx].strokes[i].points.indices {
+                    let x = nb.pages[idx].strokes[i].points[j].x
+                    let y = nb.pages[idx].strokes[i].points[j].y
+                    nb.pages[idx].strokes[i].points[j].x = oldH - y
+                    nb.pages[idx].strokes[i].points[j].y = x
+                }
+            }
+            for i in nb.pages[idx].images.indices {
+                let im = nb.pages[idx].images[i]
+                nb.pages[idx].images[i].x = oldH - (im.y + im.height)
+                nb.pages[idx].images[i].y = im.x
+                nb.pages[idx].images[i].width = im.height
+                nb.pages[idx].images[i].height = im.width
+            }
+            for i in nb.pages[idx].textBoxes.indices {
+                let tb = nb.pages[idx].textBoxes[i]
+                nb.pages[idx].textBoxes[i].x = oldH - (tb.y + tb.height)
+                nb.pages[idx].textBoxes[i].y = tb.x
+            }
+        }
+        nb.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+        currentNotebook = nb
+        repository.saveNotebook(nb)
+        showBanner("\(indices.count)ページを90°回転しました")
+    }
+
+    func movePage(from: Int, to: Int) {
+        guard var nb = currentNotebook,
+              from >= 0, from < nb.pages.count,
+              to >= 0, to < nb.pages.count, from != to else { return }
+        let moved = nb.pages.remove(at: from)
+        nb.pages.insert(moved, at: to)
+        nb.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+        currentNotebook = nb
+        if currentPageIndex == from { currentPageIndex = to }
+        repository.saveNotebook(nb)
+    }
+
+    func togglePageBookmark(at index: Int, label: String? = nil) {
+        guard var nb = currentNotebook, index >= 0, index < nb.pages.count else { return }
+        if let label = label {
+            nb.pages[index].isBookmarked = true
+            nb.pages[index].bookmarkLabel = label
+        } else {
+            nb.pages[index].isBookmarked.toggle()
+        }
+        nb.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+        currentNotebook = nb
+        repository.saveNotebook(nb)
+    }
+
+    func changeCurrentPageTemplate(template: PaperTemplate, background: PaperBackgroundColor) {
+        mutateCurrentPage(pushUndo: true) { p in
+            p.template = template
+            p.backgroundColor = background
+        }
+        showBanner("このページの用紙を変更しました")
+    }
+
+    func clearCurrentPage() {
+        mutateCurrentPage(pushUndo: true) { p in
+            p.strokes.removeAll()
+            p.images.removeAll()
+            p.textBoxes.removeAll()
+            p.maskTapes.removeAll()
+        }
+        selection = LassoSelection()
+        showBanner("現在のページをクリアしました")
+    }
+
+    func setAllMaskTapesRevealed(_ revealed: Bool) {
+        mutateCurrentPage(pushUndo: false) { p in
+            for i in p.maskTapes.indices {
+                p.maskTapes[i].isRevealed = revealed
+            }
+        }
+        showBanner(revealed ? "すべての暗記シートを開きました" : "すべての暗記シートを隠しました")
+    }
+
+    func duplicateNotebook(_ id: String) {
+        guard var orig = notebooks.first(where: { $0.id == id }) else { return }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        orig.id = UUID().uuidString
+        orig.title = "\(orig.title) (コピー)"
+        orig.createdAt = now
+        orig.updatedAt = now
+        orig.pages = orig.pages.map { var p = $0; p.id = UUID().uuidString; return p }
+        repository.saveNotebook(orig)
+        notebooks = repository.listNotebooks()
+        showBanner("ノートを複製しました")
+    }
+
+    func moveToolOrder(from: Int, to: Int) {
+        var order = preferences.normalizedToolOrder()
+        guard from >= 0, from < order.count, to >= 0, to < order.count, from != to else { return }
+        let item = order.remove(at: from)
+        order.insert(item, at: to)
+        updatePreferences { $0.toolOrder = order }
+    }
+
+    func resetToolOrder() {
+        updatePreferences { $0.toolOrder = ActiveTool.allCases }
+        showBanner("ツールの順番を初期状態に戻しました")
+    }
+
     func handleApplePencilDoubleTap() {
         switch preferences.stylusDoubleTapAction {
         case .TOGGLE_ERASER:
@@ -418,6 +821,40 @@ final class AppStore: ObservableObject {
             }
             isRecognizingText = false
             showBanner(text.isEmpty ? "文字を検出できませんでした" : "文字認識完了（検索対象に追加しました）")
+        }
+    }
+
+    func recognizeAllNotebooksForSearch() {
+        guard !isRecognizingText else { return }
+        isRecognizingText = true
+        let lang = preferences.appLanguage
+        let snapshot = notebooks
+        Task {
+            var updatedCount = 0
+            for var nb in snapshot {
+                var changed = false
+                for idx in nb.pages.indices {
+                    if !nb.pages[idx].strokes.isEmpty || nb.pages[idx].pdfFileName != nil {
+                        if let img = repository.renderPageImage(nb, pageIndex: idx, scale: 1.5, includePaperBackground: false) {
+                            let text = await TextRecognitionManager.recognizeImage(img, language: lang)
+                            if !text.isEmpty && text != nb.pages[idx].recognizedText {
+                                nb.pages[idx].recognizedText = text
+                                changed = true
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    repository.saveNotebook(nb)
+                    updatedCount += 1
+                }
+            }
+            notebooks = repository.listNotebooks()
+            if let cur = currentNotebook {
+                currentNotebook = notebooks.first { $0.id == cur.id }
+            }
+            isRecognizingText = false
+            showBanner("全ノート一括OCR完了（\(updatedCount)冊を更新）")
         }
     }
 

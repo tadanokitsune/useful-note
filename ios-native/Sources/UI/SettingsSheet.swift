@@ -34,19 +34,44 @@ struct SettingsSheet: View {
                         get: { store.preferences.holdToSnapEnabled },
                         set: { v in store.updatePreferences { $0.holdToSnapEnabled = v } }
                     ))
+                    if store.preferences.holdToSnapEnabled {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("長押し図形化の待機時間: \(store.preferences.holdToSnapDelayMs) ms")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(store.preferences.holdToSnapDelayMs) },
+                                    set: { v in store.updatePreferences { $0.holdToSnapDelayMs = Int64(v) } }
+                                ),
+                                in: 250...900,
+                                step: 50
+                            )
+                        }
+                    }
                     Toggle("閉じた図形を自動で半透明塗りつぶし", isOn: Binding(
                         get: { store.preferences.autoFillClosedShapes },
                         set: { v in store.updatePreferences { $0.autoFillClosedShapes = v } }
                     ))
+                    Toggle("投げ縄は全体を囲んだもののみ選択", isOn: Binding(
+                        get: { store.preferences.lassoRequireFullEnclosure },
+                        set: { v in store.updatePreferences { $0.lassoRequireFullEnclosure = v } }
+                    ))
                 }
 
                 // 2. Display & Toolbar
-                Section("表示・言語") {
+                Section("表示・言語・ガイド") {
                     Picker(store.tr("language"), selection: Binding(
                         get: { store.preferences.appLanguage },
                         set: { v in store.updatePreferences { $0.appLanguage = v } }
                     )) {
                         ForEach(AppLanguage.allCases) { l in Text(l.nativeLabel).tag(l) }
+                    }
+                    Picker("書き込みガイド", selection: Binding(
+                        get: { store.preferences.writingGuideStyle },
+                        set: { v in store.updatePreferences { $0.writingGuideStyle = v } }
+                    )) {
+                        ForEach(WritingGuideStyle.allCases) { g in Text(g.labelJa).tag(g) }
                     }
                     Toggle(store.tr("dark_mode"), isOn: Binding(
                         get: { store.preferences.darkMode },
@@ -56,6 +81,37 @@ struct SettingsSheet: View {
                         get: { store.preferences.bottomToolbarMode },
                         set: { v in store.updatePreferences { $0.bottomToolbarMode = v } }
                     ))
+                }
+
+                // 2b. Tool Order Customization
+                Section("ツールバーの順番") {
+                    let order = store.preferences.normalizedToolOrder()
+                    ForEach(Array(order.enumerated()), id: \.element.id) { idx, tool in
+                        HStack {
+                            Image(systemName: tool.sfSymbol)
+                                .frame(width: 22)
+                                .foregroundStyle(Color.accentColor)
+                            Text(store.tr("tool_\(tool.rawValue)"))
+                            Spacer()
+                            Button {
+                                store.moveToolOrder(from: idx, to: idx - 1)
+                            } label: {
+                                Image(systemName: "arrow.up.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(idx == 0)
+                            Button {
+                                store.moveToolOrder(from: idx, to: idx + 1)
+                            } label: {
+                                Image(systemName: "arrow.down.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(idx == order.count - 1)
+                        }
+                    }
+                    Button("ツールの順番を初期化") {
+                        store.resetToolOrder()
+                    }
                 }
 
                 // 3. Cloud Sync

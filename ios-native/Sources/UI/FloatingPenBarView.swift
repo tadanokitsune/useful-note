@@ -36,16 +36,17 @@ struct FloatingPenBarView: View {
                     .frame(width: 24, height: 24)
             }
 
-            // 3 Width / Preset Slots
+            // 3 Width / Preset Slots (tap to apply, long-press to save current width/color/lineStyle)
             ForEach(0..<min(3, config.widthPresets.count), id: \.self) { idx in
                 let w = config.widthPresets[idx]
                 let isSel = config.selectedWidthIndex == idx
+                let slotColor = (idx < config.presetColors.count ? config.presetColors[idx] : nil) ?? activeColorArgb
                 Button {
                     applyPreset(idx)
                 } label: {
                     VStack(spacing: 2) {
                         Capsule()
-                            .fill(activeColorArgb.swiftUIColor)
+                            .fill(slotColor.swiftUIColor)
                             .frame(width: 18, height: max(2.0, min(10.0, CGFloat(w) * 0.9)))
                         Text(String(format: "%.1f", w))
                             .font(.system(size: 8, weight: .bold))
@@ -58,6 +59,13 @@ struct FloatingPenBarView: View {
                         RoundedRectangle(cornerRadius: 8)
                             .stroke(isSel ? Color.accentColor : Color.clear, lineWidth: 1.5)
                     )
+                }
+                .contextMenu {
+                    Button {
+                        saveCurrentToPreset(idx)
+                    } label: {
+                        Label("現在の太さ・色・線種をスロット\(idx + 1)に保存", systemImage: "square.and.arrow.down")
+                    }
                 }
             }
 
@@ -177,6 +185,24 @@ struct FloatingPenBarView: View {
             cfg.paletteColors.append(argb)
             store.updatePreferences { $0.penBarConfigs[activePenType.rawValue] = cfg }
         }
+    }
+
+    private func saveCurrentToPreset(_ idx: Int) {
+        var cfg = config
+        while cfg.widthPresets.count <= idx { cfg.widthPresets.append(2.0) }
+        while cfg.presetColors.count <= idx { cfg.presetColors.append(nil) }
+        while cfg.presetLineStyles.count <= idx { cfg.presetLineStyles.append(.SOLID) }
+        if store.activeTool == .HIGHLIGHTER {
+            cfg.widthPresets[idx] = store.highlighterSettings.widthPt
+            cfg.presetColors[idx] = store.highlighterSettings.colorArgb
+        } else {
+            cfg.widthPresets[idx] = store.penSettings.widthPt
+            cfg.presetColors[idx] = store.penSettings.colorArgb
+            cfg.presetLineStyles[idx] = store.penSettings.lineStyle
+        }
+        cfg.selectedWidthIndex = idx
+        store.updatePreferences { $0.penBarConfigs[activePenType.rawValue] = cfg }
+        store.showBanner("スロット\(idx + 1)に現在のペン設定を保存しました")
     }
 
     private func removeColor(_ argb: Int32) {

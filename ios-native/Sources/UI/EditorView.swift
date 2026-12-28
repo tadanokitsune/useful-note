@@ -15,6 +15,12 @@ struct EditorView: View {
     @State private var showShareSheet = false
     @State private var showPhotoPicker = false
     @State private var showSettingsSheet = false
+    @State private var showPageTemplateSheet = false
+    @State private var showClearPageConfirm = false
+    @State private var showSaveStickerAlert = false
+    @State private var stickerNameInput = ""
+    @State private var newTextStickerInput = ""
+    @State private var showBookmarksOnly = false
 
     // Page Sidebar multi-select
     @State private var isSidebarSelectMode = false
@@ -231,6 +237,26 @@ struct EditorView: View {
         .sheet(isPresented: $showSettingsSheet) {
             SettingsSheet(store: store, onPickCloudFolder: {})
         }
+        .sheet(isPresented: $store.showOcrConvertSheet) {
+            OcrConvertSheet(store: store)
+        }
+        .sheet(isPresented: $showPageTemplateSheet) {
+            PageTemplateChangeSheet(store: store)
+        }
+        .alert("マイステッカーとして保存", isPresented: $showSaveStickerAlert) {
+            TextField("ステッカー名", text: $stickerNameInput)
+            Button("保存") {
+                store.saveSelectionAsSticker(name: stickerNameInput)
+                stickerNameInput = ""
+            }
+            Button("キャンセル", role: .cancel) { stickerNameInput = "" }
+        }
+        .alert("現在のページをクリアしますか？", isPresented: $showClearPageConfirm) {
+            Button("クリア", role: .destructive) { store.clearCurrentPage() }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("このページの手書き・画像・テキスト・暗記シートをすべて消去します（戻るボタンで復元可能）。")
+        }
     }
 
     // MARK: - Header Bar (with Direct Export Button & Zoom% Reset)
@@ -337,6 +363,27 @@ struct EditorView: View {
                 Button { store.isPresentation = true } label: {
                     Label(store.tr("presentation"), systemImage: "play.rectangle")
                 }
+                Menu {
+                    ForEach(WritingGuideStyle.allCases) { style in
+                        Button {
+                            store.updatePreferences { $0.writingGuideStyle = style }
+                            store.showBanner("書き込みガイド: \(style.labelJa)")
+                        } label: {
+                            HStack {
+                                Text(style.labelJa)
+                                if store.preferences.writingGuideStyle == style { Image(systemName: "checkmark") }
+                            }
+                        }
+                    }
+                } label: {
+                    Label("書き込みガイド", systemImage: "square.grid.3x3")
+                }
+                Button { showPageTemplateSheet = true } label: {
+                    Label("このページの用紙を変更", systemImage: "doc.plaintext")
+                }
+                Button(role: .destructive) { showClearPageConfirm = true } label: {
+                    Label("現在のページをクリア", systemImage: "trash")
+                }
                 Divider()
                 Button { showSettingsSheet = true } label: {
                     Label(store.tr("settings"), systemImage: "gearshape")
@@ -357,7 +404,7 @@ struct EditorView: View {
     private var editorToolbar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(store.preferences.toolOrder) { tool in
+                ForEach(store.preferences.normalizedToolOrder()) { tool in
                     let isSel = store.activeTool == tool
                     Button {
                         if tool == .PEN {
@@ -393,6 +440,40 @@ struct EditorView: View {
                     .popover(isPresented: tool == .PEN ? $showPenPopover : (tool == .ERASER ? $showEraserPopover : .constant(false))) {
                         if tool == .PEN { penSettingsPopover }
                         else { eraserSettingsPopover }
+                    }
+
+                    // Lasso partial vs full enclosure toggle pill
+                    if tool == .LASSO && isSel {
+                        let fullEnc = store.preferences.lassoRequireFullEnclosure
+                        Button {
+                            let next = !fullEnc
+                            store.updatePreferences { $0.lassoRequireFullEnclosure = next }
+                            store.showBanner(next ? "投げ縄: 全体を囲んだもののみ選択" : "投げ縄: 一部囲いでも選択")
+                        } label: {
+                            Text(fullEnc ? "全体囲い" : "一部囲い")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .background(fullEnc ? Color.accentColor.opacity(0.22) : Color(.secondarySystemBackground))
+                                .foregroundStyle(fullEnc ? Color.accentColor : Color.primary)
+                                .clipShape(Capsule())
+                        }
+                    }
+
+                    // Mask tape reveal-all / hide-all pills
+                    if tool == .TAPE && isSel, let page = store.currentPage, !page.maskTapes.isEmpty {
+                        Button {
+                            store.setAllMaskTapesRevealed(true)
+                        } label: {
+                            Text("全開").font(.caption2.bold()).padding(.horizontal, 8).padding(.vertical, 6)
+                                .background(Color(.secondarySystemBackground)).clipShape(Capsule())
+                        }
+                        Button {
+                            store.setAllMaskTapesRevealed(false)
+                        } label: {
+                            Text("全隠").font(.caption2.bold()).padding(.horizontal, 8).padding(.vertical, 6)
+                                .background(Color(.secondarySystemBackground)).clipShape(Capsule())
+                        }
                     }
                 }
 
@@ -488,27 +569,72 @@ struct EditorView: View {
             ("？質問", .argb(0xFF0F766E)),
             ("◎ 完璧", .argb(0xFFDB2777)),
         ]
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("ステッカーを貼り付け").font(.caption.bold()).foregroundStyle(.secondary)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 95), spacing: 8)], spacing: 8) {
-                ForEach(presets, id: \.0) { label, argb in
-                    Button {
-                        store.insertPresetSticker(label, colorArgb: argb)
-                        showStickerPopover = false
-                    } label: {
-                        Text(label)
-                            .font(.caption.bold())
-                            .foregroundStyle(argb.swiftUIColor)
-                            .padding(.horizontal, 10).padding(.vertical, 7)
-                            .frame(maxWidth: .infinity)
-                            .background(argb.swiftUIColor.opacity(0.12))
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if !store.preferences.customStickers.isEmpty {
+                    Text("マイステッカー").font(.caption.bold()).foregroundStyle(.secondary)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 95), spacing: 8)], spacing: 8) {
+                        ForEach(store.preferences.customStickers) { st in
+                            Button {
+                                store.insertCustomSticker(st)
+                                showStickerPopover = false
+                            } label: {
+                                Text(st.name)
+                                    .font(.caption.bold())
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 8).padding(.vertical, 7)
+                                    .frame(maxWidth: .infinity)
+                                    .background(Color.accentColor.opacity(0.14))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    store.deleteCustomSticker(st.id)
+                                } label: {
+                                    Label("削除", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                }
+
+                Text("テキストステッカー作成").font(.caption.bold()).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    TextField("文字を入力", text: $newTextStickerInput)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+                    Button("追加") {
+                        store.createTextSticker(name: newTextStickerInput, text: newTextStickerInput, colorArgb: store.penSettings.colorArgb)
+                        newTextStickerInput = ""
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(newTextStickerInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                Divider()
+                Text("プリセット").font(.caption.bold()).foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 95), spacing: 8)], spacing: 8) {
+                    ForEach(presets, id: \.0) { label, argb in
+                        Button {
+                            store.insertPresetSticker(label, colorArgb: argb)
+                            showStickerPopover = false
+                        } label: {
+                            Text(label)
+                                .font(.caption.bold())
+                                .foregroundStyle(argb.swiftUIColor)
+                                .padding(.horizontal, 10).padding(.vertical, 7)
+                                .frame(maxWidth: .infinity)
+                                .background(argb.swiftUIColor.opacity(0.12))
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
                     }
                 }
             }
+            .padding()
         }
-        .padding()
-        .frame(width: 240)
+        .frame(width: 270, height: 340)
     }
 
     private var penSettingsPopover: some View {
@@ -543,9 +669,13 @@ struct EditorView: View {
                 ForEach(StabilizationLevel.allCases) { l in Text(l.labelJa).tag(l) }
             }
             .pickerStyle(.segmented)
+
+            Divider()
+            Toggle("蛍光マーカーを直線に補正", isOn: $store.highlighterSettings.straightLineMode)
+                .font(.caption.bold())
         }
         .padding()
-        .frame(width: 310)
+        .frame(width: 320)
     }
 
     private var eraserSettingsPopover: some View {
@@ -571,57 +701,119 @@ struct EditorView: View {
         .frame(width: 250)
     }
 
-    // MARK: - Lasso Action Bar
+    // MARK: - Full Lasso Action Bar
 
     private var lassoActionBar: some View {
-        HStack(spacing: 12) {
-            Button {
-                let sel = store.selection
-                let gid = UUID().uuidString
-                store.mutateCurrentPage(pushUndo: true) { p in
-                    for i in p.strokes.indices where sel.strokeIds.contains(p.strokes[i].id) { p.strokes[i].groupId = gid }
-                    for i in p.images.indices where sel.imageIds.contains(p.images[i].id) { p.images[i].groupId = gid }
-                    for i in p.textBoxes.indices where sel.textBoxIds.contains(p.textBoxes[i].id) { p.textBoxes[i].groupId = gid }
-                }
-                store.showBanner("グループ化しました")
-            } label: { Label("グループ", systemImage: "rectangle.3.group") }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                // High-Res Screenshot (including PDF background!)
+                Button {
+                    store.cropSelectionAndPasteAsImage()
+                } label: { Label("スクショ貼付", systemImage: "camera.viewfinder") }
 
-            Button {
-                let sel = store.selection
-                let newColor = store.penSettings.colorArgb
-                store.mutateCurrentPage(pushUndo: true) { p in
-                    for i in p.strokes.indices where sel.strokeIds.contains(p.strokes[i].id) { p.strokes[i].colorArgb = newColor }
-                }
-                store.showBanner("選択中の色を変更しました")
-            } label: { Label("色変更", systemImage: "paintpalette") }
+                Button {
+                    store.copyLassoScreenshotToClipboard()
+                } label: { Label("コピー", systemImage: "doc.on.clipboard") }
 
-            Button(role: .destructive) {
-                let sel = store.selection
-                store.mutateCurrentPage(pushUndo: true) { p in
-                    p.strokes.removeAll { sel.strokeIds.contains($0.id) }
-                    p.images.removeAll { sel.imageIds.contains($0.id) }
-                    p.textBoxes.removeAll { sel.textBoxIds.contains($0.id) }
-                }
-                store.selection = LassoSelection()
-            } label: { Label("削除", systemImage: "trash") }
+                if store.selection.hasElements {
+                    Button {
+                        store.duplicateLassoSelection()
+                    } label: { Label("複製", systemImage: "plus.square.on.square") }
 
-            Button { store.selection = LassoSelection() } label: { Image(systemName: "xmark") }
+                    Button {
+                        let sel = store.selection
+                        let gid = UUID().uuidString
+                        store.mutateCurrentPage(pushUndo: true) { p in
+                            for i in p.strokes.indices where sel.strokeIds.contains(p.strokes[i].id) { p.strokes[i].groupId = gid }
+                            for i in p.images.indices where sel.imageIds.contains(p.images[i].id) { p.images[i].groupId = gid }
+                            for i in p.textBoxes.indices where sel.textBoxIds.contains(p.textBoxes[i].id) { p.textBoxes[i].groupId = gid }
+                        }
+                        store.showBanner("グループ化しました")
+                    } label: { Label("グループ", systemImage: "rectangle.3.group") }
+
+                    Button {
+                        store.ungroupLassoSelection()
+                    } label: { Label("解除", systemImage: "rectangle.3.group.bubble.left") }
+
+                    Button {
+                        let sel = store.selection
+                        let newColor = store.penSettings.colorArgb
+                        store.mutateCurrentPage(pushUndo: true) { p in
+                            for i in p.strokes.indices where sel.strokeIds.contains(p.strokes[i].id) { p.strokes[i].colorArgb = newColor }
+                        }
+                        store.showBanner("選択中の色を変更しました")
+                    } label: { Label("色変更", systemImage: "paintpalette") }
+
+                    if !store.selection.strokeIds.isEmpty {
+                        Menu {
+                            ForEach([0.8, 1.5, 2.5, 4.0, 6.0], id: \.self) { w in
+                                Button("\(String(format: "%.1f", w)) pt") {
+                                    store.restyleLassoSelectionWidth(w)
+                                }
+                            }
+                        } label: {
+                            Label("太さ", systemImage: "lineweight")
+                        }
+                    }
+
+                    Menu {
+                        ForEach(LayerOrderAction.allCases, id: \.self) { act in
+                            Button(act.labelJa) { store.reorderLassoSelectionLayer(act) }
+                        }
+                    } label: {
+                        Label("順序", systemImage: "square.3.layers.3d")
+                    }
+
+                    Button {
+                        store.recognizeLassoToText()
+                    } label: { Label("文字変換", systemImage: "text.viewfinder") }
+
+                    if !store.selection.strokeIds.isEmpty {
+                        Button {
+                            stickerNameInput = ""
+                            showSaveStickerAlert = true
+                        } label: { Label("ステッカー", systemImage: "sparkles") }
+                    }
+
+                    Button(role: .destructive) {
+                        let sel = store.selection
+                        store.mutateCurrentPage(pushUndo: true) { p in
+                            p.strokes.removeAll { sel.strokeIds.contains($0.id) }
+                            p.images.removeAll { sel.imageIds.contains($0.id) }
+                            p.textBoxes.removeAll { sel.textBoxIds.contains($0.id) }
+                        }
+                        store.selection = LassoSelection()
+                    } label: { Label("削除", systemImage: "trash") }
+                }
+
+                Button { store.selection = LassoSelection() } label: { Image(systemName: "xmark") }
+            }
+            .font(.caption.bold())
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
         }
-        .font(.caption.bold())
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .frame(maxWidth: min(680, UIScreen.main.bounds.width - 24))
         .background(.ultraThinMaterial)
         .clipShape(Capsule())
         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
     }
 
-    // MARK: - Page List Sidebar
+    // MARK: - Page List Sidebar (with Rotate 90°, Reorder, Bookmarks)
 
     private func pageSidebarView(notebook: Notebook) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("ページ一覧 (\(notebook.pages.count))").font(.subheadline.bold())
+        let indices: [Int] = notebook.pages.indices.filter { idx in
+            !showBookmarksOnly || notebook.pages[idx].isBookmarked
+        }
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("ページ (\(notebook.pages.count))").font(.subheadline.bold())
                 Spacer()
+                Button {
+                    showBookmarksOnly.toggle()
+                } label: {
+                    Image(systemName: showBookmarksOnly ? "bookmark.fill" : "bookmark")
+                        .foregroundStyle(showBookmarksOnly ? Color.orange : Color.secondary)
+                }
                 Button(isSidebarSelectMode ? "完了" : "選択") {
                     isSidebarSelectMode.toggle()
                     selectedPageIndices.removeAll()
@@ -633,34 +825,41 @@ struct EditorView: View {
             .background(Color(.secondarySystemBackground))
 
             if isSidebarSelectMode && !selectedPageIndices.isEmpty {
-                HStack(spacing: 12) {
-                    Button("複製") {
-                        store.duplicatePages(at: selectedPageIndices)
-                        selectedPageIndices.removeAll()
-                        isSidebarSelectMode = false
-                    }
-                    Button("PDF書き出し") {
-                        if let pdfUrl = store.repository.exportNotebookAsPdf(notebook, pageIndices: selectedPageIndices.sorted(), includePaperBackground: exportIncludePaper) {
-                            shareItems = [pdfUrl]
-                            showShareSheet = true
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        Button("複製") {
+                            store.duplicatePages(at: selectedPageIndices)
+                            selectedPageIndices.removeAll()
+                            isSidebarSelectMode = false
+                        }
+                        Button("90°回転") {
+                            store.rotatePages90(at: selectedPageIndices)
+                        }
+                        Button("PDF書き出し") {
+                            if let pdfUrl = store.repository.exportNotebookAsPdf(notebook, pageIndices: selectedPageIndices.sorted(), includePaperBackground: exportIncludePaper) {
+                                shareItems = [pdfUrl]
+                                showShareSheet = true
+                            }
+                        }
+                        Button("削除", role: .destructive) {
+                            store.deletePages(at: selectedPageIndices)
+                            selectedPageIndices.removeAll()
+                            isSidebarSelectMode = false
                         }
                     }
-                    Button("削除", role: .destructive) {
-                        store.deletePages(at: selectedPageIndices)
-                        selectedPageIndices.removeAll()
-                        isSidebarSelectMode = false
-                    }
+                    .font(.caption.bold())
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
                 }
-                .font(.caption.bold())
-                .padding(.vertical, 6)
             }
 
             ScrollView {
                 LazyVStack(spacing: 10) {
-                    ForEach(Array(notebook.pages.enumerated()), id: \.element.id) { idx, _ in
+                    ForEach(indices, id: \.self) { idx in
+                        let page = notebook.pages[idx]
                         let isCur = idx == store.currentPageIndex
                         let isChecked = selectedPageIndices.contains(idx)
-                        HStack(spacing: 10) {
+                        HStack(spacing: 8) {
                             if isSidebarSelectMode {
                                 Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(isChecked ? Color.accentColor : .secondary)
@@ -669,12 +868,36 @@ struct EditorView: View {
                                 Image(uiImage: thumb)
                                     .resizable()
                                     .scaledToFit()
-                                    .frame(width: 56, height: 74)
+                                    .frame(width: 52, height: 68)
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
                                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(isCur ? Color.accentColor : Color.gray.opacity(0.3), lineWidth: isCur ? 2 : 1))
                             }
-                            Text("P.\(idx + 1)")
-                                .font(.subheadline.weight(isCur ? .bold : .regular))
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("P.\(idx + 1)")
+                                    .font(.subheadline.weight(isCur ? .bold : .regular))
+                                if !page.bookmarkLabel.isEmpty {
+                                    Text(page.bookmarkLabel).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                HStack(spacing: 6) {
+                                    Button {
+                                        store.togglePageBookmark(at: idx)
+                                    } label: {
+                                        Image(systemName: page.isBookmarked ? "bookmark.fill" : "bookmark")
+                                            .font(.caption)
+                                            .foregroundStyle(page.isBookmarked ? Color.orange : Color.secondary)
+                                    }
+                                    if idx > 0 {
+                                        Button { store.movePage(from: idx, to: idx - 1) } label: {
+                                            Image(systemName: "arrow.up").font(.caption2)
+                                        }
+                                    }
+                                    if idx < notebook.pages.count - 1 {
+                                        Button { store.movePage(from: idx, to: idx + 1) } label: {
+                                            Image(systemName: "arrow.down").font(.caption2)
+                                        }
+                                    }
+                                }
+                            }
                             Spacer()
                         }
                         .padding(8)
@@ -697,20 +920,20 @@ struct EditorView: View {
                 .padding(10)
             }
         }
-        .frame(width: 230)
+        .frame(width: 245)
         .background(.regularMaterial)
         .shadow(color: .black.opacity(0.18), radius: 12, x: 4)
     }
 
-    // MARK: - Export Sheet
+    // MARK: - Export Sheet (PDF / Current Page PDF / PNG / JPEG / Copy)
 
     private var exportSheetView: some View {
         NavigationView {
             Form {
                 Section("書き出し設定") {
-                    Toggle("背景の罫線・方眼を含める", isOn: $exportIncludePaper)
+                    Toggle("背景の罫線・方眼を含める（OFFで白紙）", isOn: $exportIncludePaper)
                 }
-                Section("形式を選択") {
+                Section("PDF 書き出し") {
                     Button {
                         if let nb = store.currentNotebook,
                            let pdfUrl = store.repository.exportNotebookAsPdf(nb, includePaperBackground: exportIncludePaper) {
@@ -723,13 +946,48 @@ struct EditorView: View {
                     }
                     Button {
                         if let nb = store.currentNotebook,
+                           let pdfUrl = store.repository.exportNotebookAsPdf(nb, pageIndices: [store.currentPageIndex], includePaperBackground: exportIncludePaper) {
+                            shareItems = [pdfUrl]
+                            showExportSheet = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
+                        }
+                    } label: {
+                        Label("現在のページのみ PDF で共有", systemImage: "doc")
+                    }
+                }
+                Section("画像書き出し・コピー") {
+                    Button {
+                        if let nb = store.currentNotebook,
                            let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper) {
                             shareItems = [img]
                             showExportSheet = false
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
                         }
                     } label: {
-                        Label("現在のページを高画質 PNG 画像で共有", systemImage: "photo")
+                        Label("現在のページを高画質 PNG で共有", systemImage: "photo")
+                    }
+                    Button {
+                        if let nb = store.currentNotebook,
+                           let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper),
+                           let jpgData = img.jpegData(compressionQuality: 0.92) {
+                            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(nb.title)_P\(store.currentPageIndex + 1).jpg")
+                            try? jpgData.write(to: url)
+                            shareItems = [url]
+                            showExportSheet = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
+                        }
+                    } label: {
+                        Label("現在のページを JPEG で共有", systemImage: "photo.fill")
+                    }
+                    Button {
+                        if let nb = store.currentNotebook,
+                           let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper) {
+                            UIPasteboard.general.image = img
+                            showExportSheet = false
+                            store.showBanner("現在のページをクリップボードにコピーしました")
+                        }
+                    } label: {
+                        Label("現在のページをクリップボードにコピー", systemImage: "doc.on.clipboard")
                     }
                 }
             }
@@ -738,6 +996,85 @@ struct EditorView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(store.tr("close")) { showExportSheet = false }
+                }
+            }
+        }
+    }
+}
+
+private struct OcrConvertSheet: View {
+    @ObservedObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationView {
+            VStack(spacing: 14) {
+                Text("認識されたテキストを編集して配置できます")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextEditor(text: $store.ocrConvertedText)
+                    .padding(8)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.3)))
+                HStack(spacing: 12) {
+                    Button("そのまま追加") {
+                        store.applyOcrTextToPage(text: store.ocrConvertedText, replaceSelection: false)
+                        dismiss()
+                    }
+                    .buttonStyle(.bordered)
+                    Button("手書きを置換して配置") {
+                        store.applyOcrTextToPage(text: store.ocrConvertedText, replaceSelection: true)
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            .padding()
+            .navigationTitle("手書き→テキスト変換")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("閉じる") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct PageTemplateChangeSheet: View {
+    @ObservedObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var template: PaperTemplate = .GRID_5MM
+    @State private var bgColor: PaperBackgroundColor = .WHITE
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section("用紙テンプレート") {
+                    Picker("テンプレート", selection: $template) {
+                        ForEach(PaperTemplate.allCases) { t in Text(t.labelJa).tag(t) }
+                    }
+                }
+                Section("用紙カラー") {
+                    Picker("カラー", selection: $bgColor) {
+                        ForEach(PaperBackgroundColor.allCases) { c in Text(c.labelJa).tag(c) }
+                    }
+                }
+            }
+            .navigationTitle("このページの用紙を変更")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                if let p = store.currentPage {
+                    template = p.template
+                    bgColor = p.backgroundColor
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("適用") {
+                        store.changeCurrentPageTemplate(template: template, background: bgColor)
+                        dismiss()
+                    }
                 }
             }
         }

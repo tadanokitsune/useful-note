@@ -58,8 +58,13 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     private var lassoPath: [CGPoint] = []
     private var isMovingSelection = false
     private var isScalingSelection = false
+    private var isScalingXOnly = false
+    private var isScalingYOnly = false
+    private var isRotatingSelection = false
     private var selDragLastPt: CGPoint = .zero
     private var selScaleAnchor: CGPoint = .zero
+    private var selRotatePivot: CGPoint = .zero
+    private var selPrevAngle: CGFloat = 0
 
     // Zoom target box drag state
     private var isDraggingZoomTarget = false
@@ -386,17 +391,43 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             setNeedsDisplay()
 
         case .LASSO:
-            // If tapping inside existing selection bounds -> drag or scale!
+            // If tapping inside existing selection bounds -> drag, scale, independent X/Y resize, or rotate!
             if !store.selection.isEmpty, let b = store.selection.bounds {
                 let r = b.cgRect.insetBy(dx: -8, dy: -8)
+                let hitR = max(16.0, 18.0 / viewScale)
+                // Top-center rotation handle
+                let rotHandle = CGPoint(x: r.midX, y: r.minY - 22.0 / viewScale)
+                if store.selection.hasElements && hypot(pt.x - rotHandle.x, pt.y - rotHandle.y) <= hitR {
+                    isRotatingSelection = true
+                    selRotatePivot = CGPoint(x: r.midX, y: r.midY)
+                    selPrevAngle = atan2(pt.y - selRotatePivot.y, pt.x - selRotatePivot.x)
+                    return
+                }
+                // Independent X / Y edge handles when only rectangle shapes are selected
+                if canIndependentRectResize(page: page, sel: store.selection) {
+                    let rightMid = CGPoint(x: r.maxX, y: r.midY)
+                    let bottomMid = CGPoint(x: r.midX, y: r.maxY)
+                    if hypot(pt.x - rightMid.x, pt.y - rightMid.y) <= hitR {
+                        isScalingXOnly = true
+                        selScaleAnchor = CGPoint(x: r.minX, y: r.midY)
+                        selDragLastPt = pt
+                        return
+                    }
+                    if hypot(pt.x - bottomMid.x, pt.y - bottomMid.y) <= hitR {
+                        isScalingYOnly = true
+                        selScaleAnchor = CGPoint(x: r.midX, y: r.minY)
+                        selDragLastPt = pt
+                        return
+                    }
+                }
                 let brCorner = CGPoint(x: r.maxX, y: r.maxY)
-                if hypot(pt.x - brCorner.x, pt.y - brCorner.y) <= max(16, 18 / viewScale) {
+                if store.selection.hasElements && hypot(pt.x - brCorner.x, pt.y - brCorner.y) <= hitR {
                     isScalingSelection = true
                     selScaleAnchor = CGPoint(x: r.minX, y: r.minY)
                     selDragLastPt = pt
                     return
                 }
-                if r.contains(pt) {
+                if store.selection.hasElements && r.contains(pt) {
                     isMovingSelection = true
                     selDragLastPt = pt
                     return
@@ -532,6 +563,35 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             return
         }
 
+        if isRotatingSelection {
+            let curAngle = atan2(pt.y - selRotatePivot.y, pt.x - selRotatePivot.x)
+            let delta = curAngle - selPrevAngle
+            selPrevAngle = curAngle
+            rotateSelection(deltaRad: Double(delta), pivot: selRotatePivot)
+            setNeedsDisplay()
+            return
+        }
+
+        if isScalingXOnly {
+            let prevDx = max(10.0, Double(abs(selDragLastPt.x - selScaleAnchor.x)))
+            let curDx = max(10.0, Double(abs(pt.x - selScaleAnchor.x)))
+            let sx = max(0.5, min(2.0, curDx / prevDx))
+            selDragLastPt = pt
+            scaleSelectionXY(sx: sx, sy: 1.0, anchor: selScaleAnchor)
+            setNeedsDisplay()
+            return
+        }
+
+        if isScalingYOnly {
+            let prevDy = max(10.0, Double(abs(selDragLastPt.y - selScaleAnchor.y)))
+            let curDy = max(10.0, Double(abs(pt.y - selScaleAnchor.y)))
+            let sy = max(0.5, min(2.0, curDy / prevDy))
+            selDragLastPt = pt
+            scaleSelectionXY(sx: 1.0, sy: sy, anchor: selScaleAnchor)
+            setNeedsDisplay()
+            return
+        }
+
         if isScalingSelection {
             let prevDist = max(12.0, Double(hypot(selDragLastPt.x - selScaleAnchor.x, selDragLastPt.y - selScaleAnchor.y)))
             let curDist = max(12.0, Double(hypot(pt.x - selScaleAnchor.x, pt.y - selScaleAnchor.y)))
@@ -586,10 +646,24 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
 
         if let stab = stabilizer, var st = activeStroke {
             let finalPts = stab.finish()
-            st.points = finalPts.isEmpty ? st.points : finalPts
+            if !st.isShape && !st.isStraightLine {
+                st.points = finalPts.isEmpty ? st.points : finalPts
+            }
             stabilizer = nil
             activeStroke = nil
             activeTouch = nil
+
+            // Tap on existing text box text even in PEN mode -> open text editor!
+            if !st.isShape && !st.isStraightLine,
+               st.bounds.width < 4.5 && st.bounds.height < 4.5,
+               let firstPt = st.points.first,
+               let page = activePage,
+               let hitTb = page.textBoxes.reversed().first(where: { $0.bounds.cgRect.contains(CGPoint(x: firstPt.x, y: firstPt.y)) }) {
+                store.activeTool = .TEXT
+                store.editingTextBox = hitTb
+                setNeedsDisplay()
+                return
+            }
 
             // Scratch-to-erase detection!
             if st.penType != .HIGHLIGHTER && !st.isShape && !st.isStraightLine && EraserEngine.isScratchGesture(points: st.points) {
@@ -626,9 +700,12 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             return
         }
 
-        if isMovingSelection || isScalingSelection {
+        if isMovingSelection || isScalingSelection || isScalingXOnly || isScalingYOnly || isRotatingSelection {
             isMovingSelection = false
             isScalingSelection = false
+            isScalingXOnly = false
+            isScalingYOnly = false
+            isRotatingSelection = false
             activeTouch = nil
             store.persistCurrentNotebook()
             return
@@ -648,7 +725,12 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                     store.mutateCurrentPage(pushUndo: true) { $0.maskTapes.append(tape) }
                 }
             } else if let page = activePage {
-                store.selection = LassoEngine.select(page: page, polygon: poly, isRect: store.lassoMode == .RECTANGLE)
+                store.selection = LassoEngine.select(
+                    page: page,
+                    polygon: poly,
+                    isRect: store.lassoMode == .RECTANGLE,
+                    requireFullEnclosure: store.preferences.lassoRequireFullEnclosure
+                )
             }
             setNeedsDisplay()
             return
@@ -670,6 +752,9 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         draggingVertexIdx = -1
         isMovingSelection = false
         isScalingSelection = false
+        isScalingXOnly = false
+        isScalingYOnly = false
+        isRotatingSelection = false
         setNeedsDisplay()
     }
 
@@ -718,7 +803,28 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     @MainActor
     private func trySnapActiveStroke() {
         guard let store = store, var st = activeStroke, let page = activePage else { return }
-        guard let rec = ShapeRecognizer.recognize(points: st.points, existingStrokes: page.strokes) else { return }
+        guard var rec = ShapeRecognizer.recognize(points: st.points, existingStrokes: page.strokes) else { return }
+        if rec.kind == .line, rec.vertices.count >= 2 {
+            let (snappedStart, snappedEnd) = LassoEngine.snapStraightLineEndpoints(
+                start: rec.vertices[0],
+                end: rec.vertices[1],
+                existingStrokes: page.strokes
+            )
+            if snappedStart != rec.vertices[0] || snappedEnd != rec.vertices[1] {
+                rec.vertices[0] = snappedStart
+                rec.vertices[1] = snappedEnd
+                let w = st.baseWidthPt
+                rec.points = (0...16).map { i in
+                    let t = Double(i) / 16.0
+                    return StrokePoint(
+                        x: Double(snappedStart.x) + (Double(snappedEnd.x) - Double(snappedStart.x)) * t,
+                        y: Double(snappedStart.y) + (Double(snappedEnd.y) - Double(snappedStart.y)) * t,
+                        pressure: 0.5,
+                        width: w
+                    )
+                }
+            }
+        }
         st.points = rec.points
         st.isShape = rec.kind != .line
         st.isStraightLine = rec.kind == .line
@@ -730,6 +836,61 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         store.showBanner("\(rec.labelJa)に補正しました")
         setNeedsDisplay()
+    }
+
+    private func canIndependentRectResize(page: PageData, sel: LassoSelection) -> Bool {
+        guard !sel.strokeIds.isEmpty, sel.imageIds.isEmpty, sel.textBoxIds.isEmpty else { return false }
+        let selected = page.strokes.filter { sel.strokeIds.contains($0.id) }
+        return !selected.isEmpty && selected.allSatisfy { $0.isShape }
+    }
+
+    private func scaleSelectionXY(sx: Double, sy: Double, anchor: CGPoint) {
+        guard let store = store else { return }
+        let sel = store.selection
+        let ax = Double(anchor.x), ay = Double(anchor.y)
+        store.mutateCurrentPage(pushUndo: false) { p in
+            for i in p.strokes.indices where sel.strokeIds.contains(p.strokes[i].id) {
+                for j in p.strokes[i].points.indices {
+                    p.strokes[i].points[j].x = ax + (p.strokes[i].points[j].x - ax) * sx
+                    p.strokes[i].points[j].y = ay + (p.strokes[i].points[j].y - ay) * sy
+                }
+            }
+        }
+        if let page = activePage {
+            store.selection.bounds = LassoEngine.computeBounds(page: page, selection: store.selection)
+        }
+    }
+
+    private func rotateSelection(deltaRad: Double, pivot: CGPoint) {
+        guard let store = store else { return }
+        let sel = store.selection
+        let px = Double(pivot.x), py = Double(pivot.y)
+        let cosA = cos(deltaRad), sinA = sin(deltaRad)
+        store.mutateCurrentPage(pushUndo: false) { p in
+            for i in p.strokes.indices where sel.strokeIds.contains(p.strokes[i].id) {
+                for j in p.strokes[i].points.indices {
+                    let dx = p.strokes[i].points[j].x - px
+                    let dy = p.strokes[i].points[j].y - py
+                    p.strokes[i].points[j].x = px + dx * cosA - dy * sinA
+                    p.strokes[i].points[j].y = py + dx * sinA + dy * cosA
+                }
+            }
+            for i in p.images.indices where sel.imageIds.contains(p.images[i].id) {
+                let cx = p.images[i].x + p.images[i].width * 0.5 - px
+                let cy = p.images[i].y + p.images[i].height * 0.5 - py
+                p.images[i].x = px + cx * cosA - cy * sinA - p.images[i].width * 0.5
+                p.images[i].y = py + cx * sinA + cy * cosA - p.images[i].height * 0.5
+            }
+            for i in p.textBoxes.indices where sel.textBoxIds.contains(p.textBoxes[i].id) {
+                let cx = p.textBoxes[i].x + p.textBoxes[i].width * 0.5 - px
+                let cy = p.textBoxes[i].y + p.textBoxes[i].height * 0.5 - py
+                p.textBoxes[i].x = px + cx * cosA - cy * sinA - p.textBoxes[i].width * 0.5
+                p.textBoxes[i].y = py + cx * sinA + cy * cosA - p.textBoxes[i].height * 0.5
+            }
+        }
+        if let page = activePage {
+            store.selection.bounds = LassoEngine.computeBounds(page: page, selection: store.selection)
+        }
     }
 
     private func applyErase(at pt: CGPoint) {
@@ -828,6 +989,69 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             activeStroke: activeStroke,
             selection: readOnlyOverride ? nil : store.selection
         )
+
+        // Writing Guide Overlay (文字バランスガイド)
+        if !readOnlyOverride && store.preferences.writingGuideStyle != .NONE {
+            ctx.saveGState()
+            ctx.setStrokeColor(UIColor.systemTeal.withAlphaComponent(0.28).cgColor)
+            ctx.setLineWidth(0.9 / viewScale)
+            ctx.setLineDash(phase: 0, lengths: [4 / viewScale, 4 / viewScale])
+            let step: CGFloat = 48
+            switch store.preferences.writingGuideStyle {
+            case .CENTER_CROSS:
+                var y: CGFloat = step
+                while y < CGFloat(page.heightPt) {
+                    ctx.move(to: CGPoint(x: 16, y: y)); ctx.addLine(to: CGPoint(x: CGFloat(page.widthPt) - 16, y: y))
+                    y += step
+                }
+                ctx.move(to: CGPoint(x: CGFloat(page.widthPt) * 0.5, y: 16))
+                ctx.addLine(to: CGPoint(x: CGFloat(page.widthPt) * 0.5, y: CGFloat(page.heightPt) - 16))
+            case .GRID_BOX:
+                var y: CGFloat = 24
+                while y + step <= CGFloat(page.heightPt) - 16 {
+                    var x: CGFloat = 24
+                    while x + step <= CGFloat(page.widthPt) - 16 {
+                        ctx.stroke(CGRect(x: x, y: y, width: step, height: step))
+                        ctx.move(to: CGPoint(x: x + step * 0.5, y: y)); ctx.addLine(to: CGPoint(x: x + step * 0.5, y: y + step))
+                        ctx.move(to: CGPoint(x: x, y: y + step * 0.5)); ctx.addLine(to: CGPoint(x: x + step, y: y + step * 0.5))
+                        x += step + 8
+                    }
+                    y += step + 8
+                }
+            case .BASELINE:
+                var y: CGFloat = 40
+                while y < CGFloat(page.heightPt) - 16 {
+                    ctx.move(to: CGPoint(x: 16, y: y)); ctx.addLine(to: CGPoint(x: CGFloat(page.widthPt) - 16, y: y))
+                    y += 28
+                }
+            case .NONE:
+                break
+            }
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+
+        // Selection Rotation & Independent X/Y Resize Handles
+        if !readOnlyOverride, !store.selection.isEmpty, store.selection.hasElements, let b = store.selection.bounds {
+            let r = b.cgRect.insetBy(dx: -8, dy: -8)
+            let hr = 6.0 / viewScale
+            let rotPt = CGPoint(x: r.midX, y: r.minY - 22.0 / viewScale)
+            ctx.setStrokeColor(UIColor.systemGreen.cgColor)
+            ctx.setLineWidth(1.4 / viewScale)
+            ctx.move(to: CGPoint(x: r.midX, y: r.minY))
+            ctx.addLine(to: rotPt)
+            ctx.strokePath()
+            ctx.setFillColor(UIColor.systemGreen.cgColor)
+            ctx.fillEllipse(in: CGRect(x: rotPt.x - hr, y: rotPt.y - hr, width: hr * 2, height: hr * 2))
+
+            if canIndependentRectResize(page: page, sel: store.selection) {
+                ctx.setFillColor(UIColor.systemOrange.cgColor)
+                let rm = CGPoint(x: r.maxX, y: r.midY)
+                let bm = CGPoint(x: r.midX, y: r.maxY)
+                ctx.fillEllipse(in: CGRect(x: rm.x - hr, y: rm.y - hr, width: hr * 2, height: hr * 2))
+                ctx.fillEllipse(in: CGRect(x: bm.x - hr, y: bm.y - hr, width: hr * 2, height: hr * 2))
+            }
+        }
 
         // Post-snap blue editable vertex handles
         if let shape = snappedShape, snappedStrokeId != nil, page.strokes.contains(where: { $0.id == snappedStrokeId }) {

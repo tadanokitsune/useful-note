@@ -272,6 +272,7 @@ class MainActivity : ComponentActivity() {
                         onLassoCompleted = { viewModel.completeLassoPolygon(it) },
                         onLassoRectCompleted = { viewModel.completeLassoRect(it) },
                         onSelectLassoMode = { viewModel.setLassoMode(it) },
+                        onToggleLassoFullEnclosure = { viewModel.setLassoRequireFullEnclosure(it) },
                         onSelectionMoved = { dx, dy -> viewModel.moveLassoSelection(dx, dy) },
                         onSelectionScaled = { px, py, s -> viewModel.scaleLassoSelection(px, py, s) },
                         onSelectionScaledXY = { px, py, sx, sy, preserveW ->

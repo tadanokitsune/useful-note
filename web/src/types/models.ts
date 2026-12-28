@@ -221,6 +221,7 @@ export interface AppPreferences {
   holdToSnapEnabled: boolean;
   holdToSnapDelayMs: number;
   autoFillClosedShapes: boolean;
+  lassoRequireFullEnclosure?: boolean;
   darkMode: boolean;
   bottomToolbarMode: boolean;
   toolOrder: ActiveTool[];

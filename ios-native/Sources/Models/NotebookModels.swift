@@ -726,6 +726,51 @@ struct FolderColorOption: Identifiable {
     }
 }
 
+enum WritingGuideStyle: String, Codable, CaseIterable, Identifiable {
+    case NONE
+    case CENTER_CROSS
+    case GRID_BOX
+    case BASELINE
+
+    var id: String { rawValue }
+    var labelJa: String {
+        switch self {
+        case .NONE: return "ガイドなし"
+        case .CENTER_CROSS: return "中心十字ガイド"
+        case .GRID_BOX: return "文字バランス枠"
+        case .BASELINE: return "ベースライン"
+        }
+    }
+}
+
+enum LayerOrderAction: String, CaseIterable {
+    case BRING_TO_FRONT
+    case BRING_FORWARD
+    case SEND_BACKWARD
+    case SEND_TO_BACK
+
+    var labelJa: String {
+        switch self {
+        case .BRING_TO_FRONT: return "最前面へ"
+        case .BRING_FORWARD: return "前面へ"
+        case .SEND_BACKWARD: return "背面へ"
+        case .SEND_TO_BACK: return "最背面へ"
+        }
+    }
+}
+
+struct StickerItem: Codable, Identifiable, Equatable {
+    var id: String = UUID().uuidString
+    var name: String
+    var category: String = "マイステッカー"
+    var strokes: [Stroke] = []
+    var text: String? = nil
+    var textColorArgb: Int32 = Int32(bitPattern: 0xFF2563EB)
+    var widthPt: Double = 90
+    var heightPt: Double = 40
+    var createdAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+}
+
 struct AppPreferences: Codable, Equatable {
     var appLanguage: AppLanguage = .SYSTEM
     var inputMode: InputMode = .AUTO
@@ -736,6 +781,8 @@ struct AppPreferences: Codable, Equatable {
     var holdToSnapEnabled: Bool = true
     var holdToSnapDelayMs: Int64 = 450
     var autoFillClosedShapes: Bool = false
+    var lassoRequireFullEnclosure: Bool = false
+    var writingGuideStyle: WritingGuideStyle = .NONE
     var stylusDoubleTapAction: StylusButtonAction = .TOGGLE_ERASER
     var darkMode: Bool = false
     var bottomToolbarMode: Bool = false
@@ -752,6 +799,54 @@ struct AppPreferences: Codable, Equatable {
     var autoSyncEnabled: Bool = true
     var lastSyncedAtMap: [String: Int64] = [:]
     var penBarConfigs: [String: PenQuickBarConfig] = [:]
+    var customStickers: [StickerItem] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        appLanguage = try c.decodeIfPresent(AppLanguage.self, forKey: .appLanguage) ?? .SYSTEM
+        inputMode = try c.decodeIfPresent(InputMode.self, forKey: .inputMode) ?? .AUTO
+        fingerRole = try c.decodeIfPresent(FingerRole.self, forKey: .fingerRole) ?? .SCROLL_ONLY
+        zoomLockEnabled = try c.decodeIfPresent(Bool.self, forKey: .zoomLockEnabled) ?? false
+        stabilization = try c.decodeIfPresent(StabilizationConfig.self, forKey: .stabilization) ?? .preset(.MEDIUM)
+        penStabilizations = try c.decodeIfPresent([String: StabilizationConfig].self, forKey: .penStabilizations) ?? [:]
+        holdToSnapEnabled = try c.decodeIfPresent(Bool.self, forKey: .holdToSnapEnabled) ?? true
+        holdToSnapDelayMs = try c.decodeIfPresent(Int64.self, forKey: .holdToSnapDelayMs) ?? 450
+        autoFillClosedShapes = try c.decodeIfPresent(Bool.self, forKey: .autoFillClosedShapes) ?? false
+        lassoRequireFullEnclosure = try c.decodeIfPresent(Bool.self, forKey: .lassoRequireFullEnclosure) ?? false
+        writingGuideStyle = try c.decodeIfPresent(WritingGuideStyle.self, forKey: .writingGuideStyle) ?? .NONE
+        stylusDoubleTapAction = try c.decodeIfPresent(StylusButtonAction.self, forKey: .stylusDoubleTapAction) ?? .TOGGLE_ERASER
+        darkMode = try c.decodeIfPresent(Bool.self, forKey: .darkMode) ?? false
+        bottomToolbarMode = try c.decodeIfPresent(Bool.self, forKey: .bottomToolbarMode) ?? false
+        toolOrder = try c.decodeIfPresent([ActiveTool].self, forKey: .toolOrder) ?? ActiveTool.allCases
+        customFolders = try c.decodeIfPresent([String].self, forKey: .customFolders) ?? []
+        folderColors = try c.decodeIfPresent([String: Int32].self, forKey: .folderColors) ?? [:]
+        deletedNotebookIds = try c.decodeIfPresent([String: Int64].self, forKey: .deletedNotebookIds) ?? [:]
+        defaultPaperSize = try c.decodeIfPresent(PaperSize.self, forKey: .defaultPaperSize) ?? .A4
+        defaultPaperTemplate = try c.decodeIfPresent(PaperTemplate.self, forKey: .defaultPaperTemplate) ?? .GRID_5MM
+        defaultPaperBg = try c.decodeIfPresent(PaperBackgroundColor.self, forKey: .defaultPaperBg) ?? .WHITE
+        cloudSyncFolderName = try c.decodeIfPresent(String.self, forKey: .cloudSyncFolderName)
+        lastCloudSyncAt = try c.decodeIfPresent(Int64.self, forKey: .lastCloudSyncAt)
+        lastCloudSyncSummary = try c.decodeIfPresent(String.self, forKey: .lastCloudSyncSummary)
+        autoSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoSyncEnabled) ?? true
+        lastSyncedAtMap = try c.decodeIfPresent([String: Int64].self, forKey: .lastSyncedAtMap) ?? [:]
+        penBarConfigs = try c.decodeIfPresent([String: PenQuickBarConfig].self, forKey: .penBarConfigs) ?? [:]
+        customStickers = try c.decodeIfPresent([StickerItem].self, forKey: .customStickers) ?? []
+    }
+
+    func normalizedToolOrder() -> [ActiveTool] {
+        var seen = Set<ActiveTool>()
+        var result: [ActiveTool] = []
+        for t in toolOrder where !seen.contains(t) {
+            seen.insert(t)
+            result.append(t)
+        }
+        for t in ActiveTool.allCases where !seen.contains(t) {
+            result.append(t)
+        }
+        return result
+    }
 
     func stabilization(for pen: PenType) -> StabilizationConfig {
         penStabilizations[pen.rawValue] ?? stabilization

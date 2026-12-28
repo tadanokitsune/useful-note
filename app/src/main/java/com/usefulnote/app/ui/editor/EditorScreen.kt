@@ -180,6 +180,7 @@ fun EditorScreen(
     onLassoCompleted: (List<Pair<Float, Float>>) -> Unit,
     onLassoRectCompleted: (RectBounds) -> Unit,
     onSelectLassoMode: (LassoMode) -> Unit,
+    onToggleLassoFullEnclosure: (Boolean) -> Unit = {},
     onSelectionMoved: (Float, Float) -> Unit,
     onSelectionScaled: (Float, Float, Float) -> Unit,
     onSelectionScaledXY: (Float, Float, Float, Float, Boolean) -> Unit = { _, _, _, _, _ -> },
@@ -432,6 +433,21 @@ fun EditorScreen(
                                 Text(
                                     text = if (state.lassoMode == LassoMode.FREEHAND) "→四角" else "→自由",
                                     style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                            val fullEnc = state.preferences.lassoRequireFullEnclosure
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (fullEnc) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.clickable {
+                                    onToggleLassoFullEnclosure(!fullEnc)
+                                }
+                            ) {
+                                Text(
+                                    text = if (fullEnc) "全体囲い" else "一部囲い",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (fullEnc) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                                 )
                             }

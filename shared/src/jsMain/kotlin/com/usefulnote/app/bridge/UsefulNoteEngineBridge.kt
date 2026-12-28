@@ -285,10 +285,14 @@ fun isScratchOutGestureJson(pointsJson: String): Boolean {
 }
 
 @JsExport
-fun findLassoSelectionPolygonJson(pageJson: String, polygonJson: String): String {
+fun findLassoSelectionPolygonJson(
+    pageJson: String,
+    polygonJson: String,
+    requireFullEnclosure: Boolean = false
+): String {
     val page = bridgeJson.decodeFromString<PageData>(pageJson)
     val poly = bridgeJson.decodeFromString<List<Point2D>>(polygonJson).map { it.x to it.y }
-    val sel = LassoEngine.selectInPolygon(page, poly)
+    val sel = LassoEngine.selectInPolygon(page, poly, requireFullEnclosure)
     return bridgeJson.encodeToString(
         LassoSelectionDto(
             strokeIds = sel.strokeIds.toList(),
@@ -301,10 +305,14 @@ fun findLassoSelectionPolygonJson(pageJson: String, polygonJson: String): String
 }
 
 @JsExport
-fun findLassoSelectionRectJson(pageJson: String, rectJson: String): String {
+fun findLassoSelectionRectJson(
+    pageJson: String,
+    rectJson: String,
+    requireFullEnclosure: Boolean = false
+): String {
     val page = bridgeJson.decodeFromString<PageData>(pageJson)
     val rect = bridgeJson.decodeFromString<RectBounds>(rectJson)
-    val sel = LassoEngine.selectInRect(page, rect)
+    val sel = LassoEngine.selectInRect(page, rect, requireFullEnclosure)
     return bridgeJson.encodeToString(
         LassoSelectionDto(
             strokeIds = sel.strokeIds.toList(),
