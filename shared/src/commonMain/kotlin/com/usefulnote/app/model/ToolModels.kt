@@ -174,6 +174,7 @@ data class AppPreferences(
     val bottomToolbarMode: Boolean = false,
     val toolOrder: List<ActiveTool> = ActiveTool.entries,
     val customFolders: List<String> = emptyList(),
+    val folderColors: Map<String, Int> = emptyMap(),
     val defaultPaperSize: PaperSize = PaperSize.A4,
     val defaultPaperTemplate: PaperTemplate = PaperTemplate.GRID_5MM,
     val defaultPaperBg: PaperBackgroundColor = PaperBackgroundColor.WHITE,

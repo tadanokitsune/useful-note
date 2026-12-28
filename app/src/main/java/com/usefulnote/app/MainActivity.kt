@@ -142,6 +142,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onAddFolder = { name -> viewModel.addFolder(name) },
                         onDeleteFolder = { name -> viewModel.deleteFolder(name) },
+                        onSetFolderColor = { name, argb -> viewModel.setFolderColor(name, argb) },
                         onDuplicateNotebook = { id -> viewModel.duplicateNotebook(id) },
                         onDeleteNotebook = { id ->
                             viewModel.deleteNotebook(id)

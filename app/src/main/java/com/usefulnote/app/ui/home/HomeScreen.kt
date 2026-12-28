@@ -105,6 +105,7 @@ fun HomeScreen(
     onSetNotebookFolder: (String, String) -> Unit,
     onAddFolder: (String) -> Unit,
     onDeleteFolder: (String) -> Unit,
+    onSetFolderColor: (String, Int) -> Unit = { _, _ -> },
     onDuplicateNotebook: (String) -> Unit = {},
     onDeleteNotebook: (String) -> Unit,
     onToggleDarkMode: () -> Unit,
@@ -368,7 +369,7 @@ fun HomeScreen(
                         }
                     }
                     Text(
-                        text = if (selectedFilter == "ALL") "Documents" else selectedFilter,
+                        text = if (selectedFilter == "ALL") com.usefulnote.app.ui.theme.tr("documents") else selectedFilter,
                         style = MaterialTheme.typography.headlineSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -380,7 +381,11 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        listOf("Date", "Name", "Type").forEachIndexed { idx, label ->
+                        listOf(
+                            com.usefulnote.app.ui.theme.tr("sort_date"),
+                            com.usefulnote.app.ui.theme.tr("sort_name"),
+                            com.usefulnote.app.ui.theme.tr("sort_type")
+                        ).forEachIndexed { idx, label ->
                             val isSel = sortMode == idx
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
@@ -405,7 +410,7 @@ fun HomeScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("ノート名・フォルダ・PDF/手書き文字で検索") },
+                    placeholder = { Text(com.usefulnote.app.ui.theme.tr("search_placeholder")) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -457,6 +462,7 @@ fun HomeScreen(
                 item(key = "__new_card__") {
                     Box {
                         GoodnotesNewCard(
+                            label = com.usefulnote.app.ui.theme.tr("new_ellipsis"),
                             onClick = { showNewCardMenu = true }
                         )
                         DropdownMenu(
@@ -493,13 +499,15 @@ fun HomeScreen(
                     }
                 }
 
-                // 2. Sky-Blue 3D Folder Cards
+                // 2. Customizable-Color 3D Folder Cards
                 items(visibleFolders, key = { "folder_${it.first}" }) { (fname, count, latestTs) ->
                     GoodnotesFolderCard(
                         folderName = fname,
                         itemCount = count,
                         updatedAt = latestTs,
+                        colorArgb = preferences.folderColors[fname],
                         onOpen = { selectedFilter = fname },
+                        onSelectColor = { argb -> onSetFolderColor(fname, argb) },
                         onDelete = { deleteFolderTarget = fname }
                     )
                 }
@@ -913,6 +921,7 @@ private fun NotebookCard(
 
 @Composable
 private fun GoodnotesNewCard(
+    label: String,
     onClick: () -> Unit
 ) {
     val accentBlue = Color(0xFF3B82F6)
@@ -946,31 +955,49 @@ private fun GoodnotesNewCard(
             }
             Icon(
                 imageVector = Icons.Default.Add,
-                contentDescription = "New",
+                contentDescription = label,
                 tint = accentBlue,
                 modifier = Modifier.size(36.dp)
             )
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "New...",
+            text = label,
             style = MaterialTheme.typography.titleSmall,
             color = accentBlue
         )
     }
 }
 
+private data class FolderColorOption(val argb: Int, val topColor: Color, val bottomColor: Color)
+
+private val FOLDER_COLOR_OPTIONS = listOf(
+    FolderColorOption(0xFF39B8F5.toInt(), Color(0xFF5FD0FF), Color(0xFF39B8F5)),
+    FolderColorOption(0xFF3B82F6.toInt(), Color(0xFF60A5FA), Color(0xFF2563EB)),
+    FolderColorOption(0xFF10B981.toInt(), Color(0xFF34D399), Color(0xFF059669)),
+    FolderColorOption(0xFFF59E0B.toInt(), Color(0xFFFCD34D), Color(0xFFF59E0B)),
+    FolderColorOption(0xFFF43F5E.toInt(), Color(0xFFFDA4AF), Color(0xFFFB7185)),
+    FolderColorOption(0xFF8B5CF6.toInt(), Color(0xFFC4B5FD), Color(0xFF8B5CF6)),
+    FolderColorOption(0xFFF97316.toInt(), Color(0xFFFDBA74), Color(0xFFF97316)),
+    FolderColorOption(0xFF64748B.toInt(), Color(0xFF94A3B8), Color(0xFF64748B))
+)
+
 @Composable
 private fun GoodnotesFolderCard(
     folderName: String,
     itemCount: Int,
     updatedAt: Long,
+    colorArgb: Int?,
     onOpen: () -> Unit,
+    onSelectColor: (Int) -> Unit,
     onDelete: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val palette = remember(colorArgb) {
+        FOLDER_COLOR_OPTIONS.firstOrNull { it.argb == colorArgb } ?: FOLDER_COLOR_OPTIONS.first()
+    }
     val dateStr = remember(updatedAt) {
-        if (updatedAt <= 0L) "$itemCount items"
+        if (updatedAt <= 0L) "$itemCount"
         else SimpleDateFormat("MM/dd HH:mm", Locale.JAPAN).format(Date(updatedAt))
     }
 
@@ -997,15 +1024,15 @@ private fun GoodnotesFolderCard(
                 val tabH = h * 0.16f
                 // Top folder tab
                 drawRoundRect(
-                    color = Color(0xFF3AB4EF),
+                    color = palette.bottomColor,
                     topLeft = androidx.compose.ui.geometry.Offset(0f, 0f),
                     size = androidx.compose.ui.geometry.Size(w * 0.44f, tabH * 1.8f),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(20f, 20f)
                 )
-                // Main sky-blue folder body
+                // Main folder body
                 drawRoundRect(
                     brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                        colors = listOf(Color(0xFF63D2FF), Color(0xFF39B8F5))
+                        colors = listOf(palette.topColor, palette.bottomColor)
                     ),
                     topLeft = androidx.compose.ui.geometry.Offset(0f, tabH * 0.85f),
                     size = androidx.compose.ui.geometry.Size(w, h - tabH * 0.85f),
@@ -1051,6 +1078,38 @@ private fun GoodnotesFolderCard(
                 )
             }
             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                Text(
+                    text = com.usefulnote.app.ui.theme.tr("change_folder_color"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FOLDER_COLOR_OPTIONS.forEach { opt ->
+                        val isSel = opt.argb == palette.argb
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .border(
+                                    width = if (isSel) 2.dp else 0.dp,
+                                    color = if (isSel) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                    shape = androidx.compose.foundation.shape.CircleShape
+                                )
+                                .clickable {
+                                    onSelectColor(opt.argb)
+                                    menuExpanded = false
+                                }
+                        ) {
+                            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawCircle(opt.bottomColor)
+                            }
+                        }
+                    }
+                }
                 DropdownMenuItem(
                     text = { Text(com.usefulnote.app.ui.theme.tr("delete")) },
                     leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },

@@ -225,12 +225,24 @@ export interface AppPreferences {
   bottomToolbarMode: boolean;
   toolOrder: ActiveTool[];
   customFolders: string[];
+  folderColors?: Record<string, number>;
   defaultPaperSize: PaperSize;
   defaultPaperTemplate: PaperTemplate;
   defaultPaperBg: PaperBackgroundColor;
   customColors: number[];
   penBarConfigs: Partial<Record<PenType, PenQuickBarConfig>>;
 }
+
+export const FOLDER_COLOR_PALETTE: { labelJa: string; argb: number; topHex: string; bottomHex: string }[] = [
+  { labelJa: 'スカイブルー', argb: 0xff39b8f5 | 0, topHex: '#5fd0ff', bottomHex: '#39b8f5' },
+  { labelJa: 'ブルー', argb: 0xff3b82f6 | 0, topHex: '#60a5fa', bottomHex: '#2563eb' },
+  { labelJa: 'ミント', argb: 0xff10b981 | 0, topHex: '#34d399', bottomHex: '#059669' },
+  { labelJa: 'イエロー', argb: 0xfff59e0b | 0, topHex: '#fcd34d', bottomHex: '#f59e0b' },
+  { labelJa: 'コーラル', argb: 0xfff43f5e | 0, topHex: '#fda4af', bottomHex: '#fb7185' },
+  { labelJa: 'ラベンダー', argb: 0xff8b5cf6 | 0, topHex: '#c4b5fd', bottomHex: '#8b5cf6' },
+  { labelJa: 'オレンジ', argb: 0xfff97316 | 0, topHex: '#fdba74', bottomHex: '#f97316' },
+  { labelJa: 'スレート', argb: 0xff64748b | 0, topHex: '#94a3b8', bottomHex: '#64748b' },
+];
 
 export interface RecognizedShapeDto {
   kind: string;

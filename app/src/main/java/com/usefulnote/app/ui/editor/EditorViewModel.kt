@@ -2319,6 +2319,13 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         showBanner("フォルダ「$name」を削除しました")
     }
 
+    fun setFolderColor(name: String, colorArgb: Int) {
+        val prefs = _uiState.value.preferences
+        val updated = prefs.copy(folderColors = prefs.folderColors + (name to colorArgb))
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
     // ---- Global Settings & Tool Order ----
 
     fun setHoldToSnapDelay(delayMs: Long) {

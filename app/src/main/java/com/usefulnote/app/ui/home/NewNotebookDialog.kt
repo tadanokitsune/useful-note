@@ -85,234 +85,492 @@ fun NewNotebookDialog(
     var selectedFolder by remember { mutableStateOf(initialFolder) }
     var hasCover by remember { mutableStateOf(true) }
     var selectedCover by remember { mutableStateOf(CoverTemplate.KRAFT_BLUE) }
+    var activeTab by remember { mutableStateOf("PAPER") } // "COVER" or "PAPER"
+    var sizeMenuOpen by remember { mutableStateOf(false) }
+    var colorMenuOpen by remember { mutableStateOf(false) }
+    var folderMenuOpen by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    val iosBlue = Color(0xFF007AFF)
+
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("新規ノート作成") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("ノート名") },
-                    placeholder = { Text("例: 講義メモ、アイデア帳") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                // Live cover + paper preview side by side
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        androidx.compose.material3.Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 4.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .padding(vertical = 20.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Top Bar: Cancel | New Note | Create pill
+                androidx.compose.material3.Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 1.dp
                 ) {
-                    if (hasCover) {
-                        Box(
-                            modifier = Modifier
-                                .height(104.dp)
-                                .aspectRatio(0.76f)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = onDismiss) {
+                            Text(com.usefulnote.app.ui.theme.tr("cancel"), color = iosBlue)
+                        }
+                        Text(
+                            text = com.usefulnote.app.ui.theme.tr("new_note"),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Button(
+                            onClick = {
+                                onCreate(
+                                    title,
+                                    selectedSize,
+                                    selectedOrientation,
+                                    selectedTemplate,
+                                    selectedBgColor,
+                                    selectedFolder,
+                                    if (hasCover) selectedCover.name else null
+                                )
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = iosBlue),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 6.dp)
                         ) {
-                            NotebookCoverPreview(
-                                cover = selectedCover,
-                                title = title.ifBlank { "My Notebook" },
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            Text(com.usefulnote.app.ui.theme.tr("create"), color = Color.White)
                         }
                     }
-                    val (w, h) = selectedSize.dimensionsFor(selectedOrientation)
-                    val ratio = (w / h).coerceIn(0.6f, 1.5f)
-                    Box(
-                        modifier = Modifier
-                            .height(104.dp)
-                            .aspectRatio(ratio)
-                            .clip(RoundedCornerShape(6.dp))
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
-                    ) {
-                        PaperMiniPreview(
-                            template = selectedTemplate,
-                            bgColor = selectedBgColor,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
                 }
 
-                // Cover ON/OFF toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("表紙を付ける", style = MaterialTheme.typography.labelLarge)
-                        Text(
-                            "OFFにすると1ページ目の用紙を表示",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(checked = hasCover, onCheckedChange = { hasCover = it })
-                }
-
-                if (hasCover) {
-                    Text("表紙テンプレート", style = MaterialTheme.typography.labelLarge)
+                    // Upper Preview Tabs: Cover & Paper side by side
                     Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
                     ) {
-                        CoverTemplate.entries.forEach { cover ->
-                            val isSel = selectedCover == cover
+                        // Cover Tab
+                        val isCoverTab = activeTab == "COVER"
+                        androidx.compose.material3.Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isCoverTab) MaterialTheme.colorScheme.surface else Color.Transparent,
+                            shadowElevation = if (isCoverTab) 2.dp else 0.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    if (!hasCover) hasCover = true
+                                    activeTab = "COVER"
+                                }
+                        ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.clickable { selectedCover = cover }
+                                modifier = Modifier.padding(top = 8.dp, bottom = 6.dp, start = 8.dp, end = 8.dp)
                             ) {
+                                Text(
+                                    com.usefulnote.app.ui.theme.tr("cover"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(6.dp))
                                 Box(
                                     modifier = Modifier
-                                        .size(width = 56.dp, height = 74.dp)
-                                        .clip(RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 8.dp, bottomEnd = 8.dp))
-                                        .border(
-                                            width = if (isSel) 2.5.dp else 1.dp,
-                                            color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                                            shape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 8.dp, bottomEnd = 8.dp)
-                                        )
+                                        .height(108.dp)
+                                        .aspectRatio(0.76f)
+                                        .graphicsLayer(alpha = if (hasCover) 1f else 0.35f)
                                 ) {
-                                    NotebookCoverPreview(cover = cover, title = "", modifier = Modifier.fillMaxSize())
+                                    if (hasCover) {
+                                        NotebookCoverPreview(
+                                            cover = selectedCover,
+                                            title = "",
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                com.usefulnote.app.ui.theme.tr("no_cover"),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 }
-                                Spacer(Modifier.height(3.dp))
+                                Spacer(Modifier.height(6.dp))
                                 Text(
-                                    cover.labelJa,
+                                    if (hasCover) selectedCover.labelJa else com.usefulnote.app.ui.theme.tr("no_cover"),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .width(44.dp)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(if (isCoverTab) iosBlue else Color.Transparent)
+                                )
+                            }
+                        }
+
+                        // Paper Tab
+                        val isPaperTab = activeTab == "PAPER"
+                        androidx.compose.material3.Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isPaperTab) MaterialTheme.colorScheme.surface else Color.Transparent,
+                            shadowElevation = if (isPaperTab) 2.dp else 0.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { activeTab = "PAPER" }
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 6.dp, start = 8.dp, end = 8.dp)
+                            ) {
+                                Text(
+                                    com.usefulnote.app.ui.theme.tr("paper"),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            }
-                        }
-                    }
-                }
-
-                if (availableFolders.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("保存先フォルダ", style = MaterialTheme.typography.labelLarge)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FilterChip(
-                                selected = selectedFolder.isEmpty(),
-                                onClick = { selectedFolder = "" },
-                                label = { Text("なし") }
-                            )
-                            availableFolders.forEach { folder ->
-                                FilterChip(
-                                    selected = selectedFolder == folder,
-                                    onClick = { selectedFolder = folder },
-                                    label = { Text(folder) }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Text("用紙サイズ", style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    PaperSize.entries.forEach { size ->
-                        FilterChip(
-                            selected = selectedSize == size,
-                            onClick = { selectedSize = size },
-                            label = { Text(size.labelJa) }
-                        )
-                    }
-                }
-                Text(
-                    text = "${selectedSize.labelJa} (${selectedSize.dimensionsLabel})",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Text("用紙の向き", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PaperOrientation.entries.forEach { ori ->
-                        FilterChip(
-                            selected = selectedOrientation == ori,
-                            onClick = { selectedOrientation = ori },
-                            label = { Text(ori.labelJa) }
-                        )
-                    }
-                }
-
-                Text("テンプレート", style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    PaperTemplate.entries.forEach { tmpl ->
-                        FilterChip(
-                            selected = selectedTemplate == tmpl,
-                            onClick = { selectedTemplate = tmpl },
-                            label = { Text(tmpl.labelJa) }
-                        )
-                    }
-                }
-
-                Text("用紙カラー", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PaperBackgroundColor.entries.forEach { bg ->
-                        val isSel = selectedBgColor == bg
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable { selectedBgColor = bg }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(bg.argb))
-                                    .border(
-                                        width = if (isSel) 2.5.dp else 1.dp,
-                                        color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                        shape = CircleShape
+                                Spacer(Modifier.height(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .height(108.dp)
+                                        .aspectRatio(0.76f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                                ) {
+                                    PaperMiniPreview(
+                                        template = selectedTemplate,
+                                        bgColor = selectedBgColor,
+                                        modifier = Modifier.fillMaxSize()
                                     )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(selectedTemplate.labelJa, style = MaterialTheme.typography.labelMedium)
+                                Spacer(Modifier.height(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .width(44.dp)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(if (isPaperTab) iosBlue else Color.Transparent)
+                                )
+                            }
+                        }
+                    }
+
+                    // iOS-style Grouped Settings Card 1 (Name, Cover switch, Folder)
+                    androidx.compose.material3.Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = title,
+                                onValueChange = { title = it },
+                                label = { Text(com.usefulnote.app.ui.theme.tr("sort_name")) },
+                                placeholder = { Text(com.usefulnote.app.ui.theme.tr("title_placeholder")) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
                             )
-                            Spacer(Modifier.height(2.dp))
-                            Text(bg.labelJa, style = MaterialTheme.typography.labelSmall)
+                            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(com.usefulnote.app.ui.theme.tr("cover"), style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = hasCover,
+                                    onCheckedChange = {
+                                        hasCover = it
+                                        if (!it && activeTab == "COVER") activeTab = "PAPER"
+                                    }
+                                )
+                            }
+                            if (availableFolders.isNotEmpty()) {
+                                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Box {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { folderMenuOpen = true }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(com.usefulnote.app.ui.theme.tr("folder"), style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            text = if (selectedFolder.isBlank()) "${com.usefulnote.app.ui.theme.tr("none")} ∨" else "$selectedFolder ∨",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    androidx.compose.material3.DropdownMenu(
+                                        expanded = folderMenuOpen,
+                                        onDismissRequest = { folderMenuOpen = false }
+                                    ) {
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(com.usefulnote.app.ui.theme.tr("none")) },
+                                            onClick = { selectedFolder = ""; folderMenuOpen = false }
+                                        )
+                                        availableFolders.forEach { f ->
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                text = { Text(f) },
+                                                onClick = { selectedFolder = f; folderMenuOpen = false }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // iOS-style Grouped Settings Card 2 (Size + Orientation, Color)
+                    Text(
+                        com.usefulnote.app.ui.theme.tr("paper_template_section"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                    androidx.compose.material3.Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { sizeMenuOpen = true }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(com.usefulnote.app.ui.theme.tr("size"), style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = "${selectedSize.labelJa}, ${selectedOrientation.labelJa} ∨",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                androidx.compose.material3.DropdownMenu(
+                                    expanded = sizeMenuOpen,
+                                    onDismissRequest = { sizeMenuOpen = false }
+                                ) {
+                                    PaperSize.entries.forEach { sz ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text("${sz.labelJa} (${sz.dimensionsLabel})") },
+                                            onClick = { selectedSize = sz; sizeMenuOpen = false }
+                                        )
+                                    }
+                                    androidx.compose.material3.HorizontalDivider()
+                                    PaperOrientation.entries.forEach { ori ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(ori.labelJa) },
+                                            onClick = { selectedOrientation = ori; sizeMenuOpen = false }
+                                        )
+                                    }
+                                }
+                            }
+                            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            Box {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { colorMenuOpen = true }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(com.usefulnote.app.ui.theme.tr("color"), style = MaterialTheme.typography.bodyMedium)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(selectedBgColor.argb))
+                                                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                        )
+                                        Text(
+                                            "${selectedBgColor.labelJa} ∨",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                androidx.compose.material3.DropdownMenu(
+                                    expanded = colorMenuOpen,
+                                    onDismissRequest = { colorMenuOpen = false }
+                                ) {
+                                    PaperBackgroundColor.entries.forEach { bg ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(bg.labelJa) },
+                                            onClick = { selectedBgColor = bg; colorMenuOpen = false }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Lower Visual Gallery: Cover Templates OR Paper Templates
+                    androidx.compose.material3.Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (activeTab == "COVER" && hasCover) {
+                                Text(com.usefulnote.app.ui.theme.tr("cover"), style = MaterialTheme.typography.titleSmall)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    CoverTemplate.entries.forEach { cover ->
+                                        val isSel = selectedCover == cover
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .width(86.dp)
+                                                .clickable { selectedCover = cover }
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(0.76f)
+                                                    .clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 10.dp, bottomEnd = 10.dp))
+                                                    .border(
+                                                        width = if (isSel) 2.5.dp else 1.dp,
+                                                        color = if (isSel) iosBlue else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                                        shape = RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 10.dp, bottomEnd = 10.dp)
+                                                    )
+                                            ) {
+                                                NotebookCoverPreview(cover = cover, title = "", modifier = Modifier.fillMaxSize())
+                                                if (isSel) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomCenter)
+                                                            .padding(bottom = 6.dp)
+                                                            .size(22.dp)
+                                                            .clip(CircleShape)
+                                                            .background(iosBlue),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text("✓", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                }
+                                            }
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                cover.labelJa,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isSel) iosBlue else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(com.usefulnote.app.ui.theme.tr("paper_template_section"), style = MaterialTheme.typography.titleSmall)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    PaperTemplate.entries.forEach { tmpl ->
+                                        val isSel = selectedTemplate == tmpl
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .width(86.dp)
+                                                .clickable { selectedTemplate = tmpl }
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(0.76f)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .border(
+                                                        width = if (isSel) 2.5.dp else 1.dp,
+                                                        color = if (isSel) iosBlue else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                                        shape = RoundedCornerShape(8.dp)
+                                                    )
+                                            ) {
+                                                PaperMiniPreview(
+                                                    template = tmpl,
+                                                    bgColor = selectedBgColor,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                                if (isSel) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomCenter)
+                                                            .padding(bottom = 6.dp)
+                                                            .size(22.dp)
+                                                            .clip(CircleShape)
+                                                            .background(iosBlue),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text("✓", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                }
+                                            }
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                tmpl.labelJa,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                color = if (isSel) iosBlue else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                listOf(PaperBackgroundColor.CREAM, PaperBackgroundColor.WHITE, PaperBackgroundColor.DARK).forEach { bgOpt ->
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(11.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(bgOpt.argb))
+                                                            .border(
+                                                                width = if (selectedBgColor == bgOpt) 1.5.dp else 0.8.dp,
+                                                                color = if (selectedBgColor == bgOpt) iosBlue else Color.Gray.copy(alpha = 0.5f),
+                                                                shape = CircleShape
+                                                            )
+                                                            .clickable {
+                                                                selectedTemplate = tmpl
+                                                                selectedBgColor = bgOpt
+                                                            }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onCreate(
-                        title,
-                        selectedSize,
-                        selectedOrientation,
-                        selectedTemplate,
-                        selectedBgColor,
-                        selectedFolder,
-                        if (hasCover) selectedCover.name else null
-                    )
-                }
-            ) {
-                Text("作成")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("キャンセル")
             }
         }
-    )
+    }
 }
 
 @Composable

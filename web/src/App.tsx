@@ -34,6 +34,7 @@ import {
   Upload,
   ZoomIn,
   Camera,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -83,6 +84,7 @@ import type {
 import {
   argbToHex,
   COVER_TEMPLATES,
+  FOLDER_COLOR_PALETTE,
   hexToArgb,
   PAPER_BG_COLORS,
   PAPER_SIZES,
@@ -131,6 +133,7 @@ export default function App() {
   const [showNewMenu, setShowNewMenu] = useState(false);
   const [openItemMenuId, setOpenItemMenuId] = useState<string | null>(null);
   const [showNewNoteModal, setShowNewNoteModal] = useState(false);
+  const [newNoteActiveTab, setNewNoteActiveTab] = useState<'COVER' | 'PAPER'>('PAPER');
   const [newTitle, setNewTitle] = useState('');
   const [newSize, setNewSize] = useState<PaperSize>('A4');
   const [newOrient, setNewOrient] = useState<PaperOrientation>('PORTRAIT');
@@ -1247,7 +1250,7 @@ export default function App() {
                     <ArrowLeft size={22} />
                   </button>
                 )}
-                <span>{selectedFolder === 'ALL' ? 'Documents' : selectedFolder}</span>
+                <span>{selectedFolder === 'ALL' ? t('documents') : selectedFolder}</span>
               </div>
 
               <div className="gn-segmented">
@@ -1255,19 +1258,19 @@ export default function App() {
                   className={`gn-seg-btn ${homeSort === 'DATE' ? 'active' : ''}`}
                   onClick={() => setHomeSort('DATE')}
                 >
-                  Date
+                  {t('sort_date')}
                 </button>
                 <button
                   className={`gn-seg-btn ${homeSort === 'NAME' ? 'active' : ''}`}
                   onClick={() => setHomeSort('NAME')}
                 >
-                  Name
+                  {t('sort_name')}
                 </button>
                 <button
                   className={`gn-seg-btn ${homeSort === 'TYPE' ? 'active' : ''}`}
                   onClick={() => setHomeSort('TYPE')}
                 >
-                  Type
+                  {t('sort_type')}
                 </button>
               </div>
             </div>
@@ -1304,7 +1307,7 @@ export default function App() {
                   </div>
                 </div>
                 <div className="gn-item-label">
-                  <span>New...</span>
+                  <span>{t('new_ellipsis')}</span>
                 </div>
                 {showNewMenu && (
                   <div className="gn-dropdown" onClick={(e) => e.stopPropagation()}>
@@ -1350,9 +1353,12 @@ export default function App() {
                 )}
               </div>
 
-              {/* 2. Sky-Blue 3D Folder Cards (coexist in root Documents view) */}
+              {/* 2. Customizable-Color 3D Folder Cards (coexist in root Documents view) */}
               {sortedFolders.map((folder) => {
                 const menuKey = `folder:${folder.name}`;
+                const savedArgb = preferences.folderColors?.[folder.name];
+                const matchedSwatch =
+                  FOLDER_COLOR_PALETTE.find((fc) => fc.argb === savedArgb) || FOLDER_COLOR_PALETTE[0];
                 return (
                   <div
                     key={menuKey}
@@ -1360,7 +1366,15 @@ export default function App() {
                     onClick={() => setSelectedFolder(folder.name)}
                   >
                     <div className="gn-thumb-wrap">
-                      <div className="gn-folder">
+                      <div
+                        className="gn-folder"
+                        style={
+                          {
+                            '--folder-top': matchedSwatch.topHex,
+                            '--folder-bottom': matchedSwatch.bottomHex,
+                          } as React.CSSProperties
+                        }
+                      >
                         <span className="gn-folder-count">{folder.count}</span>
                       </div>
                     </div>
@@ -1376,10 +1390,28 @@ export default function App() {
                       <ChevronDown size={14} />
                     </div>
                     <div className="gn-item-date">
-                      {folder.updatedAt ? formatShortDate(folder.updatedAt) : `${folder.count} items`}
+                      {folder.updatedAt ? formatShortDate(folder.updatedAt) : `${folder.count}`}
                     </div>
                     {openItemMenuId === menuKey && (
                       <div className="gn-dropdown" onClick={(e) => e.stopPropagation()}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', padding: '4px 10px 2px' }}>
+                          {t('change_folder_color')}
+                        </div>
+                        <div className="gn-folder-swatch-row">
+                          {FOLDER_COLOR_PALETTE.map((fc) => (
+                            <button
+                              key={fc.argb}
+                              className={`gn-folder-swatch ${matchedSwatch.argb === fc.argb ? 'active' : ''}`}
+                              style={{ background: fc.bottomHex }}
+                              title={fc.labelJa}
+                              onClick={() => {
+                                updatePrefs({
+                                  folderColors: { ...(preferences.folderColors || {}), [folder.name]: fc.argb },
+                                });
+                              }}
+                            />
+                          ))}
+                        </div>
                         <button
                           className="gn-dropdown-item danger"
                           onClick={async () => {
@@ -2547,144 +2579,328 @@ export default function App() {
 
       {/* ==================== MODALS ==================== */}
 
-      {/* New Notebook Modal */}
-      {showNewNoteModal && (
-        <div className="modal-backdrop" onClick={() => setShowNewNoteModal(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3>{t('new_note_title')}</h3>
-            <div className="modal-body">
-              <div className="form-row">
-                <label>{t('title')}</label>
-                <input
-                  type="text"
-                  placeholder={t('title_placeholder')}
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                />
+      {/* Goodnotes-style New Notebook Modal */}
+      {showNewNoteModal && (() => {
+        const curCover = COVER_TEMPLATES[newCover];
+        const curPaperBg = PAPER_BG_COLORS[newBg] || PAPER_BG_COLORS.WHITE;
+        const paperPatternStyle = (tp: PaperTemplate, bg: PaperBackgroundColor): React.CSSProperties => {
+          const b = PAPER_BG_COLORS[bg] || PAPER_BG_COLORS.WHITE;
+          if (tp === 'GRID_5MM') {
+            return {
+              backgroundColor: b.hex,
+              backgroundImage: `linear-gradient(${b.lineHex} 1px, transparent 1px), linear-gradient(90deg, ${b.lineHex} 1px, transparent 1px)`,
+              backgroundSize: '12px 12px',
+            };
+          }
+          if (tp === 'DOT_5MM') {
+            return {
+              backgroundColor: b.hex,
+              backgroundImage: `radial-gradient(${b.lineHex} 1.2px, transparent 1.2px)`,
+              backgroundSize: '12px 12px',
+            };
+          }
+          if (tp === 'RULED_7MM' || tp === 'CORNELL') {
+            return {
+              backgroundColor: b.hex,
+              backgroundImage: `linear-gradient(${b.lineHex} 1px, transparent 1px)`,
+              backgroundSize: '100% 14px',
+            };
+          }
+          return { backgroundColor: b.hex };
+        };
+
+        return (
+          <div className="modal-backdrop" onClick={() => setShowNewNoteModal(false)}>
+            <div className="gn-create-modal" onClick={(e) => e.stopPropagation()}>
+              {/* Top Bar: Cancel | New Note | Create */}
+              <div className="gn-create-topbar">
+                <button className="gn-create-cancel" onClick={() => setShowNewNoteModal(false)}>
+                  {t('cancel')}
+                </button>
+                <div className="gn-create-title">{t('new_note')}</div>
+                <button className="gn-create-submit" onClick={handleCreateNotebook}>
+                  {t('create')}
+                </button>
               </div>
 
-              {/* Cover ON/OFF & Visual Cover Template Picker */}
-              <label className="switch-row">
-                <span>
-                  <strong>表紙を付ける</strong>
-                  <small className="muted block">OFFにすると1ページ目の用紙をそのまま表示します</small>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={newHasCover}
-                  onChange={(e) => setNewHasCover(e.target.checked)}
-                />
-              </label>
-
-              {newHasCover && (
-                <div className="form-row">
-                  <label>表紙テンプレート</label>
-                  <div className="cover-picker-row">
-                    {(Object.keys(COVER_TEMPLATES) as CoverTemplate[]).map((cid) => {
-                      const c = COVER_TEMPLATES[cid];
-                      return (
+              {/* Upper Section: Left (Cover & Paper Preview Tabs) + Right (iOS Grouped Settings) */}
+              <div className="gn-create-upper">
+                <div className="gn-preview-tabs">
+                  {/* Cover Preview Tab */}
+                  <div
+                    className={`gn-preview-tab ${newNoteActiveTab === 'COVER' ? 'active' : ''}`}
+                    style={{ opacity: newHasCover ? 1 : 0.45 }}
+                    onClick={() => {
+                      if (!newHasCover) setNewHasCover(true);
+                      setNewNoteActiveTab('COVER');
+                    }}
+                  >
+                    <span className="gn-preview-tab-top">{t('cover')}</span>
+                    <div className="gn-preview-tab-box">
+                      {newHasCover ? (
                         <div
-                          key={cid}
-                          className={`cover-mini-card ${newCover === cid ? 'active' : ''}`}
-                          onClick={() => setNewCover(cid)}
+                          className="gn-book"
+                          style={{ width: '100%', height: '100%', background: curCover.baseHex }}
                         >
-                          <div className="cover-mini-book" style={{ background: c.baseHex }}>
-                            <div className="cover-mini-spine" style={{ background: c.spineHex }} />
-                            <div
-                              style={{
-                                flex: 1,
-                                display: 'flex',
-                                alignItems: 'flex-end',
-                                justifyContent: 'flex-end',
-                                padding: 6,
-                              }}
-                            >
-                              <div
-                                style={{
-                                  width: 14,
-                                  height: 6,
-                                  borderTop: `1.5px solid ${c.accentHex}`,
-                                  borderBottom: `1.5px solid ${c.accentHex}`,
-                                  opacity: 0.7,
-                                }}
-                              />
+                          <div className="gn-book-spine" style={{ background: curCover.spineHex }} />
+                          <div className="gn-book-body" style={{ color: curCover.isDark ? '#f8fafc' : curCover.accentHex }}>
+                            <div style={{ height: 1, background: 'currentColor', opacity: 0.3, marginTop: 12 }} />
+                            <div className="gn-book-lines">
+                              <span />
+                              <span />
+                              <span />
                             </div>
                           </div>
-                          <span className="cover-mini-label">{c.labelJa}</span>
                         </div>
-                      );
-                    })}
+                      ) : (
+                        <div
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            borderRadius: 8,
+                            border: '2px dashed var(--border)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: 11,
+                            color: 'var(--muted)',
+                          }}
+                        >
+                          {t('no_cover')}
+                        </div>
+                      )}
+                    </div>
+                    <span className="gn-preview-tab-name">{newHasCover ? curCover.labelJa : t('no_cover')}</span>
+                  </div>
+
+                  {/* Paper Preview Tab */}
+                  <div
+                    className={`gn-preview-tab ${newNoteActiveTab === 'PAPER' ? 'active' : ''}`}
+                    onClick={() => setNewNoteActiveTab('PAPER')}
+                  >
+                    <span className="gn-preview-tab-top">{t('paper')}</span>
+                    <div className="gn-preview-tab-box">
+                      <div
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          borderRadius: 8,
+                          border: '1px solid var(--border)',
+                          boxShadow: '0 4px 12px rgba(15,23,42,0.1)',
+                          ...paperPatternStyle(newTemplate, newBg),
+                        }}
+                      />
+                    </div>
+                    <span className="gn-preview-tab-name">{t(`tpl_${newTemplate}`)}</span>
                   </div>
                 </div>
-              )}
 
-              <div className="form-row">
-                <label>{t('paper_size')}</label>
-                <div className="chip-row">
-                  {(Object.keys(PAPER_SIZES) as PaperSize[]).map((sz) => (
-                    <button key={sz} className={`chip ${newSize === sz ? 'active' : ''}`} onClick={() => setNewSize(sz)}>
-                      {PAPER_SIZES[sz].labelJa}
-                    </button>
-                  ))}
+                {/* Right Column: iOS Grouped Settings */}
+                <div className="gn-ios-col">
+                  <div className="gn-ios-group">
+                    <div className="gn-ios-row">
+                      <span className="gn-ios-row-label">{t('sort_name')}</span>
+                      <input
+                        className="gn-ios-input"
+                        type="text"
+                        placeholder={t('title_placeholder')}
+                        value={newTitle}
+                        onChange={(e) => setNewTitle(e.target.value)}
+                      />
+                    </div>
+                    <div className="gn-ios-row">
+                      <span className="gn-ios-row-label">{t('language')}</span>
+                      <select
+                        className="gn-ios-select"
+                        value={preferences.appLanguage || 'SYSTEM'}
+                        onChange={(e) => updatePrefs({ appLanguage: e.target.value as AppLanguage })}
+                      >
+                        {APP_LANGUAGE_LIST.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="gn-ios-row">
+                      <span className="gn-ios-row-label">{t('cover')}</span>
+                      <label className="gn-switch">
+                        <input
+                          type="checkbox"
+                          checked={newHasCover}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setNewHasCover(checked);
+                            if (!checked && newNoteActiveTab === 'COVER') setNewNoteActiveTab('PAPER');
+                          }}
+                        />
+                        <span className="gn-switch-slider" />
+                      </label>
+                    </div>
+                    {folders.length > 0 && (
+                      <div className="gn-ios-row">
+                        <span className="gn-ios-row-label">{t('folder')}</span>
+                        <select
+                          className="gn-ios-select"
+                          value={newFolder}
+                          onChange={(e) => setNewFolder(e.target.value)}
+                        >
+                          <option value="">{t('none')}</option>
+                          {folders.map((f) => (
+                            <option key={f} value={f}>
+                              {f}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="gn-ios-section-label">{t('paper_template_section')}</div>
+                  <div className="gn-ios-group">
+                    <div className="gn-ios-row">
+                      <span className="gn-ios-row-label">{t('size')}</span>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <select
+                          className="gn-ios-select"
+                          value={newSize}
+                          onChange={(e) => setNewSize(e.target.value as PaperSize)}
+                        >
+                          {(Object.keys(PAPER_SIZES) as PaperSize[]).map((sz) => (
+                            <option key={sz} value={sz}>
+                              {PAPER_SIZES[sz].labelJa}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          className="gn-ios-select"
+                          value={newOrient}
+                          onChange={(e) => setNewOrient(e.target.value as PaperOrientation)}
+                        >
+                          <option value="PORTRAIT">{t('portrait')}</option>
+                          <option value="LANDSCAPE">{t('landscape')}</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="gn-ios-row">
+                      <span className="gn-ios-row-label">{t('color')}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span
+                          className="inline-dot"
+                          style={{
+                            width: 14,
+                            height: 14,
+                            background: curPaperBg.hex,
+                            border: '1px solid #94a3b8',
+                          }}
+                        />
+                        <select
+                          className="gn-ios-select"
+                          value={newBg}
+                          onChange={(e) => setNewBg(e.target.value as PaperBackgroundColor)}
+                        >
+                          {(Object.keys(PAPER_BG_COLORS) as PaperBackgroundColor[]).map((bg) => (
+                            <option key={bg} value={bg}>
+                              {t(`bg_${bg}`)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
-              <div className="form-row">
-                <label>{t('orientation')}</label>
-                <div className="chip-row">
-                  <button className={`chip ${newOrient === 'PORTRAIT' ? 'active' : ''}`} onClick={() => setNewOrient('PORTRAIT')}>
-                    {t('portrait')}
-                  </button>
-                  <button className={`chip ${newOrient === 'LANDSCAPE' ? 'active' : ''}`} onClick={() => setNewOrient('LANDSCAPE')}>
-                    {t('landscape')}
-                  </button>
-                </div>
+
+              {/* Lower Visual Gallery: Cover Templates OR Paper Templates */}
+              <div className="gn-create-gallery">
+                {newNoteActiveTab === 'COVER' && newHasCover ? (
+                  <>
+                    <div className="gn-gallery-heading">{t('cover')}</div>
+                    <div className="gn-gallery-grid">
+                      {(Object.keys(COVER_TEMPLATES) as CoverTemplate[]).map((cid) => {
+                        const c = COVER_TEMPLATES[cid];
+                        const isSel = newCover === cid;
+                        return (
+                          <div
+                            key={cid}
+                            className={`gn-gallery-card ${isSel ? 'active' : ''}`}
+                            onClick={() => setNewCover(cid)}
+                          >
+                            <div className="gn-gallery-thumb" style={{ display: 'flex', background: c.baseHex }}>
+                              <div style={{ width: '16%', height: '100%', background: c.spineHex }} />
+                              <div
+                                style={{
+                                  flex: 1,
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  justifyContent: 'space-between',
+                                  padding: 10,
+                                  color: c.isDark ? '#f8fafc' : c.accentHex,
+                                }}
+                              >
+                                <div style={{ height: 1, background: 'currentColor', opacity: 0.3, marginTop: 10 }} />
+                                <div className="gn-book-lines">
+                                  <span />
+                                  <span />
+                                  <span />
+                                </div>
+                              </div>
+                              {isSel && (
+                                <div className="gn-check-badge">
+                                  <Check size={15} strokeWidth={3} />
+                                </div>
+                              )}
+                            </div>
+                            <span style={{ fontSize: 12.5, fontWeight: isSel ? 700 : 500 }}>{c.labelJa}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="gn-gallery-heading">{t('paper_template_section')}</div>
+                    <div className="gn-gallery-grid">
+                      {(Object.keys(PAPER_TEMPLATES) as PaperTemplate[]).map((tp) => {
+                        const isSel = newTemplate === tp;
+                        return (
+                          <div
+                            key={tp}
+                            className={`gn-gallery-card ${isSel ? 'active' : ''}`}
+                            onClick={() => setNewTemplate(tp)}
+                          >
+                            <div className="gn-gallery-thumb" style={paperPatternStyle(tp, newBg)}>
+                              {isSel && (
+                                <div className="gn-check-badge">
+                                  <Check size={15} strokeWidth={3} />
+                                </div>
+                              )}
+                            </div>
+                            <span style={{ fontSize: 12.5, fontWeight: isSel ? 700 : 500 }}>{t(`tpl_${tp}`)}</span>
+                            <div className="gn-paper-dots" onClick={(e) => e.stopPropagation()}>
+                              {(['CREAM', 'WHITE', 'DARK'] as PaperBackgroundColor[]).map((bgOpt) => (
+                                <span
+                                  key={bgOpt}
+                                  className={`gn-paper-dot ${newBg === bgOpt ? 'active' : ''}`}
+                                  style={{ background: PAPER_BG_COLORS[bgOpt].hex }}
+                                  onClick={() => {
+                                    setNewTemplate(tp);
+                                    setNewBg(bgOpt);
+                                  }}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
               </div>
-              <div className="form-row">
-                <label>{t('template')}</label>
-                <div className="chip-row">
-                  {(Object.keys(PAPER_TEMPLATES) as PaperTemplate[]).map((tp) => (
-                    <button key={tp} className={`chip ${newTemplate === tp ? 'active' : ''}`} onClick={() => setNewTemplate(tp)}>
-                      {t(`tpl_${tp}`)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="form-row">
-                <label>{t('paper_color')}</label>
-                <div className="chip-row">
-                  {(Object.keys(PAPER_BG_COLORS) as PaperBackgroundColor[]).map((bg) => (
-                    <button key={bg} className={`chip ${newBg === bg ? 'active' : ''}`} onClick={() => setNewBg(bg)}>
-                      <span className="inline-dot" style={{ background: PAPER_BG_COLORS[bg].hex, border: '1px solid #94a3b8' }} />
-                      {t(`bg_${bg}`)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {folders.length > 0 && (
-                <div className="form-row">
-                  <label>{t('folder')}</label>
-                  <select value={newFolder} onChange={(e) => setNewFolder(e.target.value)}>
-                    <option value="">{t('none')}</option>
-                    {folders.map((f) => (
-                      <option key={f} value={f}>
-                        {f}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
-            <div className="modal-actions">
-              <button className="btn-secondary" onClick={() => setShowNewNoteModal(false)}>
-                {t('cancel')}
-              </button>
-              <button className="btn-primary" onClick={handleCreateNotebook}>
-                {t('create_and_open')}
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Pen & Stabilization Settings Modal */}
       {settingsTab && (
