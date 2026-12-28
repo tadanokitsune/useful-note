@@ -1,4 +1,8 @@
 name: UfulNote
+configs:
+  Debug: debug
+  Release: release
+  AppStore: release
 options:
   bundleIdPrefix: com.ufulnote
   deploymentTarget:
