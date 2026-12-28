@@ -1,4 +1,4 @@
-const CACHE_NAME = 'usefulnote-web-v2';
+const CACHE_NAME = 'ufulnote-web-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

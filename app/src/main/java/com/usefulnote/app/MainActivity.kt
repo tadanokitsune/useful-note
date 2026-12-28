@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
                         onSyncCloudNow = { viewModel.syncCloudNow() },
                         onExportBackupClick = {
                             val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                            backupExportLauncher.launch("UsefulNote_backup_$ts.zip")
+                            backupExportLauncher.launch("UfulNote_backup_$ts.zip")
                         },
                         onRestoreBackupClick = {
                             backupRestoreLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
@@ -329,7 +329,7 @@ class MainActivity : ComponentActivity() {
                         onDismissOcrDialog = { viewModel.dismissOcrConvertDialog() },
                         onCopyOcrText = { txt ->
                             val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                            cm.setPrimaryClip(android.content.ClipData.newPlainText("UsefulNote OCR", txt))
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("UfulNote OCR", txt))
                             viewModel.showBanner("認識テキストをコピーしました")
                         },
                         onSelectLineStyle = { style -> viewModel.setPenLineStyle(style) },
@@ -410,7 +410,7 @@ class MainActivity : ComponentActivity() {
                         onDisconnectCloud = { viewModel.disconnectCloudSync() },
                         onExportBackupClick = {
                             val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                            backupExportLauncher.launch("UsefulNote_backup_$ts.zip")
+                            backupExportLauncher.launch("UfulNote_backup_$ts.zip")
                         },
                         onRestoreBackupClick = {
                             backupRestoreLauncher.launch(arrayOf("application/zip", "application/octet-stream"))

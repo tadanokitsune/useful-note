@@ -42,7 +42,7 @@
         <receiver
             android:name=".widget.UsefulNoteWidgetProvider"
             android:exported="true"
-            android:label="UsefulNote ノート・フォルダ">
+            android:label="UfulNote ノート・フォルダ">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

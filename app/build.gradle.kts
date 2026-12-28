@@ -10,7 +10,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.usefulnote.app"
+        applicationId = "com.ufulnote.app"
         minSdk = 26
         targetSdk = 35
         val ciVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 1

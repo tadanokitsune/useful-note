@@ -210,7 +210,7 @@ fun HomeScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("UsefulNote", style = MaterialTheme.typography.titleLarge)
+                        Text("UfulNote", style = MaterialTheme.typography.titleLarge)
                         Text(
                             statusBanner ?: "スマホでもきれいに書けるノート",
                             style = MaterialTheme.typography.labelSmall,

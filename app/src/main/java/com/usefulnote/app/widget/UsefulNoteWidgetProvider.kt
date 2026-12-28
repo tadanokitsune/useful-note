@@ -122,7 +122,7 @@ class UsefulNoteWidgetProvider : AppWidgetProvider() {
                     listOfNotNull(nb)
                 }
                 else -> {
-                    views.setTextViewText(R.id.widget_title, "UsefulNote")
+                    views.setTextViewText(R.id.widget_title, "UfulNote")
                     views.setTextViewText(R.id.widget_subtitle, "最近のノート")
                     allNotebooks.take(4)
                 }

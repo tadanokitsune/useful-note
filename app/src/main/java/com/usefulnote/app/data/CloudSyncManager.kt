@@ -99,7 +99,10 @@ class CloudSyncManager(
     ): CloudSyncResult = withContext(Dispatchers.IO) {
         runCatching {
             val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-            val syncDirId = findOrCreateDirectory(treeUri, rootDocId, "UsefulNoteSync")
+            val rootChildren = listChildren(treeUri, rootDocId)
+            val existingLegacySync = rootChildren.firstOrNull { it.isDirectory && it.name == "UsefulNoteSync" }
+            val syncDirId = existingLegacySync?.docId
+                ?: findOrCreateDirectory(treeUri, rootDocId, "UfulNoteSync")
                 ?: return@withContext CloudSyncResult(
                     success = false,
                     message = "同期フォルダへのアクセス権限がありません。フォルダを再選択してください"

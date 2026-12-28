@@ -1902,7 +1902,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
                     connectTimeout = 3000
                     readTimeout = 3000
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "Mozilla/5.0 UsefulNote")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 UfulNote")
                 }
                 try {
                     val stream = conn.inputStream

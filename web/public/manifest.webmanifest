@@ -1,6 +1,6 @@
 {
-  "name": "UsefulNote — 手書きノート & PDF注釈",
-  "short_name": "UsefulNote",
+  "name": "UfulNote — 手書きノート & PDF注釈",
+  "short_name": "UfulNote",
   "description": "Android版と完全互換の超高精細手書きノート・PDF注釈Webアプリ",
   "start_url": "./",
   "display": "standalone",

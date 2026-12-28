@@ -1,4 +1,4 @@
-# UsefulNote (Android)
+# UfulNote (Android & Web)
 
 スマホの小さな画面でもきれいな字が書けるように設計された、Android 向け手書きノート＆PDF注釈アプリです（Kotlin + Jetpack Compose）。
 

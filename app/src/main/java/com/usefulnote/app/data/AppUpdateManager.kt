@@ -74,7 +74,7 @@ class AppUpdateManager(private val context: Context) {
                 connectTimeout = 10_000
                 readTimeout = 15_000
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "UsefulNote-Android")
+                setRequestProperty("User-Agent", "UfulNote-Android")
                 if (trimmedToken.isNotEmpty()) {
                     setRequestProperty("Authorization", "Bearer $trimmedToken")
                 }
@@ -166,8 +166,8 @@ class AppUpdateManager(private val context: Context) {
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val trimmedToken = githubToken.trim()
-            val outFile = File(updatesDir, "UsefulNote-update.apk")
-            val tmpFile = File(updatesDir, "UsefulNote-update.apk.tmp")
+            val outFile = File(updatesDir, "UfulNote-update.apk")
+            val tmpFile = File(updatesDir, "UfulNote-update.apk.tmp")
             if (tmpFile.exists()) tmpFile.delete()
 
             var currentUrl = if (trimmedToken.isNotEmpty() && info.apkAssetApiUrl.isNotEmpty()) {
@@ -187,7 +187,7 @@ class AppUpdateManager(private val context: Context) {
                     instanceFollowRedirects = false
                     connectTimeout = 20_000
                     readTimeout = 90_000
-                    setRequestProperty("User-Agent", "UsefulNote-Android")
+                    setRequestProperty("User-Agent", "UfulNote-Android")
                     setRequestProperty("Accept", "application/octet-stream")
                     if (sendAuth && trimmedToken.isNotEmpty()) {
                         setRequestProperty("Authorization", "Bearer $trimmedToken")
@@ -272,7 +272,7 @@ class AppUpdateManager(private val context: Context) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
         val installIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
-            clipData = android.content.ClipData.newRawUri("UsefulNote APK", uri)
+            clipData = android.content.ClipData.newRawUri("UfulNote APK", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
             putExtra(Intent.EXTRA_RETURN_RESULT, false)

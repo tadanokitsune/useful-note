@@ -847,7 +847,7 @@ export default function App() {
   // Backup export / import (Android JSON compatible!)
   const handleExportBackup = async () => {
     const json = await NoteStorage.exportBackupJson();
-    triggerDownload(new Blob([json], { type: 'application/json' }), `UsefulNote_Backup_${Date.now()}.json`);
+    triggerDownload(new Blob([json], { type: 'application/json' }), `UfulNote_Backup_${Date.now()}.json`);
     showBanner('Android版互換バックアップを保存しました');
   };
 
@@ -1342,7 +1342,7 @@ export default function App() {
           <header className="home-header">
             <div className="brand">
               <PenTool size={22} color="#2563eb" />
-              <span>UsefulNote</span>
+              <span>UfulNote</span>
               <span className="brand-badge">Web + KMP Engine</span>
             </div>
             <div className="row-gap" style={{ flexWrap: 'wrap' }}>

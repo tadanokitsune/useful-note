@@ -276,11 +276,19 @@ export const NoteStorage = {
       }
     };
 
-    // Resolve UsefulNoteSync directory whether user picked parent folder or UsefulNoteSync itself
-    const syncDir =
-      rootHandle.name === 'UsefulNoteSync' || (await hasSubdir(rootHandle, 'notebooks'))
-        ? rootHandle
-        : await rootHandle.getDirectoryHandle('UsefulNoteSync', { create: true });
+    // Resolve sync directory (supports picking parent folder, UfulNoteSync, or legacy UsefulNoteSync)
+    let syncDir: FileSystemDirectoryHandle;
+    if (
+      rootHandle.name === 'UfulNoteSync' ||
+      rootHandle.name === 'UsefulNoteSync' ||
+      (await hasSubdir(rootHandle, 'notebooks'))
+    ) {
+      syncDir = rootHandle;
+    } else if (await hasSubdir(rootHandle, 'UsefulNoteSync')) {
+      syncDir = await rootHandle.getDirectoryHandle('UsefulNoteSync', { create: false });
+    } else {
+      syncDir = await rootHandle.getDirectoryHandle('UfulNoteSync', { create: true });
+    }
 
     const notebooksDir = await syncDir.getDirectoryHandle('notebooks', { create: true });
 

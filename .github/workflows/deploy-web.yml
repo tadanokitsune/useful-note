@@ -48,7 +48,7 @@ jobs:
         working-directory: web
         run: npm ci
 
-      - name: Build UsefulNote Web PWA
+      - name: Build UfulNote Web PWA
         working-directory: web
         run: npm run build
 

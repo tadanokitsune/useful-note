@@ -32,24 +32,24 @@ jobs:
         run: ./gradlew assembleDebug -PversionCode=${{ github.run_number }}
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk UsefulNote-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk UfulNote-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: UsefulNote-debug-apk
-          path: UsefulNote-debug.apk
+          name: UfulNote-debug-apk
+          path: UfulNote-debug.apk
 
       - name: Publish to GitHub Release (latest)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          NOTES="UsefulNote v1.0.${{ github.run_number }} (VERSION_CODE:${{ github.run_number }}) / コミット: ${{ github.sha }}"
+          NOTES="UfulNote v1.0.${{ github.run_number }} (VERSION_CODE:${{ github.run_number }}) / コミット: ${{ github.sha }}"
           if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest UsefulNote-debug.apk --clobber
-            gh release edit latest --title "UsefulNote v1.0.${{ github.run_number }}" --notes "$NOTES"
+            gh release upload latest UfulNote-debug.apk --clobber
+            gh release edit latest --title "UfulNote v1.0.${{ github.run_number }}" --notes "$NOTES"
           else
-            gh release create latest UsefulNote-debug.apk \
-              --title "UsefulNote v1.0.${{ github.run_number }}" \
+            gh release create latest UfulNote-debug.apk \
+              --title "UfulNote v1.0.${{ github.run_number }}" \
               --notes "$NOTES"
           fi

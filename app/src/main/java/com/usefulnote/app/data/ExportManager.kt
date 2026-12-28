@@ -264,11 +264,11 @@ class ExportManager(
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, displayName)
                     put(MediaStore.Downloads.MIME_TYPE, format.mimeType)
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/UsefulNote")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/UfulNote")
                 }
                 resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             } else {
-                val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "UsefulNote").apply { mkdirs() }
+                val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "UfulNote").apply { mkdirs() }
                 val dest = File(dir, displayName)
                 sourceFile.copyTo(dest, overwrite = true)
                 return dest.absolutePath
@@ -278,7 +278,7 @@ class ExportManager(
                 put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
                 put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/UsefulNote")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/UfulNote")
                 }
             }
             resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
@@ -288,7 +288,7 @@ class ExportManager(
             resolver.openOutputStream(uri)?.use { out ->
                 sourceFile.inputStream().use { input -> input.copyTo(out) }
             }
-            return if (format == ExportFormat.PDF) "Downloads/UsefulNote/$displayName" else "Pictures/UsefulNote/$displayName"
+            return if (format == ExportFormat.PDF) "Downloads/UfulNote/$displayName" else "Pictures/UfulNote/$displayName"
         }
         error("保存先を作成できませんでした")
     }
