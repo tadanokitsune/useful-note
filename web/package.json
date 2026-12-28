@@ -9,6 +9,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@capacitor/cli": "^6.2.4",
+    "@capacitor/core": "^6.2.4",
+    "@capacitor/ios": "^6.2.4",
     "jszip": "^3.10.2",
     "lucide-react": "^0.468.0",
     "pdf-lib": "^1.17.1",
