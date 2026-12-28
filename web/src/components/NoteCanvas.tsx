@@ -553,7 +553,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     });
   }, [redraw]);
 
-  // Re-fit when page changes or fitTrigger increments or zoomLock toggles ON
+  // Re-fit when page changes or fitTrigger increments or zoomLock toggles ON; also redraw when imageMap hydrates!
   useEffect(() => {
     const st = stateRef.current;
     if (st.postSnapStroke && !props.page.strokes.some((s) => s.id === st.postSnapStroke!.id)) {
@@ -565,9 +565,33 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     if (viewRef.current.initializedPageId !== props.page.id) {
       fitPageToView(props.zoomLockEnabled);
     }
+    staticLayerRef.current.valid = false;
     ensurePdfRendered();
     redraw();
-  }, [props.page, props.lassoSelection, props.zoomBoxTargetRect, props.rulerVisible, props.isDarkTheme, props.writingGuideStyle, fitPageToView, ensurePdfRendered, redraw]);
+  }, [props.page, props.imageMap, props.lassoSelection, props.zoomBoxTargetRect, props.rulerVisible, props.isDarkTheme, props.writingGuideStyle, fitPageToView, ensurePdfRendered, redraw]);
+
+  // Cleanup pending rAF and timers on unmount
+  useEffect(() => {
+    return () => {
+      if (rafPendingRef.current !== null) {
+        cancelAnimationFrame(rafPendingRef.current);
+        rafPendingRef.current = null;
+      }
+      const st = stateRef.current;
+      if (st.holdTimer !== null) {
+        window.clearTimeout(st.holdTimer);
+        st.holdTimer = null;
+      }
+      if (st.fingerHoldTimer !== null) {
+        window.clearTimeout(st.fingerHoldTimer);
+        st.fingerHoldTimer = null;
+      }
+      if (st.stabSessionId >= 0) {
+        SharedEngine.cancelStabilizer(st.stabSessionId);
+        st.stabSessionId = -1;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (props.fitTrigger > 0) {
@@ -1499,13 +1523,37 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     [viewToPage]
   );
 
+  const handlePointerCancel = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const st = stateRef.current;
+      if (e.pointerId === st.activeStylusId) {
+        st.activeStylusId = -1;
+        st.lastStylusUpMs = performance.now();
+      }
+      st.activePointers.delete(e.pointerId);
+      if (st.activePointers.size === 0) {
+        st.isMultiTouch = false;
+        st.isSinglePanning = false;
+      }
+      st.draggingVertexIdx = -1;
+      st.isDraggingRuler = false;
+      st.isRotatingRuler = false;
+      st.isDraggingZoomTarget = false;
+      st.isPdfSelecting = false;
+      st.selTransformMode = 'NONE';
+      st.isMovingSelection = false;
+      cancelActiveStroke();
+    },
+    [cancelActiveStroke]
+  );
+
   return (
     <canvas
       ref={canvasRef}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
       onWheel={handleWheel}
       onContextMenu={handleContextMenu}
       style={{

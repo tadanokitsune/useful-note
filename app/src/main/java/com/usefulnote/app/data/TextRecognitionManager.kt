@@ -85,7 +85,7 @@ class TextRecognitionManager(
             return@withContext ""
         }
 
-        val pdfBg = if (hasPdf && pdfFile != null && pdfIdx != null) {
+        val pdfBg = if (pdfFile != null && pdfIdx != null && pdfIdx >= 0) {
             pdfImporter.renderPdfPage(
                 notebookId = notebookId,
                 pdfFileName = pdfFile,
@@ -143,7 +143,7 @@ class TextRecognitionManager(
         val pdfFile = page.pdfFileName
         val pdfIdx = page.pdfPageIndex
         val hasPdf = pdfFile != null && pdfIdx != null && pdfIdx >= 0
-        val pdfBg = if (hasPdf && pdfFile != null && pdfIdx != null) {
+        val pdfBg = if (pdfFile != null && pdfIdx != null && pdfIdx >= 0) {
             pdfImporter.renderPdfPage(
                 notebookId = notebookId,
                 pdfFileName = pdfFile,
@@ -174,7 +174,7 @@ class TextRecognitionManager(
             },
             includePaperBackground = true,
             scaleFactor = 2.5f,
-            pdfCropRenderer = if (hasPdf && pdfFile != null && pdfIdx != null) {
+            pdfCropRenderer = if (pdfFile != null && pdfIdx != null && pdfIdx >= 0) {
                 { rect, w, h ->
                     pdfImporter.renderPdfCropSync(
                         notebookId = notebookId,

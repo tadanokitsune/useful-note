@@ -535,7 +535,11 @@ export default function App() {
       d.getMonth() === now.getMonth() &&
       d.getDate() === now.getDate();
     const hm = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-    if (isToday) return `Today at ${hm}`;
+    if (isToday) {
+      const lang = preferences.appLanguage || 'SYSTEM';
+      const isJa = lang === 'JA' || (lang === 'SYSTEM' && (navigator.language || '').toLowerCase().startsWith('ja'));
+      return isJa ? `今日 ${hm}` : `Today ${hm}`;
+    }
     return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${hm}`;
   };
 
@@ -1419,6 +1423,31 @@ export default function App() {
                           ))}
                         </div>
                         <button
+                          className="gn-dropdown-item"
+                          onClick={async () => {
+                            setOpenItemMenuId(null);
+                            const renamed = window.prompt(t('new_folder_prompt'), folder.name);
+                            const trimmed = renamed?.trim();
+                            if (!trimmed || trimmed === folder.name) return;
+                            const updatedFolders = Array.from(
+                              new Set((preferences.customFolders || []).map((f) => (f === folder.name ? trimmed : f)).concat(trimmed))
+                            );
+                            const nextColors = { ...(preferences.folderColors || {}) };
+                            if (nextColors[folder.name] !== undefined) {
+                              nextColors[trimmed] = nextColors[folder.name];
+                              delete nextColors[folder.name];
+                            }
+                            updatePrefs({ customFolders: updatedFolders, folderColors: nextColors });
+                            for (const nb of notebooks.filter((n) => n.folderName === folder.name)) {
+                              await NoteStorage.saveNotebook({ ...nb, folderName: trimmed });
+                            }
+                            setNotebooks(await NoteStorage.listNotebooks());
+                          }}
+                        >
+                          <Edit3 size={14} />
+                          <span>{t('sort_name')}</span>
+                        </button>
+                        <button
                           className="gn-dropdown-item danger"
                           onClick={async () => {
                             setOpenItemMenuId(null);
@@ -1569,6 +1598,38 @@ export default function App() {
                           <Edit3 size={14} />
                           <span>{t('title')}</span>
                         </button>
+                        {folders.length > 0 && (
+                          <div style={{ padding: '4px 10px' }}>
+                            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                              {t('folder')}
+                            </div>
+                            <select
+                              style={{
+                                width: '100%',
+                                padding: '5px 6px',
+                                borderRadius: 6,
+                                border: '1px solid var(--border)',
+                                background: 'var(--surface-2)',
+                                color: 'var(--text)',
+                                fontSize: 12,
+                              }}
+                              value={nb.folderName}
+                              onChange={async (e) => {
+                                const targetFolder = e.target.value;
+                                setOpenItemMenuId(null);
+                                await NoteStorage.saveNotebook({ ...nb, folderName: targetFolder, updatedAt: Date.now() });
+                                setNotebooks(await NoteStorage.listNotebooks());
+                              }}
+                            >
+                              <option value="">{t('none')}</option>
+                              {folders.map((f) => (
+                                <option key={f} value={f}>
+                                  {f}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
                         <button
                           className="gn-dropdown-item"
                           onClick={async () => {

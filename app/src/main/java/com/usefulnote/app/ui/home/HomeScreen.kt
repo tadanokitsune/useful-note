@@ -788,16 +788,23 @@ private fun NotebookCard(
                         )
                     }
                 }
-                if (notebook.isPinned) {
-                    Icon(
-                        Icons.Default.Star,
-                        contentDescription = "お気に入り",
-                        tint = Color(0xFFF59E0B),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                            .size(20.dp)
-                    )
+                Surface(
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    color = Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(28.dp)
+                        .clickable { onTogglePin() }
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            imageVector = if (notebook.isPinned) Icons.Default.Star else Icons.Outlined.StarOutline,
+                            contentDescription = com.usefulnote.app.ui.theme.tr("pin"),
+                            tint = if (notebook.isPinned) Color(0xFFF59E0B) else Color(0xFF475569),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
                 if (notebook.folderName.isNotBlank()) {
                     Surface(

@@ -151,10 +151,10 @@ class CloudSyncManager(
                     (lastSync > 0L || kotlin.math.abs(localNb.updatedAt - remoteNb.updatedAt) > 1000L)
 
                 when {
-                    bothModified && localNb != null && remoteNb != null && remoteDir != null -> {
+                    bothModified && remoteDir != null -> {
                         // True concurrent edit on two devices: smart-merge pages & strokes so neither side is lost
                         downloadNotebookAssetsOnly(treeUri, remoteDir.docId, nbId)
-                        val mergedNb = mergeNotebooks(localNb, remoteNb)
+                        val mergedNb = mergeNotebooks(localNb!!, remoteNb!!)
                         repository.saveNotebook(mergedNb)
                         uploadNotebookDir(treeUri, remoteDir.docId, nbId)
                         merged++
@@ -357,6 +357,7 @@ class CloudSyncManager(
             return primary.copy(
                 folderName = primary.folderName.ifBlank { secondary.folderName },
                 isPinned = local.isPinned || remote.isPinned,
+                coverTemplate = primary.coverTemplate ?: secondary.coverTemplate,
                 pages = mergedPages,
                 updatedAt = mergedTimestamp
             )
