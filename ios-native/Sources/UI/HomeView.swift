@@ -30,10 +30,16 @@ struct HomeView: View {
     @State private var renameTarget: Notebook? = nil
     @State private var renameInput: String = ""
     @State private var moveFolderTarget: Notebook? = nil
+    @State private var draggedPayload: String? = nil
+    @State private var highlightedDropKey: String? = nil
 
     private var allFolders: [String] {
-        let fromNbs = store.notebooks.map(\.folderName).filter { !$0.isEmpty }
-        return Array(Set(store.preferences.customFolders + fromNbs)).sorted()
+        var ordered = store.preferences.customFolders
+        let fromNbs = Set(store.notebooks.map(\.folderName).filter { !$0.isEmpty })
+        for f in fromNbs.sorted() where !ordered.contains(f) {
+            ordered.append(f)
+        }
+        return ordered
     }
 
     private var visibleNotebooks: [Notebook] {
@@ -46,10 +52,16 @@ struct HomeView: View {
             if selectedFolder == "ALL" { return nb.folderName.isEmpty }
             return nb.folderName == selectedFolder
         }
+        let customOrder = store.preferences.notebookOrder
+        let orderIdx: [String: Int] = Dictionary(uniqueKeysWithValues: customOrder.enumerated().map { ($1, $0) })
         return filtered.sorted { a, b in
             if a.isPinned != b.isPinned { return a.isPinned }
             switch sortMode {
-            case .date: return a.updatedAt > b.updatedAt
+            case .date:
+                if let ia = orderIdx[a.id], let ib = orderIdx[b.id] { return ia < ib }
+                if orderIdx[a.id] != nil { return true }
+                if orderIdx[b.id] != nil { return false }
+                return a.updatedAt > b.updatedAt
             case .name: return a.title.localizedStandardCompare(b.title) == .orderedAscending
             case .type:
                 if a.isPdfNotebook != b.isPdfNotebook { return a.isPdfNotebook }
@@ -181,6 +193,9 @@ struct HomeView: View {
                             ForEach(allFolders, id: \.self) { folder in
                                 let count = store.notebooks.filter { $0.folderName == folder }.count
                                 let swatch = FolderColorOption.match(store.preferences.folderColors[folder])
+                                let dropKey = "folder:\(folder)"
+                                let isDropTarget = highlightedDropKey == dropKey
+                                let isNbOverFolder = isDropTarget && (draggedPayload?.hasPrefix("nb:") == true)
                                 FolderGridCardView(
                                     name: folder,
                                     count: count,
@@ -191,11 +206,52 @@ struct HomeView: View {
                                     },
                                     onDelete: { store.deleteFolder(folder) }
                                 )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16)
+                                        .stroke(isDropTarget ? Color.accentColor : Color.clear, lineWidth: 3)
+                                )
+                                .overlay(alignment: .top) {
+                                    if isNbOverFolder {
+                                        Text("フォルダへ移動")
+                                            .font(.caption2.bold())
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Color.accentColor)
+                                            .foregroundStyle(.white)
+                                            .clipShape(Capsule())
+                                            .offset(y: -8)
+                                    }
+                                }
+                                .scaleEffect(isDropTarget ? 1.04 : 1.0)
+                                .animation(.easeOut(duration: 0.15), value: isDropTarget)
+                                .onDrag {
+                                    draggedPayload = dropKey
+                                    return NSItemProvider(object: dropKey as NSString)
+                                }
+                                .onDrop(
+                                    of: [.plainText],
+                                    delegate: HomeCardDropDelegate(
+                                        targetKey: dropKey,
+                                        draggedPayload: $draggedPayload,
+                                        highlightedDropKey: $highlightedDropKey
+                                    ) { payload in
+                                        if payload.hasPrefix("nb:") {
+                                            let nbId = String(payload.dropFirst(3))
+                                            store.setNotebookFolder(nbId, folder: folder)
+                                            store.showBanner("「\(folder)」フォルダへ移動しました")
+                                        } else if payload.hasPrefix("folder:") {
+                                            let fromFolder = String(payload.dropFirst(7))
+                                            store.reorderFolder(from: fromFolder, to: folder)
+                                        }
+                                    }
+                                )
                             }
                         }
 
                         // 3. Notebooks
                         ForEach(visibleNotebooks) { nb in
+                            let dropKey = "nb:\(nb.id)"
+                            let isDropTarget = highlightedDropKey == dropKey
                             NotebookGridCardView(
                                 notebook: nb,
                                 repository: store.repository,
@@ -208,6 +264,29 @@ struct HomeView: View {
                                 onDuplicate: { store.duplicateNotebook(nb.id) },
                                 onMoveFolder: { moveFolderTarget = nb },
                                 onDelete: { store.deleteNotebook(nb.id) }
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .stroke(isDropTarget ? Color.accentColor : Color.clear, lineWidth: 3)
+                            )
+                            .scaleEffect(isDropTarget ? 1.03 : 1.0)
+                            .animation(.easeOut(duration: 0.15), value: isDropTarget)
+                            .onDrag {
+                                draggedPayload = dropKey
+                                return NSItemProvider(object: dropKey as NSString)
+                            }
+                            .onDrop(
+                                of: [.plainText],
+                                delegate: HomeCardDropDelegate(
+                                    targetKey: dropKey,
+                                    draggedPayload: $draggedPayload,
+                                    highlightedDropKey: $highlightedDropKey
+                                ) { payload in
+                                    if payload.hasPrefix("nb:") {
+                                        let fromId = String(payload.dropFirst(3))
+                                        store.reorderNotebook(fromId: fromId, toId: nb.id)
+                                    }
+                                }
                             )
                         }
                     }
@@ -696,3 +775,49 @@ private struct NotebookGridCardView: View {
         }
     }
 }
+
+private struct HomeCardDropDelegate: DropDelegate {
+    let targetKey: String
+    @Binding var draggedPayload: String?
+    @Binding var highlightedDropKey: String?
+    let onCommitDrop: (String) -> Void
+
+    func dropEntered(info: DropInfo) {
+        if let p = draggedPayload, p != targetKey {
+            highlightedDropKey = targetKey
+        }
+    }
+
+    func dropExited(info: DropInfo) {
+        if highlightedDropKey == targetKey {
+            highlightedDropKey = nil
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer {
+            highlightedDropKey = nil
+            draggedPayload = nil
+        }
+        if let p = draggedPayload, p != targetKey {
+            onCommitDrop(p)
+            return true
+        }
+        if let provider = info.itemProviders(for: [.plainText]).first {
+            provider.loadObject(ofClass: NSString.self) { item, _ in
+                if let str = item as? String, str != targetKey {
+                    DispatchQueue.main.async {
+                        onCommitDrop(str)
+                    }
+                }
+            }
+            return true
+        }
+        return false
+    }
+}
+

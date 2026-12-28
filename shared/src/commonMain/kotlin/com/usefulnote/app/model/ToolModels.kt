@@ -185,6 +185,7 @@ data class AppPreferences(
     val toolOrder: List<ActiveTool> = ActiveTool.entries,
     val hiddenTools: Set<ActiveTool> = emptySet(),
     val customFolders: List<String> = emptyList(),
+    val notebookOrder: List<String> = emptyList(),
     val folderColors: Map<String, Int> = emptyMap(),
     val deletedNotebookIds: Map<String, Long> = emptyMap(),
     val defaultPaperSize: PaperSize = PaperSize.A4,

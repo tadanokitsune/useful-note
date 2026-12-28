@@ -488,6 +488,58 @@ export default function App() {
     [currentBarPenType, highlighterSettings, penSettings, handleUpdateQuickSlot, showBanner]
   );
 
+  const [homeDragItem, setHomeDragItem] = useState<{ type: 'nb' | 'folder'; id: string } | null>(null);
+  const [homeDropOverKey, setHomeDropOverKey] = useState<string | null>(null);
+
+  const handleReorderNotebook = useCallback(
+    (fromId: string, toId: string) => {
+      if (fromId === toId) return;
+      const existing = (preferences.notebookOrder || []).filter((id) => notebooks.some((n) => n.id === id));
+      const order = [...existing];
+      [...notebooks]
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .forEach((n) => {
+          if (!order.includes(n.id)) order.push(n.id);
+        });
+      const fromIdx = order.indexOf(fromId);
+      const toIdx = order.indexOf(toId);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+      const [moved] = order.splice(fromIdx, 1);
+      order.splice(toIdx, 0, moved);
+      updatePrefs({ notebookOrder: order });
+    },
+    [notebooks, preferences.notebookOrder, updatePrefs]
+  );
+
+  const handleReorderFolder = useCallback(
+    (fromName: string, toName: string) => {
+      if (fromName === toName) return;
+      const order = [...(preferences.customFolders || [])];
+      notebooks.forEach((n) => {
+        if (n.folderName && !order.includes(n.folderName)) order.push(n.folderName);
+      });
+      const fromIdx = order.indexOf(fromName);
+      const toIdx = order.indexOf(toName);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+      const [moved] = order.splice(fromIdx, 1);
+      order.splice(toIdx, 0, moved);
+      updatePrefs({ customFolders: order });
+    },
+    [notebooks, preferences.customFolders, updatePrefs]
+  );
+
+  const handleMoveNotebookToFolder = useCallback(
+    async (nbId: string, folderName: string) => {
+      const target = notebooks.find((n) => n.id === nbId);
+      if (!target || target.folderName === folderName) return;
+      const updated = { ...target, folderName, updatedAt: Date.now() };
+      await NoteStorage.saveNotebook(updated);
+      setNotebooks(await NoteStorage.listNotebooks());
+      showBanner(folderName ? `「${folderName}」フォルダへ移動しました` : 'フォルダから取り出しました');
+    },
+    [notebooks, showBanner]
+  );
+
   // Filtered notebooks for Home search
   const folders = useMemo(() => {
     const s = new Set<string>(preferences.customFolders || []);
@@ -514,6 +566,7 @@ export default function App() {
       }
       return nb.folderName === selectedFolder;
     });
+    const orderIdx = new Map<string, number>((preferences.notebookOrder || []).map((id, i) => [id, i]));
     return [...list].sort((a, b) => {
       if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
       if (homeSort === 'NAME') return a.title.localeCompare(b.title);
@@ -522,9 +575,12 @@ export default function App() {
         const bPdf = b.pages[0]?.pdfFileName ? 1 : 0;
         if (aPdf !== bPdf) return aPdf - bPdf;
       }
+      const ia = orderIdx.has(a.id) ? orderIdx.get(a.id)! : Number.MAX_SAFE_INTEGER;
+      const ib = orderIdx.has(b.id) ? orderIdx.get(b.id)! : Number.MAX_SAFE_INTEGER;
+      if (ia !== ib) return ia - ib;
       return b.updatedAt - a.updatedAt;
     });
-  }, [notebooks, searchQuery, selectedFolder, homeSort]);
+  }, [notebooks, preferences.notebookOrder, searchQuery, selectedFolder, homeSort]);
 
   const sortedFolders = useMemo(() => {
     if (selectedFolder !== 'ALL' || searchQuery.trim()) return [];
@@ -533,10 +589,10 @@ export default function App() {
       const latest = members.reduce((m, n) => Math.max(m, n.updatedAt), 0);
       return { name, count: members.length, updatedAt: latest };
     });
-    return folderInfos.sort((a, b) => {
-      if (homeSort === 'NAME') return a.name.localeCompare(b.name);
-      return b.updatedAt - a.updatedAt;
-    });
+    if (homeSort === 'NAME') {
+      return folderInfos.sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return folderInfos;
   }, [folders, notebooks, selectedFolder, searchQuery, homeSort]);
 
   const formatShortDate = (ts: number) => {
@@ -1598,13 +1654,73 @@ export default function App() {
                 const savedArgb = preferences.folderColors?.[folder.name];
                 const matchedSwatch =
                   FOLDER_COLOR_PALETTE.find((fc) => fc.argb === savedArgb) || FOLDER_COLOR_PALETTE[0];
+                const isDropHover = homeDropOverKey === menuKey;
+                const isNbOverFolder = isDropHover && homeDragItem?.type === 'nb';
                 return (
                   <div
                     key={menuKey}
                     className="gn-item"
+                    draggable
+                    style={{
+                      outline: isDropHover ? '2.5px solid var(--accent)' : undefined,
+                      borderRadius: 14,
+                      transform: isDropHover ? 'scale(1.04)' : undefined,
+                      transition: 'transform 0.14s ease',
+                      opacity: homeDragItem?.type === 'folder' && homeDragItem.id === folder.name ? 0.5 : 1,
+                    }}
+                    onDragStart={(e) => {
+                      setHomeDragItem({ type: 'folder', id: folder.name });
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', menuKey);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (homeDragItem && (homeDragItem.type === 'nb' || homeDragItem.id !== folder.name)) {
+                        setHomeDropOverKey(menuKey);
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (homeDropOverKey === menuKey) setHomeDropOverKey(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setHomeDropOverKey(null);
+                      const dragged = homeDragItem;
+                      setHomeDragItem(null);
+                      if (!dragged) return;
+                      if (dragged.type === 'nb') {
+                        handleMoveNotebookToFolder(dragged.id, folder.name);
+                      } else if (dragged.type === 'folder' && dragged.id !== folder.name) {
+                        handleReorderFolder(dragged.id, folder.name);
+                      }
+                    }}
+                    onDragEnd={() => {
+                      setHomeDragItem(null);
+                      setHomeDropOverKey(null);
+                    }}
                     onClick={() => setSelectedFolder(folder.name)}
                   >
-                    <div className="gn-thumb-wrap">
+                    <div className="gn-thumb-wrap" style={{ position: 'relative' }}>
+                      {isNbOverFolder && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            top: -6,
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            zIndex: 4,
+                            background: 'var(--accent)',
+                            color: '#fff',
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: 999,
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          フォルダへ移動
+                        </div>
+                      )}
                       <div
                         className="gn-folder"
                         style={
@@ -1704,8 +1820,48 @@ export default function App() {
                 const cover = nb.coverTemplate ? COVER_TEMPLATES[nb.coverTemplate] : null;
                 const paperBg = PAPER_BG_COLORS[nb.defaultBackgroundColor] || PAPER_BG_COLORS.WHITE;
                 const menuKey = `nb:${nb.id}`;
+                const isDropHover = homeDropOverKey === menuKey;
                 return (
-                  <div key={nb.id} className="gn-item" onClick={() => openNotebook(nb, 0)}>
+                  <div
+                    key={nb.id}
+                    className="gn-item"
+                    draggable
+                    style={{
+                      outline: isDropHover ? '2.5px solid var(--accent)' : undefined,
+                      borderRadius: 14,
+                      transform: isDropHover ? 'scale(1.03)' : undefined,
+                      transition: 'transform 0.14s ease',
+                      opacity: homeDragItem?.type === 'nb' && homeDragItem.id === nb.id ? 0.5 : 1,
+                    }}
+                    onDragStart={(e) => {
+                      setHomeDragItem({ type: 'nb', id: nb.id });
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', menuKey);
+                    }}
+                    onDragOver={(e) => {
+                      if (homeDragItem?.type === 'nb' && homeDragItem.id !== nb.id) {
+                        e.preventDefault();
+                        setHomeDropOverKey(menuKey);
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (homeDropOverKey === menuKey) setHomeDropOverKey(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setHomeDropOverKey(null);
+                      const dragged = homeDragItem;
+                      setHomeDragItem(null);
+                      if (dragged?.type === 'nb' && dragged.id !== nb.id) {
+                        handleReorderNotebook(dragged.id, nb.id);
+                      }
+                    }}
+                    onDragEnd={() => {
+                      setHomeDragItem(null);
+                      setHomeDropOverKey(null);
+                    }}
+                    onClick={() => openNotebook(nb, 0)}
+                  >
                     <div className="gn-thumb-wrap">
                       {cover ? (
                         <div className="gn-book" style={{ background: cover.baseHex }}>
@@ -2398,6 +2554,13 @@ export default function App() {
               <div className="canvas-pane">
                 <NoteCanvas
                   page={currentPage}
+                  pages={currentNotebook.pages}
+                  currentPageIndex={currentPageIdx}
+                  pageScrollDirection={preferences.pageScrollDirection || 'VERTICAL'}
+                  onSelectPage={(idx) => {
+                    setCurrentPageIdx(idx);
+                    setLassoSelection(null);
+                  }}
                   imageMap={imageMap}
                   activeTool={isPresentation ? 'LASER' : activeTool}
                   lassoMode={lassoMode}

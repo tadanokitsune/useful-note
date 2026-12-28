@@ -228,6 +228,7 @@ export interface AppPreferences {
   toolOrder: ActiveTool[];
   hiddenTools?: ActiveTool[];
   customFolders: string[];
+  notebookOrder?: string[];
   folderColors?: Record<string, number>;
   deletedNotebookIds?: Record<string, number>;
   cloudSyncFolderName?: string;

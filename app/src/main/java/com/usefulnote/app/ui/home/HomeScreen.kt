@@ -1,7 +1,9 @@
 package com.usefulnote.app.ui.home
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +25,16 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.graphics.Bitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
@@ -118,6 +131,8 @@ fun HomeScreen(
     isRecognizingText: Boolean = false,
     ocrProgressLabel: String? = null,
     onRecognizeAllNotebooks: () -> Unit = {},
+    onReorderNotebook: (String, String) -> Unit = { _, _ -> },
+    onReorderFolder: (String, String) -> Unit = { _, _ -> },
     initialFolderFilter: String? = null,
     updateCheckResult: com.usefulnote.app.data.UpdateCheckResult? = null,
     isDownloadingUpdate: Boolean = false,
@@ -133,6 +148,15 @@ fun HomeScreen(
     var deleteTarget by remember { mutableStateOf<Notebook?>(null) }
     var showMoreMenu by remember { mutableStateOf(false) }
 
+    // Long-press drag reorder & drop-into-folder state
+    val haptic = LocalHapticFeedback.current
+    val itemBoundsMap = remember { mutableMapOf<String, Rect>() }
+    var gridRootOrigin by remember { mutableStateOf(Offset.Zero) }
+    var draggingKey by remember { mutableStateOf<String?>(null) }
+    var draggingLabel by remember { mutableStateOf("") }
+    var dragFingerRootPos by remember { mutableStateOf(Offset.Zero) }
+    var hoverDropKey by remember { mutableStateOf<String?>(null) }
+
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(initialFolderFilter?.takeIf { it.isNotBlank() } ?: "ALL") } // "ALL" or folder name
     androidx.compose.runtime.LaunchedEffect(initialFolderFilter) {
@@ -143,11 +167,13 @@ fun HomeScreen(
     var sortMode by remember { mutableIntStateOf(0) } // 0=Date, 1=Name, 2=Type
 
     val allFolders = remember(notebooks, preferences.customFolders) {
-        (preferences.customFolders + notebooks.map { it.folderName })
-            .map { it.trim() }
+        val ordered = preferences.customFolders.map { it.trim() }.filter { it.isNotBlank() }.distinct().toMutableList()
+        notebooks.map { it.folderName.trim() }
             .filter { it.isNotBlank() }
             .distinct()
             .sorted()
+            .forEach { f -> if (f !in ordered) ordered.add(f) }
+        ordered
     }
 
     val visibleFolders = remember(allFolders, notebooks, selectedFilter, searchQuery, sortMode) {
@@ -161,7 +187,7 @@ fun HomeScreen(
             }
             when (sortMode) {
                 1 -> mapped.sortedBy { it.first.lowercase() }
-                else -> mapped.sortedByDescending { it.third }
+                else -> mapped
             }
         }
     }
@@ -182,7 +208,7 @@ fun HomeScreen(
         }
     }
 
-    val filteredNotebooks = remember(notebooks, searchQuery, selectedFilter, sortMode, contentMatchesByNbId) {
+    val filteredNotebooks = remember(notebooks, preferences.notebookOrder, searchQuery, selectedFilter, sortMode, contentMatchesByNbId) {
         val q = searchQuery.trim()
         val base = notebooks.filter { nb ->
             if (q.isNotEmpty()) {
@@ -196,10 +222,15 @@ fun HomeScreen(
                 nb.folderName == selectedFilter
             }
         }
+        val orderIdx = preferences.notebookOrder.withIndex().associate { it.value to it.index }
         when (sortMode) {
             1 -> base.sortedWith(compareByDescending<Notebook> { it.isPinned }.thenBy { it.title.lowercase() })
             2 -> base.sortedWith(compareByDescending<Notebook> { it.isPinned }.thenBy { if (it.isPdfNotebook) 1 else 0 }.thenByDescending { it.updatedAt })
-            else -> base.sortedWith(compareByDescending<Notebook> { it.isPinned }.thenByDescending { it.updatedAt })
+            else -> base.sortedWith(
+                compareByDescending<Notebook> { it.isPinned }
+                    .thenBy { orderIdx[it.id] ?: Int.MAX_VALUE }
+                    .thenByDescending { it.updatedAt }
+            )
         }
     }
 
@@ -449,83 +480,253 @@ fun HomeScreen(
                 }
             }
 
-            // Unified Unified Documents Grid: + New... card + Folders + Notebooks coexist!
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 148.dp),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+            // Unified Documents Grid: + New... card + Folders + Notebooks coexist (with long-press drag reorder & drop-into-folder)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInRoot()
+                        gridRootOrigin = Offset(b.left, b.top)
+                    }
             ) {
-                // 1. Blue Dashed "+ New..." Card with chooser dropdown
-                item(key = "__new_card__") {
-                    Box {
-                        HomeNewItemCard(
-                            label = com.usefulnote.app.ui.theme.tr("new_ellipsis"),
-                            onClick = { showNewCardMenu = true }
-                        )
-                        DropdownMenu(
-                            expanded = showNewCardMenu,
-                            onDismissRequest = { showNewCardMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(com.usefulnote.app.ui.theme.tr("new_note")) },
-                                leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
-                                onClick = {
-                                    showNewCardMenu = false
-                                    showNewDialog = true
-                                }
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 148.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    // 1. Blue Dashed "+ New..." Card with chooser dropdown
+                    item(key = "__new_card__") {
+                        Box {
+                            HomeNewItemCard(
+                                label = com.usefulnote.app.ui.theme.tr("new_ellipsis"),
+                                onClick = { showNewCardMenu = true }
                             )
-                            if (selectedFilter == "ALL") {
+                            DropdownMenu(
+                                expanded = showNewCardMenu,
+                                onDismissRequest = { showNewCardMenu = false }
+                            ) {
                                 DropdownMenuItem(
-                                    text = { Text(com.usefulnote.app.ui.theme.tr("add_folder")) },
-                                    leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
+                                    text = { Text(com.usefulnote.app.ui.theme.tr("new_note")) },
+                                    leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
                                     onClick = {
                                         showNewCardMenu = false
-                                        showNewFolderDialog = true
+                                        showNewDialog = true
+                                    }
+                                )
+                                if (selectedFilter == "ALL") {
+                                    DropdownMenuItem(
+                                        text = { Text(com.usefulnote.app.ui.theme.tr("add_folder")) },
+                                        leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
+                                        onClick = {
+                                            showNewCardMenu = false
+                                            showNewFolderDialog = true
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(com.usefulnote.app.ui.theme.tr("import_pdf")) },
+                                    leadingIcon = { Icon(Icons.Default.Upload, contentDescription = null) },
+                                    onClick = {
+                                        showNewCardMenu = false
+                                        onImportPdfClick()
                                     }
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text(com.usefulnote.app.ui.theme.tr("import_pdf")) },
-                                leadingIcon = { Icon(Icons.Default.Upload, contentDescription = null) },
-                                onClick = {
-                                    showNewCardMenu = false
-                                    onImportPdfClick()
+                        }
+                    }
+
+                    // 2. Customizable-Color 3D Folder Cards
+                    items(visibleFolders, key = { "folder_${it.first}" }) { (fname, count, latestTs) ->
+                        val dragKey = "folder:$fname"
+                        val isDraggingThis = draggingKey == dragKey
+                        val isDropHover = hoverDropKey == dragKey
+                        val isNbOverFolder = isDropHover && (draggingKey?.startsWith("nb:") == true)
+                        Box(
+                            modifier = Modifier
+                                .onGloballyPositioned { itemBoundsMap[dragKey] = it.boundsInRoot() }
+                                .graphicsLayer {
+                                    alpha = if (isDraggingThis) 0.45f else 1f
+                                    scaleX = if (isDropHover) 1.04f else 1f
+                                    scaleY = if (isDropHover) 1.04f else 1f
                                 }
+                                .then(
+                                    if (isDropHover) {
+                                        Modifier.border(
+                                            2.5.dp,
+                                            MaterialTheme.colorScheme.primary,
+                                            RoundedCornerShape(16.dp)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .pointerInput(dragKey) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { localOffset ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            draggingKey = dragKey
+                                            draggingLabel = fname
+                                            val b = itemBoundsMap[dragKey]
+                                            dragFingerRootPos = if (b != null) Offset(b.left + localOffset.x, b.top + localOffset.y) else localOffset
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragFingerRootPos += dragAmount
+                                            hoverDropKey = itemBoundsMap.entries.firstOrNull { (k, rect) ->
+                                                k != dragKey && k.startsWith("folder:") && rect.contains(dragFingerRootPos)
+                                            }?.key
+                                        },
+                                        onDragEnd = {
+                                            val target = hoverDropKey
+                                            if (target != null && target.startsWith("folder:")) {
+                                                onReorderFolder(fname, target.removePrefix("folder:"))
+                                            }
+                                            draggingKey = null
+                                            hoverDropKey = null
+                                        },
+                                        onDragCancel = {
+                                            draggingKey = null
+                                            hoverDropKey = null
+                                        }
+                                    )
+                                }
+                        ) {
+                            HomeFolderCard(
+                                folderName = fname,
+                                itemCount = count,
+                                updatedAt = latestTs,
+                                colorArgb = preferences.folderColors[fname],
+                                onOpen = { selectedFilter = fname },
+                                onSelectColor = { argb -> onSetFolderColor(fname, argb) },
+                                onDelete = { deleteFolderTarget = fname }
+                            )
+                            if (isNbOverFolder) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 4.dp)
+                                ) {
+                                    Text(
+                                        "フォルダへ移動",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Notebook Cards (Cover Template or 1st Page Preview)
+                    items(filteredNotebooks, key = { it.id }) { nb ->
+                        val matchInfo = contentMatchesByNbId[nb.id]
+                        val dragKey = "nb:${nb.id}"
+                        val isDraggingThis = draggingKey == dragKey
+                        val isDropHover = hoverDropKey == dragKey
+                        Box(
+                            modifier = Modifier
+                                .onGloballyPositioned { itemBoundsMap[dragKey] = it.boundsInRoot() }
+                                .graphicsLayer {
+                                    alpha = if (isDraggingThis) 0.45f else 1f
+                                    scaleX = if (isDropHover) 1.03f else 1f
+                                    scaleY = if (isDropHover) 1.03f else 1f
+                                }
+                                .then(
+                                    if (isDropHover) {
+                                        Modifier.border(
+                                            2.5.dp,
+                                            MaterialTheme.colorScheme.primary,
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .pointerInput(dragKey) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { localOffset ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            draggingKey = dragKey
+                                            draggingLabel = nb.title
+                                            val b = itemBoundsMap[dragKey]
+                                            dragFingerRootPos = if (b != null) Offset(b.left + localOffset.x, b.top + localOffset.y) else localOffset
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragFingerRootPos += dragAmount
+                                            hoverDropKey = itemBoundsMap.entries.firstOrNull { (k, rect) ->
+                                                k != dragKey && rect.contains(dragFingerRootPos)
+                                            }?.key
+                                        },
+                                        onDragEnd = {
+                                            val target = hoverDropKey
+                                            if (target != null) {
+                                                if (target.startsWith("folder:")) {
+                                                    onSetNotebookFolder(nb.id, target.removePrefix("folder:"))
+                                                } else if (target.startsWith("nb:")) {
+                                                    onReorderNotebook(nb.id, target.removePrefix("nb:"))
+                                                }
+                                            }
+                                            draggingKey = null
+                                            hoverDropKey = null
+                                        },
+                                        onDragCancel = {
+                                            draggingKey = null
+                                            hoverDropKey = null
+                                        }
+                                    )
+                                }
+                        ) {
+                            NotebookCard(
+                                notebook = nb,
+                                matchedSnippet = matchInfo,
+                                imageProvider = imageProvider,
+                                pdfThumbnailLoader = pdfThumbnailLoader,
+                                onClick = { onOpenNotebook(nb, matchInfo?.first ?: 0) },
+                                onTogglePin = { onTogglePinNotebook(nb.id) },
+                                onSetFolder = { folderTarget = nb },
+                                onDuplicate = { onDuplicateNotebook(nb.id) },
+                                onRename = { renameTarget = nb },
+                                onDelete = { deleteTarget = nb }
                             )
                         }
                     }
                 }
 
-                // 2. Customizable-Color 3D Folder Cards
-                items(visibleFolders, key = { "folder_${it.first}" }) { (fname, count, latestTs) ->
-                    HomeFolderCard(
-                        folderName = fname,
-                        itemCount = count,
-                        updatedAt = latestTs,
-                        colorArgb = preferences.folderColors[fname],
-                        onOpen = { selectedFilter = fname },
-                        onSelectColor = { argb -> onSetFolderColor(fname, argb) },
-                        onDelete = { deleteFolderTarget = fname }
-                    )
-                }
-
-                // 3. Notebook Cards (Cover Template or 1st Page Preview)
-                items(filteredNotebooks, key = { it.id }) { nb ->
-                    val matchInfo = contentMatchesByNbId[nb.id]
-                    NotebookCard(
-                        notebook = nb,
-                        matchedSnippet = matchInfo,
-                        imageProvider = imageProvider,
-                        pdfThumbnailLoader = pdfThumbnailLoader,
-                        onClick = { onOpenNotebook(nb, matchInfo?.first ?: 0) },
-                        onTogglePin = { onTogglePinNotebook(nb.id) },
-                        onSetFolder = { folderTarget = nb },
-                        onDuplicate = { onDuplicateNotebook(nb.id) },
-                        onRename = { renameTarget = nb },
-                        onDelete = { deleteTarget = nb }
-                    )
+                // Floating drag indicator pill following the finger
+                if (draggingKey != null) {
+                    val relX = (dragFingerRootPos.x - gridRootOrigin.x - 60f).roundToInt().coerceAtLeast(8)
+                    val relY = (dragFingerRootPos.y - gridRootOrigin.y - 44f).roundToInt().coerceAtLeast(8)
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.offset { IntOffset(relX, relY) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                if (draggingKey?.startsWith("folder:") == true) Icons.Default.Folder else Icons.Default.Description,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                draggingLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }

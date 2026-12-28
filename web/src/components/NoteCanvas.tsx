@@ -23,6 +23,10 @@ import { renderPdfPageHiDpi } from '../engine/PdfEngine';
 
 interface NoteCanvasProps {
   page: PageData;
+  pages?: PageData[];
+  currentPageIndex?: number;
+  pageScrollDirection?: 'VERTICAL' | 'HORIZONTAL' | 'SINGLE';
+  onSelectPage?: (idx: number) => void;
   imageMap: Map<string, HTMLImageElement>;
   activeTool: ActiveTool;
   lassoMode: LassoMode;
@@ -237,6 +241,84 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     });
   }, []);
 
+  const CONTINUOUS_GAP_PT = 24;
+
+  const computeContinuousPageLayouts = useCallback(() => {
+    const p = propsRef.current;
+    const dir = p.pageScrollDirection || 'VERTICAL';
+    const pages = p.pages;
+    const activeIdx = p.currentPageIndex ?? 0;
+    if (dir === 'SINGLE' || !pages || pages.length <= 1 || activeIdx < 0 || activeIdx >= pages.length) {
+      return [{ index: activeIdx, pageData: p.page, dx: 0, dy: 0 }];
+    }
+    const active = p.page;
+    const res: { index: number; pageData: PageData; dx: number; dy: number }[] = new Array(pages.length);
+    res[activeIdx] = { index: activeIdx, pageData: active, dx: 0, dy: 0 };
+    if (dir === 'VERTICAL') {
+      let curY = 0;
+      for (let i = activeIdx - 1; i >= 0; i--) {
+        const pg = pages[i];
+        curY -= CONTINUOUS_GAP_PT + pg.heightPt;
+        res[i] = { index: i, pageData: pg, dx: (active.widthPt - pg.widthPt) * 0.5, dy: curY };
+      }
+      curY = active.heightPt;
+      for (let i = activeIdx + 1; i < pages.length; i++) {
+        const pg = pages[i];
+        curY += CONTINUOUS_GAP_PT;
+        res[i] = { index: i, pageData: pg, dx: (active.widthPt - pg.widthPt) * 0.5, dy: curY };
+        curY += pg.heightPt;
+      }
+    } else {
+      let curX = 0;
+      for (let i = activeIdx - 1; i >= 0; i--) {
+        const pg = pages[i];
+        curX -= CONTINUOUS_GAP_PT + pg.widthPt;
+        res[i] = { index: i, pageData: pg, dx: curX, dy: (active.heightPt - pg.heightPt) * 0.5 };
+      }
+      curX = active.widthPt;
+      for (let i = activeIdx + 1; i < pages.length; i++) {
+        const pg = pages[i];
+        curX += CONTINUOUS_GAP_PT;
+        res[i] = { index: i, pageData: pg, dx: curX, dy: (active.heightPt - pg.heightPt) * 0.5 };
+        curX += pg.widthPt;
+      }
+    }
+    return res;
+  }, []);
+
+  const switchToContinuousPage = useCallback((targetIdx: number, dx: number, dy: number) => {
+    const p = propsRef.current;
+    const pages = p.pages;
+    if (!pages || targetIdx < 0 || targetIdx >= pages.length || targetIdx === (p.currentPageIndex ?? 0)) return;
+    const v = viewRef.current;
+    v.panX += dx * v.scale;
+    v.panY += dy * v.scale;
+    v.initializedPageId = pages[targetIdx].id;
+    staticLayerRef.current.valid = false;
+    p.onSelectPage?.(targetIdx);
+  }, []);
+
+  const checkContinuousScrollPageSwitch = useCallback(() => {
+    const canvas = canvasRef.current;
+    const p = propsRef.current;
+    const dir = p.pageScrollDirection || 'VERTICAL';
+    if (!canvas || dir === 'SINGLE' || !p.pages || p.pages.length <= 1) return;
+    const rect = canvas.getBoundingClientRect();
+    const v = viewRef.current;
+    const cx = (rect.width * 0.5 - v.panX) / v.scale;
+    const cy = (rect.height * 0.5 - v.panY) / v.scale;
+    const halfGap = CONTINUOUS_GAP_PT * 0.5;
+    const layouts = computeContinuousPageLayouts();
+    const hit = layouts.find((item) =>
+      dir === 'VERTICAL'
+        ? cy >= item.dy - halfGap && cy <= item.dy + item.pageData.heightPt + halfGap
+        : cx >= item.dx - halfGap && cx <= item.dx + item.pageData.widthPt + halfGap
+    );
+    if (hit && hit.index !== (p.currentPageIndex ?? 0)) {
+      switchToContinuousPage(hit.index, hit.dx, hit.dy);
+    }
+  }, [computeContinuousPageLayouts, switchToContinuousPage]);
+
   const redraw = useCallback((useStaticCache = false) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -277,24 +359,48 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         bctx.translate(v.panX, v.panY);
         bctx.scale(v.scale, v.scale);
 
-        // Subtle page drop shadow
-        bctx.save();
-        bctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
-        bctx.shadowBlur = 16 / v.scale;
-        bctx.shadowOffsetY = 4 / v.scale;
-        bctx.fillStyle = '#ffffff';
-        bctx.fillRect(0, 0, p.page.widthPt, p.page.heightPt);
-        bctx.restore();
-
+        const layouts = computeContinuousPageLayouts();
+        const dir = p.pageScrollDirection || 'VERTICAL';
+        const curIdx = p.currentPageIndex ?? 0;
         const highlightSet = p.lassoSelection ? new Set(p.lassoSelection.strokeIds) : undefined;
-        renderPageVector(bctx, p.page, {
-          pdfCanvas: pdfCanvasRef.current,
-          imageMap: p.imageMap,
-          guideStyle: p.writingGuideStyle,
-          includePaperBackground: true,
-          includeMaskTapes: true,
-          highlightStrokeIds: highlightSet,
-        });
+
+        for (const item of layouts) {
+          const pg = item.pageData;
+          const sl = v.panX + item.dx * v.scale;
+          const stY = v.panY + item.dy * v.scale;
+          const sr = sl + pg.widthPt * v.scale;
+          const sb = stY + pg.heightPt * v.scale;
+          if (sr < -40 || sl > rect.width + 40 || sb < -40 || stY > rect.height + 40) continue;
+
+          const isCurrent = item.index === curIdx || layouts.length === 1;
+          bctx.save();
+          bctx.translate(item.dx, item.dy);
+
+          // Subtle page drop shadow
+          bctx.save();
+          bctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
+          bctx.shadowBlur = 16 / v.scale;
+          bctx.shadowOffsetY = 4 / v.scale;
+          bctx.fillStyle = '#ffffff';
+          bctx.fillRect(0, 0, pg.widthPt, pg.heightPt);
+          bctx.restore();
+
+          renderPageVector(bctx, pg, {
+            pdfCanvas: isCurrent ? pdfCanvasRef.current : null,
+            imageMap: p.imageMap,
+            guideStyle: isCurrent ? p.writingGuideStyle : 'NONE',
+            includePaperBackground: true,
+            includeMaskTapes: true,
+            highlightStrokeIds: isCurrent ? highlightSet : undefined,
+          });
+
+          if (!isCurrent && dir !== 'SINGLE') {
+            bctx.fillStyle = '#64748b';
+            bctx.font = `600 ${Math.max(9, Math.min(18, 11 / Math.max(0.5, v.scale)))}px sans-serif`;
+            bctx.fillText(`P.${item.index + 1}`, 10, 16);
+          }
+          bctx.restore();
+        }
 
         bctx.restore();
         bctx.restore();
@@ -582,7 +688,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     staticLayerRef.current.valid = false;
     ensurePdfRendered();
     redraw();
-  }, [props.page, props.imageMap, props.lassoSelection, props.zoomBoxTargetRect, props.rulerVisible, props.isDarkTheme, props.writingGuideStyle, fitPageToView, ensurePdfRendered, redraw]);
+  }, [props.page, props.pages, props.pageScrollDirection, props.imageMap, props.lassoSelection, props.zoomBoxTargetRect, props.rulerVisible, props.isDarkTheme, props.writingGuideStyle, fitPageToView, ensurePdfRendered, redraw]);
 
   // Cleanup pending rAF and timers on unmount
   useEffect(() => {
@@ -753,6 +859,25 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           st.pinchLastMidX = (pts[0].x + pts[1].x) * 0.5;
           st.pinchLastMidY = (pts[0].y + pts[1].y) * 0.5;
           return;
+        }
+      }
+
+      // Continuous mode: if clicking/writing on an adjacent page, seamlessly switch active page
+      if ((p.pageScrollDirection || 'VERTICAL') !== 'SINGLE' && p.pages && p.pages.length > 1) {
+        const [tpx, tpy] = viewToPage(cssX, cssY);
+        if (tpx < 0 || tpx > p.page.widthPt || tpy < 0 || tpy > p.page.heightPt) {
+          const layouts = computeContinuousPageLayouts();
+          const hit = layouts.find(
+            (item) =>
+              item.index !== (p.currentPageIndex ?? 0) &&
+              tpx >= item.dx &&
+              tpx <= item.dx + item.pageData.widthPt &&
+              tpy >= item.dy &&
+              tpy <= item.dy + item.pageData.heightPt
+          );
+          if (hit) {
+            switchToContinuousPage(hit.index, hit.dx, hit.dy);
+          }
         }
       }
 
@@ -1108,6 +1233,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         }
         st.pinchLastMidX = midX;
         st.pinchLastMidY = midY;
+        checkContinuousScrollPageSwitch();
         ensurePdfRendered();
         redraw();
         return;
@@ -1124,6 +1250,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           v.panY += dy;
           st.panLastX = cssX;
           st.panLastY = cssY;
+          checkContinuousScrollPageSwitch();
           redraw();
         }
         return;
@@ -1581,6 +1708,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       } else {
         if (!p.zoomLockEnabled) v.panX -= e.deltaX;
         v.panY -= e.deltaY;
+        checkContinuousScrollPageSwitch();
       }
       redraw();
     };

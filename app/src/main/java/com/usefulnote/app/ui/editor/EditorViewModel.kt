@@ -2422,6 +2422,44 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         showBanner("ツールバー設定を初期設定に戻しました")
     }
 
+    fun reorderNotebook(fromId: String, toId: String) {
+        if (fromId == toId) return
+        val nbs = _uiState.value.notebooks
+        val order = _uiState.value.preferences.notebookOrder
+            .filter { id -> nbs.any { it.id == id } }
+            .toMutableList()
+        nbs.sortedByDescending { it.updatedAt }.forEach { nb ->
+            if (nb.id !in order) order.add(nb.id)
+        }
+        val fromIdx = order.indexOf(fromId)
+        val toIdx = order.indexOf(toId)
+        if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return
+        val moved = order.removeAt(fromIdx)
+        order.add(toIdx, moved)
+        val updated = _uiState.value.preferences.copy(notebookOrder = order)
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
+    fun reorderFolder(fromName: String, toName: String) {
+        if (fromName == toName) return
+        val order = _uiState.value.preferences.customFolders.toMutableList()
+        _uiState.value.notebooks
+            .map { it.folderName.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+            .forEach { f -> if (f !in order) order.add(f) }
+        val fromIdx = order.indexOf(fromName)
+        val toIdx = order.indexOf(toName)
+        if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return
+        val moved = order.removeAt(fromIdx)
+        order.add(toIdx, moved)
+        val updated = _uiState.value.preferences.copy(customFolders = order)
+        _uiState.update { it.copy(preferences = updated) }
+        viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
     // ---- Cloud Sync (Google Drive / OneDrive / SAF / future Web & iCloud) ----
 
     fun selectCloudProvider(provider: com.usefulnote.app.model.CloudSyncProvider) {

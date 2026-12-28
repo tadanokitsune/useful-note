@@ -938,6 +938,10 @@ fun EditorScreen(
                     AndroidView(
                         factory = { ctx -> NoteCanvasView(ctx) },
                         update = { view ->
+                            view.allPages = notebook.pages
+                            view.currentPageIndex = state.currentPageIndex
+                            view.pageScrollDirection = state.preferences.pageScrollDirection
+                            view.onSelectPage = { idx -> onSelectPage(idx) }
                             view.page = page
                             view.pdfBackground = state.currentPdfBitmap
                             view.imageProvider = imageProvider

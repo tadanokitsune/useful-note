@@ -902,6 +902,35 @@ final class AppStore: ObservableObject {
         showBanner("ツールバー設定を初期状態に戻しました")
     }
 
+    func reorderNotebook(fromId: String, toId: String) {
+        guard fromId != toId else { return }
+        var order = preferences.notebookOrder.filter { id in notebooks.contains(where: { $0.id == id }) }
+        for nb in notebooks.sorted(by: { $0.updatedAt > $1.updatedAt }) {
+            if !order.contains(nb.id) { order.append(nb.id) }
+        }
+        guard let fromIdx = order.firstIndex(of: fromId),
+              let toIdx = order.firstIndex(of: toId),
+              fromIdx != toIdx else { return }
+        let moved = order.remove(at: fromIdx)
+        order.insert(moved, at: toIdx)
+        updatePreferences { $0.notebookOrder = order }
+    }
+
+    func reorderFolder(from: String, to: String) {
+        guard from != to else { return }
+        let nbFolders = Set(notebooks.map(\.folderName).filter { !$0.isEmpty })
+        var order = preferences.customFolders
+        for f in nbFolders.sorted() where !order.contains(f) {
+            order.append(f)
+        }
+        guard let fromIdx = order.firstIndex(of: from),
+              let toIdx = order.firstIndex(of: to),
+              fromIdx != toIdx else { return }
+        let moved = order.remove(at: fromIdx)
+        order.insert(moved, at: toIdx)
+        updatePreferences { $0.customFolders = order }
+    }
+
     func toggleSqueezePalette(at viewPoint: CGPoint) {
         if isSqueezePaletteVisible {
             isSqueezePaletteVisible = false

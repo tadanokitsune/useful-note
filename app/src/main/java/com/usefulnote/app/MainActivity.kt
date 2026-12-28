@@ -163,6 +163,8 @@ class MainActivity : ComponentActivity() {
                         onSetNotebookFolder = { id, folder ->
                             viewModel.setNotebookFolder(id, folder)
                         },
+                        onReorderNotebook = { fromId, toId -> viewModel.reorderNotebook(fromId, toId) },
+                        onReorderFolder = { fromName, toName -> viewModel.reorderFolder(fromName, toName) },
                         onAddFolder = { name -> viewModel.addFolder(name) },
                         onDeleteFolder = { name -> viewModel.deleteFolder(name) },
                         onSetFolderColor = { name, argb -> viewModel.setFolderColor(name, argb) },

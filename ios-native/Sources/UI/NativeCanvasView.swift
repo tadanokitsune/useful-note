@@ -195,11 +195,107 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         pageOverride ?? store?.currentPage
     }
 
+    private var suppressNextPageFitReset = false
+    private let continuousPageGapPt: CGFloat = 24.0
+
+    private func continuousPageOffsets(pages: [PageData], activeIndex: Int, direction: PageScrollDirection) -> [(index: Int, page: PageData, dx: CGFloat, dy: CGFloat)] {
+        guard activeIndex >= 0 && activeIndex < pages.count else { return [] }
+        let active = pages[activeIndex]
+        if direction == .SINGLE || readOnlyOverride || pageOverride != nil || pages.count <= 1 {
+            return [(activeIndex, active, 0, 0)]
+        }
+        var result = Array(repeating: (index: 0, page: active, dx: CGFloat(0), dy: CGFloat(0)), count: pages.count)
+        result[activeIndex] = (activeIndex, active, 0, 0)
+        if direction == .VERTICAL {
+            var curY: CGFloat = 0
+            if activeIndex > 0 {
+                for i in stride(from: activeIndex - 1, through: 0, by: -1) {
+                    let p = pages[i]
+                    curY -= continuousPageGapPt + CGFloat(p.heightPt)
+                    let dx = (CGFloat(active.widthPt) - CGFloat(p.widthPt)) * 0.5
+                    result[i] = (i, p, dx, curY)
+                }
+            }
+            curY = CGFloat(active.heightPt)
+            if activeIndex + 1 < pages.count {
+                for i in (activeIndex + 1)..<pages.count {
+                    let p = pages[i]
+                    curY += continuousPageGapPt
+                    let dx = (CGFloat(active.widthPt) - CGFloat(p.widthPt)) * 0.5
+                    result[i] = (i, p, dx, curY)
+                    curY += CGFloat(p.heightPt)
+                }
+            }
+        } else {
+            var curX: CGFloat = 0
+            if activeIndex > 0 {
+                for i in stride(from: activeIndex - 1, through: 0, by: -1) {
+                    let p = pages[i]
+                    curX -= continuousPageGapPt + CGFloat(p.widthPt)
+                    let dy = (CGFloat(active.heightPt) - CGFloat(p.heightPt)) * 0.5
+                    result[i] = (i, p, curX, dy)
+                }
+            }
+            curX = CGFloat(active.widthPt)
+            if activeIndex + 1 < pages.count {
+                for i in (activeIndex + 1)..<pages.count {
+                    let p = pages[i]
+                    curX += continuousPageGapPt
+                    let dy = (CGFloat(active.heightPt) - CGFloat(p.heightPt)) * 0.5
+                    result[i] = (i, p, curX, dy)
+                    curX += CGFloat(p.widthPt)
+                }
+            }
+        }
+        return result
+    }
+
+    private func switchToContinuousPage(targetIndex: Int, dx: CGFloat, dy: CGFloat) {
+        guard let store = store, let nb = store.currentNotebook,
+              targetIndex >= 0 && targetIndex < nb.pages.count,
+              targetIndex != store.currentPageIndex else { return }
+        suppressNextPageFitReset = true
+        panOffset.x += dx * viewScale
+        panOffset.y += dy * viewScale
+        lastPageId = nb.pages[targetIndex].id
+        snappedShape = nil
+        snappedStrokeId = nil
+        cachedStaticImage = nil
+        store.currentPageIndex = targetIndex
+        store.selection = LassoSelection()
+        store.selectedTextBoxId = nil
+        store.selectedTextBoxViewRect = nil
+        store.lassoSelectionViewRect = nil
+    }
+
+    private func checkContinuousScrollPageSwitch() {
+        guard !readOnlyOverride, pageOverride == nil,
+              let store = store, let nb = store.currentNotebook,
+              store.preferences.pageScrollDirection != .SINGLE,
+              nb.pages.count > 1 else { return }
+        let dir = store.preferences.pageScrollDirection
+        let layouts = continuousPageOffsets(pages: nb.pages, activeIndex: store.currentPageIndex, direction: dir)
+        let centerPt = viewToPage(CGPoint(x: bounds.midX, y: bounds.midY))
+        if let hit = layouts.first(where: { item in
+            if dir == .VERTICAL {
+                return centerPt.y >= item.dy - continuousPageGapPt * 0.5 && centerPt.y <= item.dy + CGFloat(item.page.heightPt) + continuousPageGapPt * 0.5
+            } else {
+                return centerPt.x >= item.dx - continuousPageGapPt * 0.5 && centerPt.x <= item.dx + CGFloat(item.page.widthPt) + continuousPageGapPt * 0.5
+            }
+        }), hit.index != store.currentPageIndex {
+            switchToContinuousPage(targetIndex: hit.index, dx: hit.dx, dy: hit.dy)
+        }
+    }
+
     func syncFromStore() {
         guard let page = activePage, let store = store else { return }
         if lastPageId != page.id {
             lastPageId = page.id
-            hasInitializedViewport = false
+            if suppressNextPageFitReset {
+                suppressNextPageFitReset = false
+            } else {
+                hasInitializedViewport = false
+            }
             snappedShape = nil
             snappedStrokeId = nil
         }
@@ -284,6 +380,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             }
             panOffset.y += tr.y
             g.setTranslation(.zero, in: self)
+            checkContinuousScrollPageSwitch()
             setNeedsDisplay()
         }
     }
@@ -330,7 +427,24 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         }
 
         let viewLoc = touch.location(in: self)
-        let pt = viewToPage(viewLoc)
+        var page = page
+        var pt = viewToPage(viewLoc)
+        if !readOnlyOverride && pageOverride == nil,
+           let nb = store.currentNotebook,
+           store.preferences.pageScrollDirection != .SINGLE,
+           nb.pages.count > 1,
+           !(pt.x >= 0 && pt.x <= CGFloat(page.widthPt) && pt.y >= 0 && pt.y <= CGFloat(page.heightPt)) {
+            let layouts = continuousPageOffsets(pages: nb.pages, activeIndex: store.currentPageIndex, direction: store.preferences.pageScrollDirection)
+            if let hit = layouts.first(where: { item in
+                item.index != store.currentPageIndex &&
+                pt.x >= item.dx && pt.x <= item.dx + CGFloat(item.page.widthPt) &&
+                pt.y >= item.dy && pt.y <= item.dy + CGFloat(item.page.heightPt)
+            }) {
+                switchToContinuousPage(targetIndex: hit.index, dx: hit.dx, dy: hit.dy)
+                page = hit.page
+                pt = viewToPage(viewLoc)
+            }
+        }
 
         // Eyedropper one-shot color pick
         if store.isEyedropperActive && !readOnlyOverride {
@@ -611,6 +725,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                 }
                 panOffset.y += loc.y - lastLoc.y
                 singlePanLastLoc = loc
+                checkContinuousScrollPageSwitch()
                 setNeedsDisplay()
             }
             return
@@ -1267,9 +1382,55 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             }
         }
 
+        let scrollDir = store.preferences.pageScrollDirection
+        let pageLayouts = continuousPageOffsets(pages: nb.pages, activeIndex: store.currentPageIndex, direction: scrollDir)
+        let visibleBounds = bounds.insetBy(dx: -40, dy: -40)
+        let drawPagesBlock: (CGContext, Bool) -> Void = { bctx, includeActiveStroke in
+            for item in pageLayouts {
+                let p = item.page
+                let screenRect = CGRect(
+                    x: panOffset.x + item.dx * viewScale,
+                    y: panOffset.y + item.dy * viewScale,
+                    width: CGFloat(p.widthPt) * viewScale,
+                    height: CGFloat(p.heightPt) * viewScale
+                )
+                if !screenRect.intersects(visibleBounds) { continue }
+                bctx.saveGState()
+                bctx.translateBy(x: item.dx, y: item.dy)
+                let pRect = CGRect(x: 0, y: 0, width: p.widthPt, height: p.heightPt)
+                bctx.saveGState()
+                bctx.setShadow(offset: CGSize(width: 0, height: 4), blur: 14, color: UIColor(white: 0, alpha: 0.16).cgColor)
+                bctx.setFillColor(UIColor.white.cgColor)
+                bctx.fill(pRect)
+                bctx.restoreGState()
+
+                let isCur = item.index == store.currentPageIndex
+                let pdfPage = store.repository.loadPdfPage(notebookId: nb.id, page: p)
+                PageRenderer.drawPage(
+                    in: bctx,
+                    page: p,
+                    pdfPage: pdfPage,
+                    imageProvider: { store.repository.loadImage(notebookId: nb.id, fileName: $0) },
+                    includePaperBackground: true,
+                    includeMaskTapes: true,
+                    activeStroke: (isCur && includeActiveStroke) ? activeStroke : nil,
+                    selection: (isCur && !readOnlyOverride) ? store.selection : nil
+                )
+                if !isCur && scrollDir != .SINGLE {
+                    let badge = "P.\(item.index + 1)" as NSString
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: UIFont.systemFont(ofSize: max(9, 11 / max(0.5, viewScale)), weight: .semibold),
+                        .foregroundColor: UIColor.secondaryLabel
+                    ]
+                    badge.draw(at: CGPoint(x: 10, y: 8), withAttributes: attrs)
+                }
+                bctx.restoreGState()
+            }
+        }
+
         let isInteractiveMutation = isMovingSelection || isScalingSelection || isScalingXOnly || isScalingYOnly || isRotatingSelection || isDraggingTextBox || draggingVertexIdx >= 0
         let canUseStaticCache = !isInteractiveMutation && bounds.width > 10 && bounds.height > 10
-        let staticKey = "\(nb.id)|\(page.id)|\(page.widthPt)|\(page.heightPt)|\(page.template.rawValue)|\(page.backgroundColor.rawValue)|\(page.strokes.count)|\(page.strokes.last?.id ?? "")|\(page.images.count)|\(page.textBoxes.count)|\(page.maskTapes.count)|\(page.maskTapes.filter(\.isRevealed).count)|\(Int(panOffset.x * 10))|\(Int(panOffset.y * 10))|\(Int(viewScale * 1000))|\(Int(bounds.width))|\(Int(bounds.height))|\(store.selection.isEmpty)|\(store.selection.strokeIds.count)|\(store.selectedTextBoxId ?? "")"
+        let staticKey = "\(nb.id)|\(nb.pages.count)|\(scrollDir.rawValue)|\(page.id)|\(page.widthPt)|\(page.heightPt)|\(page.template.rawValue)|\(page.backgroundColor.rawValue)|\(page.strokes.count)|\(page.strokes.last?.id ?? "")|\(page.images.count)|\(page.textBoxes.count)|\(page.maskTapes.count)|\(page.maskTapes.filter(\.isRevealed).count)|\(Int(panOffset.x * 10))|\(Int(panOffset.y * 10))|\(Int(viewScale * 1000))|\(Int(bounds.width))|\(Int(bounds.height))|\(store.selection.isEmpty)|\(store.selection.strokeIds.count)|\(store.selectedTextBoxId ?? "")"
 
         if canUseStaticCache {
             if cachedStaticImage == nil || cachedStaticKey != staticKey {
@@ -1282,25 +1443,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                     bctx.saveGState()
                     bctx.translateBy(x: panOffset.x, y: panOffset.y)
                     bctx.scaleBy(x: viewScale, y: viewScale)
-
-                    let pageRect = CGRect(x: 0, y: 0, width: page.widthPt, height: page.heightPt)
-                    bctx.saveGState()
-                    bctx.setShadow(offset: CGSize(width: 0, height: 4), blur: 14, color: UIColor(white: 0, alpha: 0.16).cgColor)
-                    bctx.setFillColor(UIColor.white.cgColor)
-                    bctx.fill(pageRect)
-                    bctx.restoreGState()
-
-                    let pdfPage = store.repository.loadPdfPage(notebookId: nb.id, page: page)
-                    PageRenderer.drawPage(
-                        in: bctx,
-                        page: page,
-                        pdfPage: pdfPage,
-                        imageProvider: { store.repository.loadImage(notebookId: nb.id, fileName: $0) },
-                        includePaperBackground: true,
-                        includeMaskTapes: true,
-                        activeStroke: nil,
-                        selection: readOnlyOverride ? nil : store.selection
-                    )
+                    drawPagesBlock(bctx, false)
                     bctx.restoreGState()
                 }
                 cachedStaticKey = staticKey
@@ -1318,25 +1461,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             ctx.saveGState()
             ctx.translateBy(x: panOffset.x, y: panOffset.y)
             ctx.scaleBy(x: viewScale, y: viewScale)
-
-            let pageRect = CGRect(x: 0, y: 0, width: page.widthPt, height: page.heightPt)
-            ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: 4), blur: 14, color: UIColor(white: 0, alpha: 0.16).cgColor)
-            ctx.setFillColor(UIColor.white.cgColor)
-            ctx.fill(pageRect)
-            ctx.restoreGState()
-
-            let pdfPage = store.repository.loadPdfPage(notebookId: nb.id, page: page)
-            PageRenderer.drawPage(
-                in: ctx,
-                page: page,
-                pdfPage: pdfPage,
-                imageProvider: { store.repository.loadImage(notebookId: nb.id, fileName: $0) },
-                includePaperBackground: true,
-                includeMaskTapes: true,
-                activeStroke: activeStroke,
-                selection: readOnlyOverride ? nil : store.selection
-            )
+            drawPagesBlock(ctx, true)
         }
 
         // Writing Guide Overlay (文字バランスガイド)

@@ -74,6 +74,19 @@ interface NoteCanvasCallbacks {
  */
 class NoteCanvasView(context: Context) : View(context) {
 
+    var allPages: List<PageData> = emptyList()
+    var currentPageIndex: Int = 0
+    var pageScrollDirection: com.usefulnote.app.model.PageScrollDirection = com.usefulnote.app.model.PageScrollDirection.VERTICAL
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var onSelectPage: ((Int) -> Unit)? = null
+    private var suppressNextPageFitReset: Boolean = false
+    private val continuousPageGapPt: Float = 24f
+
     var page: PageData = PageData()
         set(value) {
             val sizeChanged = field.widthPt != value.widthPt || field.heightPt != value.heightPt
@@ -85,7 +98,9 @@ class NoteCanvasView(context: Context) : View(context) {
                 postSnapVertices = emptyList()
                 draggingPostSnapVertexIdx = -1
             }
-            if (sizeChanged && width > 0 && height > 0) {
+            if (suppressNextPageFitReset) {
+                suppressNextPageFitReset = false
+            } else if (sizeChanged && width > 0 && height > 0) {
                 fitPageToView()
             }
             invalidate()
@@ -481,6 +496,92 @@ class NoteCanvasView(context: Context) : View(context) {
         return ((vx - panX) / zoomScale) to ((vy - panY) / zoomScale)
     }
 
+    private data class ContinuousPageLayout(
+        val index: Int,
+        val pageData: PageData,
+        val dx: Float,
+        val dy: Float
+    )
+
+    private val pageBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF64748B.toInt()
+        textSize = 11f
+    }
+
+    private fun computeContinuousPageLayouts(): List<ContinuousPageLayout> {
+        val pages = allPages
+        val activeIdx = currentPageIndex
+        if (pageScrollDirection == com.usefulnote.app.model.PageScrollDirection.SINGLE ||
+            pages.size <= 1 || activeIdx !in pages.indices
+        ) {
+            return listOf(ContinuousPageLayout(activeIdx.coerceAtLeast(0), page, 0f, 0f))
+        }
+        val active = pages[activeIdx]
+        val arr = arrayOfNulls<ContinuousPageLayout>(pages.size)
+        arr[activeIdx] = ContinuousPageLayout(activeIdx, page, 0f, 0f)
+        if (pageScrollDirection == com.usefulnote.app.model.PageScrollDirection.VERTICAL) {
+            var curY = 0f
+            for (i in activeIdx - 1 downTo 0) {
+                val p = pages[i]
+                curY -= continuousPageGapPt + p.heightPt
+                val dx = (active.widthPt - p.widthPt) * 0.5f
+                arr[i] = ContinuousPageLayout(i, p, dx, curY)
+            }
+            curY = active.heightPt
+            for (i in activeIdx + 1 until pages.size) {
+                val p = pages[i]
+                curY += continuousPageGapPt
+                val dx = (active.widthPt - p.widthPt) * 0.5f
+                arr[i] = ContinuousPageLayout(i, p, dx, curY)
+                curY += p.heightPt
+            }
+        } else {
+            var curX = 0f
+            for (i in activeIdx - 1 downTo 0) {
+                val p = pages[i]
+                curX -= continuousPageGapPt + p.widthPt
+                val dy = (active.heightPt - p.heightPt) * 0.5f
+                arr[i] = ContinuousPageLayout(i, p, curX, dy)
+            }
+            curX = active.widthPt
+            for (i in activeIdx + 1 until pages.size) {
+                val p = pages[i]
+                curX += continuousPageGapPt
+                val dy = (active.heightPt - p.heightPt) * 0.5f
+                arr[i] = ContinuousPageLayout(i, p, curX, dy)
+                curX += p.widthPt
+            }
+        }
+        return arr.filterNotNull()
+    }
+
+    private fun switchToContinuousPage(targetIndex: Int, dx: Float, dy: Float) {
+        if (targetIndex == currentPageIndex || targetIndex !in allPages.indices) return
+        suppressNextPageFitReset = true
+        panX += dx * zoomScale
+        panY += dy * zoomScale
+        currentPageIndex = targetIndex
+        page = allPages[targetIndex]
+        onSelectPage?.invoke(targetIndex)
+    }
+
+    private fun checkContinuousScrollPageSwitch() {
+        if (pageScrollDirection == com.usefulnote.app.model.PageScrollDirection.SINGLE || allPages.size <= 1) return
+        val layouts = computeContinuousPageLayouts()
+        val (cx, cy) = viewToPage(width * 0.5f, height * 0.5f)
+        val halfGap = continuousPageGapPt * 0.5f
+        val hit = layouts.firstOrNull { item ->
+            if (pageScrollDirection == com.usefulnote.app.model.PageScrollDirection.VERTICAL) {
+                cy >= item.dy - halfGap && cy <= item.dy + item.pageData.heightPt + halfGap
+            } else {
+                cx >= item.dx - halfGap && cx <= item.dx + item.pageData.widthPt + halfGap
+            }
+        }
+        if (hit != null && hit.index != currentPageIndex) {
+            switchToContinuousPage(hit.index, hit.dx, hit.dy)
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         canvas.drawColor(if (isDarkTheme) 0xFF0F172A.toInt() else 0xFFE8ECF2.toInt())
@@ -489,44 +590,65 @@ class NoteCanvasView(context: Context) : View(context) {
         canvas.translate(panX, panY)
         canvas.scale(zoomScale, zoomScale)
 
-        // Page drop shadow
         val shadowOff = 4f / zoomScale
-        canvas.drawRect(
-            shadowOff,
-            shadowOff,
-            page.widthPt + shadowOff,
-            page.heightPt + shadowOff,
-            pageShadowPaint
-        )
-
-        // Clip to page bounds for crisp paper edges
-        canvas.save()
-        canvas.clipRect(0f, 0f, page.widthPt, page.heightPt)
-        StrokeRenderer.renderPage(
-            canvas = canvas,
-            page = page,
-            pdfBackground = pdfBackground,
-            imageProvider = imageProvider,
-            guideStyle = writingGuideStyle,
-            activeStroke = activeStroke,
-            selectedStrokeIds = lassoSelection.strokeIds,
-            selectedImageIds = lassoSelection.imageIds,
-            selectedTextBoxIds = lassoSelection.textBoxIds,
-            selectionOffsetX = selectionDragOffsetX,
-            selectionOffsetY = selectionDragOffsetY,
-            selectionScale = selectionScale,
-            selectionScaleX = selectionScaleX,
-            selectionScaleY = selectionScaleY,
-            selectionRotationDeg = selectionRotationDeg,
-            selectionPivotX = selectionPivotX,
-            selectionPivotY = selectionPivotY,
-            includePaperBackground = true
-        )
-        canvas.restore()
-
-        // Page border
         pageBorderPaint.strokeWidth = 1f / zoomScale
-        canvas.drawRect(0f, 0f, page.widthPt, page.heightPt, pageBorderPaint)
+        val layouts = computeContinuousPageLayouts()
+        val visLeft = -40f
+        val visTop = -40f
+        val visRight = width + 40f
+        val visBottom = height + 40f
+
+        for (item in layouts) {
+            val pData = item.pageData
+            val sl = panX + item.dx * zoomScale
+            val st = panY + item.dy * zoomScale
+            val sr = sl + pData.widthPt * zoomScale
+            val sb = st + pData.heightPt * zoomScale
+            if (sr < visLeft || sl > visRight || sb < visTop || st > visBottom) continue
+
+            val isCurrent = item.index == currentPageIndex || layouts.size == 1
+            canvas.save()
+            canvas.translate(item.dx, item.dy)
+
+            canvas.drawRect(
+                shadowOff,
+                shadowOff,
+                pData.widthPt + shadowOff,
+                pData.heightPt + shadowOff,
+                pageShadowPaint
+            )
+
+            canvas.save()
+            canvas.clipRect(0f, 0f, pData.widthPt, pData.heightPt)
+            StrokeRenderer.renderPage(
+                canvas = canvas,
+                page = pData,
+                pdfBackground = if (isCurrent) pdfBackground else null,
+                imageProvider = imageProvider,
+                guideStyle = if (isCurrent) writingGuideStyle else WritingGuideStyle.NONE,
+                activeStroke = if (isCurrent) activeStroke else null,
+                selectedStrokeIds = if (isCurrent) lassoSelection.strokeIds else emptySet(),
+                selectedImageIds = if (isCurrent) lassoSelection.imageIds else emptySet(),
+                selectedTextBoxIds = if (isCurrent) lassoSelection.textBoxIds else emptySet(),
+                selectionOffsetX = if (isCurrent) selectionDragOffsetX else 0f,
+                selectionOffsetY = if (isCurrent) selectionDragOffsetY else 0f,
+                selectionScale = if (isCurrent) selectionScale else 1f,
+                selectionScaleX = if (isCurrent) selectionScaleX else 1f,
+                selectionScaleY = if (isCurrent) selectionScaleY else 1f,
+                selectionRotationDeg = if (isCurrent) selectionRotationDeg else 0f,
+                selectionPivotX = if (isCurrent) selectionPivotX else 0f,
+                selectionPivotY = if (isCurrent) selectionPivotY else 0f,
+                includePaperBackground = true
+            )
+            canvas.restore()
+
+            canvas.drawRect(0f, 0f, pData.widthPt, pData.heightPt, pageBorderPaint)
+            if (!isCurrent && pageScrollDirection != com.usefulnote.app.model.PageScrollDirection.SINGLE) {
+                pageBadgePaint.textSize = (11f / zoomScale.coerceAtLeast(0.5f)).coerceIn(9f, 18f)
+                canvas.drawText("P.${item.index + 1}", 10f, 16f, pageBadgePaint)
+            }
+            canvas.restore()
+        }
 
         // Live mask tape drag preview
         if (isDraggingTape) {
@@ -1104,6 +1226,7 @@ class NoteCanvasView(context: Context) : View(context) {
                         panY += dy
                         lastPanFocusX = fx
                         lastPanFocusY = fy
+                        checkContinuousScrollPageSwitch()
                         invalidate()
                     }
                 }
@@ -1219,6 +1342,23 @@ class NoteCanvasView(context: Context) : View(context) {
         val isStylusPalmRejectionActive = (!isStylus && inputMode == InputMode.STYLUS) ||
             (!isStylus && inputMode == InputMode.AUTO && stylusSeenRecently)
         val fingerUsesLasso = isStylusPalmRejectionActive && fingerRole == com.usefulnote.app.model.FingerRole.LASSO_SELECT
+        if (event.actionMasked == MotionEvent.ACTION_DOWN &&
+            pageScrollDirection != com.usefulnote.app.model.PageScrollDirection.SINGLE &&
+            allPages.size > 1
+        ) {
+            val (tpx, tpy) = viewToPage(event.x, event.y)
+            if (tpx < 0f || tpx > page.widthPt || tpy < 0f || tpy > page.heightPt) {
+                val hit = computeContinuousPageLayouts().firstOrNull { item ->
+                    item.index != currentPageIndex &&
+                        tpx >= item.dx && tpx <= item.dx + item.pageData.widthPt &&
+                        tpy >= item.dy && tpy <= item.dy + item.pageData.heightPt
+                }
+                if (hit != null) {
+                    switchToContinuousPage(hit.index, hit.dx, hit.dy)
+                }
+            }
+        }
+
         val fingerShouldPan = activeTool == ActiveTool.HAND ||
             (isStylusPalmRejectionActive && (fingerRole == com.usefulnote.app.model.FingerRole.SCROLL_ONLY ||
                 fingerRole == com.usefulnote.app.model.FingerRole.SCROLL_AND_LONG_PRESS_TEXT))
@@ -1879,6 +2019,7 @@ class NoteCanvasView(context: Context) : View(context) {
                     panY += event.y - lastPanFocusY
                     lastPanFocusX = event.x
                     lastPanFocusY = event.y
+                    checkContinuousScrollPageSwitch()
                     invalidate()
                 }
             }

@@ -805,6 +805,7 @@ struct AppPreferences: Codable, Equatable {
     var toolOrder: [ActiveTool] = ActiveTool.allCases
     var hiddenTools: Set<String> = []
     var customFolders: [String] = []
+    var notebookOrder: [String] = []
     var folderColors: [String: Int32] = [:]
     var deletedNotebookIds: [String: Int64] = [:]
     var defaultPaperSize: PaperSize = .A4
@@ -840,6 +841,7 @@ struct AppPreferences: Codable, Equatable {
         toolOrder = try c.decodeIfPresent([ActiveTool].self, forKey: .toolOrder) ?? ActiveTool.allCases
         hiddenTools = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenTools) ?? []
         customFolders = try c.decodeIfPresent([String].self, forKey: .customFolders) ?? []
+        notebookOrder = try c.decodeIfPresent([String].self, forKey: .notebookOrder) ?? []
         folderColors = try c.decodeIfPresent([String: Int32].self, forKey: .folderColors) ?? [:]
         deletedNotebookIds = try c.decodeIfPresent([String: Int64].self, forKey: .deletedNotebookIds) ?? [:]
         defaultPaperSize = try c.decodeIfPresent(PaperSize.self, forKey: .defaultPaperSize) ?? .A4
