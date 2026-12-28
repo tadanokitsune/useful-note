@@ -39,6 +39,15 @@ import {
   Moon,
   Sun,
   X,
+  Timer,
+  Expand,
+  ClipboardPaste,
+  Crop,
+  Layers,
+  ScanText,
+  RotateCw,
+  Group,
+  Ungroup,
 } from 'lucide-react';
 import type {
   ActiveTool,
@@ -75,7 +84,8 @@ import {
 } from './types/models';
 import { SharedEngine } from './engine/SharedBridge';
 import { NoteStorage } from './storage/db';
-import { importPdfFile } from './engine/PdfEngine';
+import { extractPdfTextInRegion, importPdfFile } from './engine/PdfEngine';
+import { recognizeCanvasTextJaEn } from './engine/OcrEngine';
 import {
   captureLassoRegionHiRes,
   exportPagesAsPdf,
@@ -86,6 +96,9 @@ import { NoteCanvas } from './components/NoteCanvas';
 import { FloatingPenBar } from './components/FloatingPenBar';
 import { SettingsModal } from './components/SettingsModal';
 import { ZoomWritingBox } from './components/ZoomWritingBox';
+import { StudyTimer } from './components/StudyTimer';
+import { ImageCropModal } from './components/ImageCropModal';
+import { MarginExpandModal } from './components/MarginExpandModal';
 
 interface OpenTab {
   notebookId: string;
@@ -162,6 +175,13 @@ export default function App() {
   } | null>(null);
   const [lassoSelection, setLassoSelection] = useState<LassoSelectionDto | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [showStudyTimer, setShowStudyTimer] = useState(false);
+  const [showMarginModal, setShowMarginModal] = useState(false);
+  const [cropTarget, setCropTarget] = useState<{ imageId: string; src: string } | null>(null);
+  const [ocrResultModal, setOcrResultModal] = useState<{ text: string; bounds?: RectBounds | null } | null>(null);
+  const [pdfGesture, setPdfGesture] = useState<{ region: RectBounds; text: string } | null>(null);
+  const [sidebarSelectMode, setSidebarSelectMode] = useState(false);
+  const [selectedPageIndices, setSelectedPageIndices] = useState<Set<number>>(new Set());
 
   // Undo / Redo stacks per active page
   const undoStackRef = useRef<PageData[]>([]);
@@ -717,6 +737,341 @@ export default function App() {
     showBanner(`「${st.name}」を貼り付けました`);
   };
 
+  // === Lasso Scale / Rotate / Restyle Width / Group / Layer Order ===
+  const handleSelectionScaledXY = (
+    pivotX: number,
+    pivotY: number,
+    scaleX: number,
+    scaleY: number,
+    preserveStrokeWidth: boolean
+  ) => {
+    if (!lassoSelection) return;
+    const sSet = new Set(lassoSelection.strokeIds);
+    const iSet = new Set(lassoSelection.imageIds);
+    const tSet = new Set(lassoSelection.textBoxIds);
+    const avgScale = (scaleX + scaleY) * 0.5;
+    mutatePage(currentPageIdx, (pg) => ({
+      ...pg,
+      strokes: pg.strokes.map((s) =>
+        sSet.has(s.id)
+          ? {
+              ...s,
+              baseWidth: preserveStrokeWidth ? s.baseWidth : Math.max(0.4, s.baseWidth * avgScale),
+              points: s.points.map((pt) => ({
+                ...pt,
+                x: pivotX + (pt.x - pivotX) * scaleX,
+                y: pivotY + (pt.y - pivotY) * scaleY,
+                width: preserveStrokeWidth ? pt.width : Math.max(0.4, pt.width * avgScale),
+              })),
+            }
+          : s
+      ),
+      images: pg.images.map((im) =>
+        iSet.has(im.id)
+          ? {
+              ...im,
+              x: pivotX + (im.x - pivotX) * scaleX,
+              y: pivotY + (im.y - pivotY) * scaleY,
+              width: Math.max(12, im.width * scaleX),
+              height: Math.max(12, im.height * scaleY),
+            }
+          : im
+      ),
+      textBoxes: pg.textBoxes.map((tb) =>
+        tSet.has(tb.id)
+          ? {
+              ...tb,
+              x: pivotX + (tb.x - pivotX) * scaleX,
+              y: pivotY + (tb.y - pivotY) * scaleY,
+              fontSizePt: Math.max(8, Math.min(72, Math.round(tb.fontSizePt * avgScale))),
+            }
+          : tb
+      ),
+    }));
+    setLassoSelection((prev) => {
+      if (!prev?.bounds) return prev;
+      const b = prev.bounds;
+      return {
+        ...prev,
+        bounds: {
+          left: pivotX + (b.left - pivotX) * scaleX,
+          top: pivotY + (b.top - pivotY) * scaleY,
+          right: pivotX + (b.right - pivotX) * scaleX,
+          bottom: pivotY + (b.bottom - pivotY) * scaleY,
+        },
+      };
+    });
+  };
+
+  const handleSelectionRotated = (pivotX: number, pivotY: number, angleDeg: number) => {
+    if (!lassoSelection) return;
+    const rad = (angleDeg * Math.PI) / 180;
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+    const rotPt = (x: number, y: number) => ({
+      x: pivotX + (x - pivotX) * cosA - (y - pivotY) * sinA,
+      y: pivotY + (x - pivotX) * sinA + (y - pivotY) * cosA,
+    });
+    const sSet = new Set(lassoSelection.strokeIds);
+    const iSet = new Set(lassoSelection.imageIds);
+    const tSet = new Set(lassoSelection.textBoxIds);
+    mutatePage(currentPageIdx, (pg) => ({
+      ...pg,
+      strokes: pg.strokes.map((s) =>
+        sSet.has(s.id)
+          ? { ...s, points: s.points.map((pt) => ({ ...pt, ...rotPt(pt.x, pt.y) })) }
+          : s
+      ),
+      images: pg.images.map((im) => {
+        if (!iSet.has(im.id)) return im;
+        const c = rotPt(im.x + im.width * 0.5, im.y + im.height * 0.5);
+        return {
+          ...im,
+          x: c.x - im.width * 0.5,
+          y: c.y - im.height * 0.5,
+          rotationDeg: ((im.rotationDeg || 0) + angleDeg) % 360,
+        };
+      }),
+      textBoxes: pg.textBoxes.map((tb) => (tSet.has(tb.id) ? { ...tb, ...rotPt(tb.x, tb.y) } : tb)),
+    }));
+  };
+
+  const handleRestyleSelectionWidth = (delta: number) => {
+    if (!lassoSelection) return;
+    const sSet = new Set(lassoSelection.strokeIds);
+    mutatePage(currentPageIdx, (pg) => ({
+      ...pg,
+      strokes: pg.strokes.map((s) => {
+        if (!sSet.has(s.id)) return s;
+        const nextW = Math.max(0.5, Math.min(24, s.baseWidth + delta));
+        const ratio = nextW / Math.max(0.2, s.baseWidth);
+        return {
+          ...s,
+          baseWidth: nextW,
+          points: s.points.map((pt) => ({ ...pt, width: Math.max(0.4, pt.width * ratio) })),
+        };
+      }),
+    }));
+  };
+
+  const handleGroupSelection = (ungroup: boolean) => {
+    if (!lassoSelection) return;
+    const sSet = new Set(lassoSelection.strokeIds);
+    const iSet = new Set(lassoSelection.imageIds);
+    const tSet = new Set(lassoSelection.textBoxIds);
+    const gid = ungroup ? null : uid();
+    mutatePage(currentPageIdx, (pg) => ({
+      ...pg,
+      strokes: pg.strokes.map((s) => (sSet.has(s.id) ? { ...s, groupId: gid } : s)),
+      images: pg.images.map((im) => (iSet.has(im.id) ? { ...im, groupId: gid } : im)),
+      textBoxes: pg.textBoxes.map((tb) => (tSet.has(tb.id) ? { ...tb, groupId: gid } : tb)),
+    }));
+    showBanner(ungroup ? 'グループ化を解除しました' : '選択範囲をグループ化しました');
+  };
+
+  const handleReorderLayer = (toFront: boolean) => {
+    if (!lassoSelection || !currentPage) return;
+    const iSet = new Set(lassoSelection.imageIds);
+    const tSet = new Set(lassoSelection.textBoxIds);
+    const allZ = [
+      ...currentPage.images.map((i) => i.zIndex ?? 0),
+      ...currentPage.textBoxes.map((t) => t.zIndex ?? 0),
+    ];
+    const targetZ = toFront ? (allZ.length ? Math.max(...allZ) + 1 : 1) : (allZ.length ? Math.min(...allZ) - 1 : -1);
+    mutatePage(currentPageIdx, (pg) => ({
+      ...pg,
+      images: pg.images.map((im) => (iSet.has(im.id) ? { ...im, zIndex: targetZ } : im)),
+      textBoxes: pg.textBoxes.map((tb) => (tSet.has(tb.id) ? { ...tb, zIndex: targetZ } : tb)),
+    }));
+    showBanner(toFront ? '最前面へ移動しました' : '最背面へ移動しました');
+  };
+
+  // === OCR Handwriting Recognition ===
+  const handleOcrLassoSelection = async () => {
+    if (!currentPage || !lassoSelection) return;
+    const b = lassoSelection.bounds || lassoSelection.regionBounds;
+    if (!b) return;
+    try {
+      const dataUrl = await captureLassoRegionHiRes(currentPage, b, imageMap, true);
+      const text = await recognizeCanvasTextJaEn(dataUrl, showBanner);
+      if (!text) {
+        showBanner('文字を認識できませんでした');
+        return;
+      }
+      setOcrResultModal({ text, bounds: b });
+    } catch (err) {
+      showBanner(`OCRエラー: ${(err as Error).message}`);
+    }
+  };
+
+  const handleOcrCurrentPageIndex = async () => {
+    if (!currentPage) return;
+    try {
+      const hiRes = await renderPageToHiResCanvas(currentPage, imageMap, true, 2.0);
+      const text = await recognizeCanvasTextJaEn(hiRes, showBanner);
+      if (text) {
+        mutatePage(
+          currentPageIdx,
+          (pg) => ({ ...pg, recognizedText: [pg.recognizedText, text].filter(Boolean).join('\n') }),
+          false
+        );
+        showBanner('ページの文字を認識して検索登録しました');
+      } else {
+        showBanner('認識できる文字が見つかりませんでした');
+      }
+    } catch (err) {
+      showBanner(`OCRエラー: ${(err as Error).message}`);
+    }
+  };
+
+  // === Smart Paste (Auto-link selected text or create URL card) ===
+  const handleSmartPaste = async () => {
+    if (!currentPage) return;
+    try {
+      const clip = (await navigator.clipboard.readText()).trim();
+      if (!clip) {
+        showBanner('クリップボードにテキストがありません');
+        return;
+      }
+      const isUrl = /^https?:\/\/\S+$/i.test(clip);
+      if (isUrl && lassoSelection && lassoSelection.textBoxIds.length > 0) {
+        const tSet = new Set(lassoSelection.textBoxIds);
+        mutatePage(currentPageIdx, (pg) => ({
+          ...pg,
+          textBoxes: pg.textBoxes.map((tb) => (tSet.has(tb.id) ? { ...tb, linkUrl: clip } : tb)),
+        }));
+        showBanner('選択テキストを自動でハイパーリンク化しました');
+      } else {
+        let label = clip;
+        if (isUrl) {
+          try {
+            const u = new URL(clip);
+            label = `🔗 ${u.hostname}${u.pathname !== '/' ? u.pathname.slice(0, 28) : ''}`;
+          } catch {
+            label = `🔗 ${clip}`;
+          }
+        }
+        mutatePage(currentPageIdx, (pg) => ({
+          ...pg,
+          textBoxes: [
+            ...pg.textBoxes,
+            {
+              id: uid(),
+              text: label,
+              x: pg.widthPt * 0.2,
+              y: pg.heightPt * 0.25,
+              fontSizePt: 15,
+              colorArgb: penSettings.colorArgb,
+              linkUrl: isUrl ? clip : null,
+            },
+          ],
+        }));
+        showBanner(isUrl ? 'URLリンクカードを貼り付けました' : 'テキストを貼り付けました');
+      }
+    } catch {
+      showBanner('クリップボードの読み取りが許可されていません');
+    }
+  };
+
+  // === Margin Expansion ===
+  const handleExpandMargins = (topPt: number, bottomPt: number, leftPt: number, rightPt: number) => {
+    mutatePage(currentPageIdx, (pg) => ({
+      ...pg,
+      widthPt: pg.widthPt + leftPt + rightPt,
+      heightPt: pg.heightPt + topPt + bottomPt,
+      strokes: pg.strokes.map((s) => ({
+        ...s,
+        points: s.points.map((pt) => ({ ...pt, x: pt.x + leftPt, y: pt.y + topPt })),
+      })),
+      images: pg.images.map((im) => ({ ...im, x: im.x + leftPt, y: im.y + topPt })),
+      textBoxes: pg.textBoxes.map((tb) => ({ ...tb, x: tb.x + leftPt, y: tb.y + topPt })),
+      maskTapes: pg.maskTapes.map((t) => ({ ...t, x: t.x + leftPt, y: t.y + topPt })),
+    }));
+    setShowMarginModal(false);
+    showBanner('ページの余白を拡張しました');
+  };
+
+  // === Pen-mode PDF Gesture Annotation ===
+  const handlePdfRegionSelected = async (region: RectBounds) => {
+    if (!currentPage?.pdfFileName || currentPage.pdfPageIndex == null) return;
+    const text = await extractPdfTextInRegion(currentPage.pdfFileName, currentPage.pdfPageIndex, region);
+    setPdfGesture({ region, text });
+  };
+
+  const applyPdfGestureStroke = (isHighlight: boolean) => {
+    if (!pdfGesture) return;
+    const r = pdfGesture.region;
+    const y = isHighlight ? (r.top + r.bottom) * 0.5 : r.bottom;
+    const width = isHighlight ? Math.max(10, Math.min(28, r.bottom - r.top)) : 1.8;
+    const pts = SharedEngine.generateLinePoints(r.left, y, r.right, y, width);
+    const stroke: Stroke = {
+      id: uid(),
+      penType: isHighlight ? 'HIGHLIGHTER' : 'BALLPOINT',
+      colorArgb: isHighlight ? highlighterSettings.colorArgb : penSettings.colorArgb,
+      baseWidth: width,
+      alpha: isHighlight ? highlighterSettings.alpha : 1,
+      points: pts,
+      isShapeSnapped: true,
+      shapeLabel: isHighlight ? 'ハイライト' : '下線',
+    };
+    mutatePage(currentPageIdx, (pg) => ({ ...pg, strokes: [...pg.strokes, stroke] }));
+    setPdfGesture(null);
+    showBanner(isHighlight ? 'PDFにハイライトを引きました' : 'PDFに下線を引きました');
+  };
+
+  // === Sidebar Multi-Select Batch Operations ===
+  const handleBatchRotatePages = () => {
+    if (!currentNotebook || selectedPageIndices.size === 0) return;
+    const pages = currentNotebook.pages.map((pg, idx) => {
+      if (!selectedPageIndices.has(idx)) return pg;
+      const oldH = pg.heightPt;
+      return {
+        ...pg,
+        widthPt: oldH,
+        heightPt: pg.widthPt,
+        strokes: pg.strokes.map((s) => ({
+          ...s,
+          points: s.points.map((pt) => ({ ...pt, x: oldH - pt.y, y: pt.x })),
+        })),
+        images: pg.images.map((im) => ({
+          ...im,
+          x: oldH - (im.y + im.height),
+          y: im.x,
+          rotationDeg: ((im.rotationDeg || 0) + 90) % 360,
+        })),
+        textBoxes: pg.textBoxes.map((tb) => ({ ...tb, x: oldH - tb.y, y: tb.x })),
+      };
+    });
+    persistNotebook({ ...currentNotebook, pages });
+    showBanner(`${selectedPageIndices.size}ページを90°回転しました`);
+  };
+
+  const handleBatchExportSelectedPages = async () => {
+    if (!currentNotebook || selectedPageIndices.size === 0) return;
+    const indices = Array.from(selectedPageIndices).sort((a, b) => a - b);
+    showBanner('選択ページをPDFに書き出しています...');
+    const bytes = await exportPagesAsPdf(currentNotebook, indices, imageMap, exportIncludeBg);
+    triggerDownload(
+      new Blob([bytes as unknown as BlobPart], { type: 'application/pdf' }),
+      `${currentNotebook.title}_selected.pdf`
+    );
+    showBanner(`${indices.length}ページをPDF出力しました`);
+  };
+
+  const handleBatchDeletePages = () => {
+    if (!currentNotebook || selectedPageIndices.size === 0) return;
+    const remaining = currentNotebook.pages.filter((_, i) => !selectedPageIndices.has(i));
+    if (remaining.length === 0) {
+      showBanner('最低1ページは残す必要があります');
+      return;
+    }
+    persistNotebook({ ...currentNotebook, pages: remaining });
+    setCurrentPageIdx((c) => Math.min(c, remaining.length - 1));
+    setSelectedPageIndices(new Set());
+    setSidebarSelectMode(false);
+    showBanner('選択ページを削除しました');
+  };
+
   return (
     <div className="app-shell">
       <input ref={pdfInputRef} type="file" accept="application/pdf" hidden onChange={handleImportPdf} />
@@ -1012,118 +1367,180 @@ export default function App() {
                 </div>
               </header>
 
-              <div className="editor-toolbar">
-                <button
-                  className={`tool-btn ${activeTool === 'PEN' ? 'active' : ''}`}
-                  onClick={() => (activeTool === 'PEN' ? setSettingsTab('pen') : setActiveTool('PEN'))}
-                >
-                  <PenTool size={15} />
-                  {activeTool === 'PEN' && <span>{PEN_META[penSettings.penType].labelJa}</span>}
-                </button>
-                <button
-                  className={`tool-btn ${activeTool === 'HIGHLIGHTER' ? 'active' : ''}`}
-                  onClick={() =>
-                    activeTool === 'HIGHLIGHTER' ? setSettingsTab('pen') : setActiveTool('HIGHLIGHTER')
-                  }
-                >
-                  <Highlighter size={15} />
-                  {activeTool === 'HIGHLIGHTER' && <span>マーカー</span>}
-                </button>
-                <button
-                  className={`tool-btn ${activeTool === 'ERASER' ? 'active' : ''}`}
-                  onClick={() => {
-                    if (activeTool === 'ERASER') setSettingsTab('pen');
-                    else {
-                      setPrevToolBeforeEraser(activeTool);
-                      setActiveTool('ERASER');
+              {!preferences.bottomToolbarMode && (
+                <div className="editor-toolbar">
+                  {(preferences.toolOrder?.length
+                    ? preferences.toolOrder
+                    : (['PEN', 'HIGHLIGHTER', 'ERASER', 'LASSO', 'TEXT', 'TAPE', 'LASER', 'HAND'] as ActiveTool[])
+                  ).map((tool) => {
+                    if (tool === 'PEN') {
+                      return (
+                        <button
+                          key="PEN"
+                          className={`tool-btn ${activeTool === 'PEN' ? 'active' : ''}`}
+                          onClick={() => (activeTool === 'PEN' ? setSettingsTab('pen') : setActiveTool('PEN'))}
+                        >
+                          <PenTool size={15} />
+                          {activeTool === 'PEN' && <span>{PEN_META[penSettings.penType].labelJa}</span>}
+                        </button>
+                      );
                     }
-                  }}
-                >
-                  <Eraser size={15} />
-                  {activeTool === 'ERASER' && <span>消しゴム</span>}
-                </button>
-                <button
-                  className={`tool-btn ${activeTool === 'LASSO' ? 'active' : ''}`}
-                  onClick={() => {
-                    if (activeTool === 'LASSO') {
-                      setLassoMode((m) => (m === 'FREEHAND' ? 'RECTANGLE' : 'FREEHAND'));
-                    } else {
-                      setActiveTool('LASSO');
+                    if (tool === 'HIGHLIGHTER') {
+                      return (
+                        <button
+                          key="HIGHLIGHTER"
+                          className={`tool-btn ${activeTool === 'HIGHLIGHTER' ? 'active' : ''}`}
+                          onClick={() =>
+                            activeTool === 'HIGHLIGHTER' ? setSettingsTab('pen') : setActiveTool('HIGHLIGHTER')
+                          }
+                        >
+                          <Highlighter size={15} />
+                          {activeTool === 'HIGHLIGHTER' && <span>マーカー</span>}
+                        </button>
+                      );
                     }
-                  }}
-                >
-                  {lassoMode === 'RECTANGLE' ? <Square size={15} /> : <Lasso size={15} />}
-                  {activeTool === 'LASSO' && <span>{lassoMode === 'RECTANGLE' ? '四角選択' : '投げ縄'}</span>}
-                </button>
-                <button
-                  className={`tool-btn ${activeTool === 'TEXT' ? 'active' : ''}`}
-                  onClick={() => setActiveTool('TEXT')}
-                >
-                  <Type size={15} />
-                  {activeTool === 'TEXT' && <span>テキスト</span>}
-                </button>
-                <button
-                  className={`tool-btn ${activeTool === 'TAPE' ? 'active' : ''}`}
-                  onClick={() => setActiveTool('TAPE')}
-                >
-                  <Sparkles size={15} />
-                  {activeTool === 'TAPE' && <span>暗記テープ</span>}
-                </button>
-                <button
-                  className={`tool-btn ${activeTool === 'LASER' ? 'active' : ''}`}
-                  onClick={() => setActiveTool('LASER')}
-                >
-                  <Sliders size={15} />
-                  {activeTool === 'LASER' && <span>レーザー</span>}
-                </button>
-                <button
-                  className={`tool-btn ${activeTool === 'HAND' ? 'active' : ''}`}
-                  onClick={() => setActiveTool('HAND')}
-                >
-                  <Hand size={15} />
-                  {activeTool === 'HAND' && <span>移動</span>}
-                </button>
+                    if (tool === 'ERASER') {
+                      return (
+                        <button
+                          key="ERASER"
+                          className={`tool-btn ${activeTool === 'ERASER' ? 'active' : ''}`}
+                          onClick={() => {
+                            if (activeTool === 'ERASER') setSettingsTab('pen');
+                            else {
+                              setPrevToolBeforeEraser(activeTool);
+                              setActiveTool('ERASER');
+                            }
+                          }}
+                        >
+                          <Eraser size={15} />
+                          {activeTool === 'ERASER' && <span>消しゴム</span>}
+                        </button>
+                      );
+                    }
+                    if (tool === 'LASSO') {
+                      return (
+                        <button
+                          key="LASSO"
+                          className={`tool-btn ${activeTool === 'LASSO' ? 'active' : ''}`}
+                          onClick={() => {
+                            if (activeTool === 'LASSO') {
+                              setLassoMode((m) => (m === 'FREEHAND' ? 'RECTANGLE' : 'FREEHAND'));
+                            } else {
+                              setActiveTool('LASSO');
+                            }
+                          }}
+                        >
+                          {lassoMode === 'RECTANGLE' ? <Square size={15} /> : <Lasso size={15} />}
+                          {activeTool === 'LASSO' && <span>{lassoMode === 'RECTANGLE' ? '四角選択' : '投げ縄'}</span>}
+                        </button>
+                      );
+                    }
+                    if (tool === 'TEXT') {
+                      return (
+                        <button
+                          key="TEXT"
+                          className={`tool-btn ${activeTool === 'TEXT' ? 'active' : ''}`}
+                          onClick={() => setActiveTool('TEXT')}
+                        >
+                          <Type size={15} />
+                          {activeTool === 'TEXT' && <span>テキスト</span>}
+                        </button>
+                      );
+                    }
+                    if (tool === 'TAPE') {
+                      return (
+                        <button
+                          key="TAPE"
+                          className={`tool-btn ${activeTool === 'TAPE' ? 'active' : ''}`}
+                          onClick={() => setActiveTool('TAPE')}
+                        >
+                          <Sparkles size={15} />
+                          {activeTool === 'TAPE' && <span>暗記テープ</span>}
+                        </button>
+                      );
+                    }
+                    if (tool === 'LASER') {
+                      return (
+                        <button
+                          key="LASER"
+                          className={`tool-btn ${activeTool === 'LASER' ? 'active' : ''}`}
+                          onClick={() => setActiveTool('LASER')}
+                        >
+                          <Sliders size={15} />
+                          {activeTool === 'LASER' && <span>レーザー</span>}
+                        </button>
+                      );
+                    }
+                    return (
+                      <button
+                        key="HAND"
+                        className={`tool-btn ${activeTool === 'HAND' ? 'active' : ''}`}
+                        onClick={() => setActiveTool('HAND')}
+                      >
+                        <Hand size={15} />
+                        {activeTool === 'HAND' && <span>移動</span>}
+                      </button>
+                    );
+                  })}
 
-                <div className="fpb-divider-v" />
+                  <div className="fpb-divider-v" />
 
-                <button className="tool-btn" onClick={() => setSettingsTab('input')}>
-                  <Settings size={14} /> 補正:{currentStabilization.level}
-                </button>
-                <button
-                  className={`tool-btn ${isZoomBoxOpen ? 'active' : ''}`}
-                  onClick={() => setIsZoomBoxOpen((z) => !z)}
-                >
-                  <ZoomIn size={14} /> 拡大枠
-                </button>
-                <button
-                  className={`tool-btn ${writingGuide !== 'NONE' ? 'active' : ''}`}
-                  onClick={() => {
-                    const order: WritingGuideStyle[] = ['NONE', 'QUAD_BOX', 'HORIZONTAL_LINE', 'VERTICAL_LINE'];
-                    setWritingGuide(order[(order.indexOf(writingGuide) + 1) % order.length]);
-                  }}
-                >
-                  <Grid size={14} /> ガイド
-                </button>
-                <button
-                  className={`tool-btn ${rulerVisible ? 'active' : ''}`}
-                  onClick={() => setRulerVisible((r) => !r)}
-                >
-                  <Ruler size={14} /> 定規
-                </button>
-                <button className="tool-btn" onClick={() => imgInputRef.current?.click()}>
-                  <ImageIcon size={14} /> 画像
-                </button>
-                <button className="tool-btn" onClick={() => setShowStickerModal(true)}>
-                  <Sticker size={14} /> ステッカー
-                </button>
-                <button className="tool-btn" onClick={() => setFitTrigger((v) => v + 1)}>
-                  <Maximize2 size={14} /> 全体表示
-                </button>
-              </div>
+                  <button className="tool-btn" onClick={() => setSettingsTab('input')}>
+                    <Settings size={14} /> 補正:{currentStabilization.level}
+                  </button>
+                  <button
+                    className={`tool-btn ${isZoomBoxOpen ? 'active' : ''}`}
+                    onClick={() => setIsZoomBoxOpen((z) => !z)}
+                  >
+                    <ZoomIn size={14} /> 拡大枠
+                  </button>
+                  <button
+                    className={`tool-btn ${writingGuide !== 'NONE' ? 'active' : ''}`}
+                    onClick={() => {
+                      const order: WritingGuideStyle[] = ['NONE', 'QUAD_BOX', 'HORIZONTAL_LINE', 'VERTICAL_LINE'];
+                      setWritingGuide(order[(order.indexOf(writingGuide) + 1) % order.length]);
+                    }}
+                  >
+                    <Grid size={14} /> ガイド
+                  </button>
+                  <button
+                    className={`tool-btn ${rulerVisible ? 'active' : ''}`}
+                    onClick={() => setRulerVisible((r) => !r)}
+                  >
+                    <Ruler size={14} /> 定規
+                  </button>
+                  <button
+                    className={`tool-btn ${showStudyTimer ? 'active' : ''}`}
+                    onClick={() => setShowStudyTimer((t) => !t)}
+                  >
+                    <Timer size={14} /> タイマー
+                  </button>
+                  <button className="tool-btn" onClick={() => setShowMarginModal(true)}>
+                    <Expand size={14} /> 余白拡張
+                  </button>
+                  <button className="tool-btn" onClick={handleSmartPaste} title="URL自動リンク化・スマート貼付">
+                    <ClipboardPaste size={14} /> スマート貼付
+                  </button>
+                  <button className="tool-btn" onClick={handleOcrCurrentPageIndex} title="このページの手書き文字をOCR検索登録">
+                    <ScanText size={14} /> OCR
+                  </button>
+                  <button className="tool-btn" onClick={() => imgInputRef.current?.click()}>
+                    <ImageIcon size={14} /> 画像
+                  </button>
+                  <button className="tool-btn" onClick={() => setShowStickerModal(true)}>
+                    <Sticker size={14} /> ステッカー
+                  </button>
+                  <button className="tool-btn" onClick={() => setFitTrigger((v) => v + 1)}>
+                    <Maximize2 size={14} /> 全体表示
+                  </button>
+                </div>
+              )}
             </>
           )}
 
           <div className="canvas-stage">
+            {showStudyTimer && !isPresentation && <StudyTimer onClose={() => setShowStudyTimer(false)} />}
+
             {/* Circular iOS-style sidebar toggle */}
             {!isPresentation && (
               <button
@@ -1135,59 +1552,116 @@ export default function App() {
               </button>
             )}
 
-            {/* Page List Sidebar */}
+            {/* Page List Sidebar with Multi-Select Batch Actions */}
             {showSidebar && (
               <aside className="page-sidebar">
                 <div className="page-sidebar-header">
-                  <span>ページ一覧 ({currentNotebook.pages.length})</span>
-                  <button className="icon-btn" onClick={() => setShowSidebar(false)}>
-                    <X size={16} />
-                  </button>
-                </div>
-                <div className="page-sidebar-list">
-                  {currentNotebook.pages.map((pg, idx) => (
-                    <div
-                      key={pg.id}
-                      className={`page-item ${idx === currentPageIdx ? 'active' : ''}`}
-                      onClick={() => setCurrentPageIdx(idx)}
+                  <span>ページ ({currentNotebook.pages.length})</span>
+                  <div className="row-gap">
+                    <button
+                      className={`btn-secondary small ${sidebarSelectMode ? 'active' : ''}`}
+                      onClick={() => {
+                        setSidebarSelectMode((m) => !m);
+                        setSelectedPageIndices(new Set());
+                      }}
                     >
-                      <span>
-                        P.{idx + 1} {pg.pdfFileName ? '📄' : ''}
-                      </span>
-                      <div className="row-gap" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          className="icon-btn"
-                          title="複製"
-                          onClick={() => {
-                            const copy: PageData = {
-                              ...pg,
-                              id: uid(),
-                              strokes: pg.strokes.map((s) => ({ ...s, id: uid() })),
-                            };
-                            const pages = [...currentNotebook.pages];
-                            pages.splice(idx + 1, 0, copy);
-                            persistNotebook({ ...currentNotebook, pages });
-                            showBanner(`P.${idx + 1} を複製しました`);
-                          }}
-                        >
-                          <Copy size={13} />
-                        </button>
-                        {currentNotebook.pages.length > 1 && (
-                          <button
-                            className="icon-btn"
-                            title="削除"
-                            onClick={() => {
-                              const pages = currentNotebook.pages.filter((_, i) => i !== idx);
-                              persistNotebook({ ...currentNotebook, pages });
-                              setCurrentPageIdx((c) => Math.min(c, pages.length - 1));
-                            }}
-                          >
-                            <Trash2 size={13} color="#dc2626" />
-                          </button>
+                      {sidebarSelectMode ? '完了' : '選択'}
+                    </button>
+                    <button className="icon-btn" onClick={() => setShowSidebar(false)}>
+                      <X size={16} />
+                    </button>
+                  </div>
+                </div>
+                {sidebarSelectMode && selectedPageIndices.size > 0 && (
+                  <div
+                    className="row-gap"
+                    style={{
+                      padding: '6px 8px',
+                      borderBottom: '1px solid var(--border)',
+                      flexWrap: 'wrap',
+                      background: 'var(--surface-2)',
+                    }}
+                  >
+                    <button className="btn-secondary small" onClick={handleBatchRotatePages}>
+                      <RotateCw size={12} /> 90°回転
+                    </button>
+                    <button className="btn-secondary small" onClick={handleBatchExportSelectedPages}>
+                      <Download size={12} /> PDF出力
+                    </button>
+                    <button
+                      className="btn-danger"
+                      style={{ padding: '4px 8px', fontSize: 11 }}
+                      onClick={handleBatchDeletePages}
+                    >
+                      削除({selectedPageIndices.size})
+                    </button>
+                  </div>
+                )}
+                <div className="page-sidebar-list">
+                  {currentNotebook.pages.map((pg, idx) => {
+                    const isChecked = selectedPageIndices.has(idx);
+                    return (
+                      <div
+                        key={pg.id}
+                        className={`page-item ${idx === currentPageIdx ? 'active' : ''}`}
+                        onClick={() => {
+                          if (sidebarSelectMode) {
+                            setSelectedPageIndices((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(idx)) next.delete(idx);
+                              else next.add(idx);
+                              return next;
+                            });
+                          } else {
+                            setCurrentPageIdx(idx);
+                          }
+                        }}
+                      >
+                        <div className="row-gap">
+                          {sidebarSelectMode && (
+                            <input type="checkbox" checked={isChecked} onChange={() => {}} />
+                          )}
+                          <span>
+                            P.{idx + 1} {pg.pdfFileName ? '📄' : ''}
+                          </span>
+                        </div>
+                        {!sidebarSelectMode && (
+                          <div className="row-gap" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              className="icon-btn"
+                              title="複製"
+                              onClick={() => {
+                                const copy: PageData = {
+                                  ...pg,
+                                  id: uid(),
+                                  strokes: pg.strokes.map((s) => ({ ...s, id: uid() })),
+                                };
+                                const pages = [...currentNotebook.pages];
+                                pages.splice(idx + 1, 0, copy);
+                                persistNotebook({ ...currentNotebook, pages });
+                                showBanner(`P.${idx + 1} を複製しました`);
+                              }}
+                            >
+                              <Copy size={13} />
+                            </button>
+                            {currentNotebook.pages.length > 1 && (
+                              <button
+                                className="icon-btn"
+                                title="削除"
+                                onClick={() => {
+                                  const pages = currentNotebook.pages.filter((_, i) => i !== idx);
+                                  persistNotebook({ ...currentNotebook, pages });
+                                  setCurrentPageIdx((c) => Math.min(c, pages.length - 1));
+                                }}
+                              >
+                                <Trash2 size={13} color="#dc2626" />
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </aside>
             )}
@@ -1292,6 +1766,8 @@ export default function App() {
                         : prev
                     );
                   }}
+                  onSelectionScaledXY={handleSelectionScaledXY}
+                  onSelectionRotated={handleSelectionRotated}
                   onSelectionCleared={() => setLassoSelection(null)}
                   onTextTap={(x, y, existing) => {
                     setEditingText({
@@ -1337,6 +1813,7 @@ export default function App() {
                     else setPenSettings((p) => ({ ...p, colorArgb: argb }));
                     showBanner(`スポイトで ${argbToHex(argb)} を取得しました`);
                   }}
+                  onPdfRegionSelected={handlePdfRegionSelected}
                   onStatusFeedback={showBanner}
                   onZoomPercentChanged={setZoomPercent}
                   onTwoFingerUndo={handleUndo}
@@ -1393,20 +1870,59 @@ export default function App() {
                 {lassoSelection && (
                   <div className="lasso-bar">
                     <button className="btn-secondary small" onClick={handleLassoScreenshot}>
-                      <Camera size={13} /> 高画質スクショ
+                      <Camera size={13} /> スクショ
+                    </button>
+                    <button className="btn-secondary small" onClick={handleOcrLassoSelection}>
+                      <ScanText size={13} /> OCR文字化
                     </button>
                     <button className="btn-secondary small" onClick={handleDuplicateSelection}>
                       <Copy size={13} /> 複製
                     </button>
-                    <button className="btn-secondary small" onClick={handleSaveSelectionAsSticker}>
-                      <Sticker size={13} /> ステッカー化
+                    <button className="btn-secondary small" onClick={() => handleRestyleSelectionWidth(-0.6)} title="線を細く">
+                      細く
+                    </button>
+                    <button className="btn-secondary small" onClick={() => handleRestyleSelectionWidth(0.6)} title="線を太く">
+                      太く
                     </button>
                     <input
                       type="color"
                       title="選択した線の色を変更"
                       onChange={(e) => handleRecolorSelection(hexToArgb(e.target.value))}
-                      style={{ width: 26, height: 26, border: 'none', cursor: 'pointer', background: 'transparent' }}
+                      style={{ width: 24, height: 24, border: 'none', cursor: 'pointer', background: 'transparent' }}
                     />
+                    <button className="btn-secondary small" onClick={() => handleGroupSelection(false)} title="グループ化">
+                      <Group size={13} />
+                    </button>
+                    <button className="btn-secondary small" onClick={() => handleGroupSelection(true)} title="グループ解除">
+                      <Ungroup size={13} />
+                    </button>
+                    {(lassoSelection.imageIds.length > 0 || lassoSelection.textBoxIds.length > 0) && (
+                      <>
+                        <button className="btn-secondary small" onClick={() => handleReorderLayer(true)} title="最前面へ">
+                          <Layers size={12} /> 前面
+                        </button>
+                        <button className="btn-secondary small" onClick={() => handleReorderLayer(false)} title="最背面へ">
+                          背面
+                        </button>
+                      </>
+                    )}
+                    {lassoSelection.imageIds.length === 1 && (
+                      <button
+                        className="btn-secondary small"
+                        onClick={async () => {
+                          const imgId = lassoSelection.imageIds[0];
+                          const imgObj = currentPage.images.find((i) => i.id === imgId);
+                          if (!imgObj) return;
+                          const data = await NoteStorage.getBlob(imgObj.fileName);
+                          if (typeof data === 'string') setCropTarget({ imageId: imgId, src: data });
+                        }}
+                      >
+                        <Crop size={13} /> トリミング
+                      </button>
+                    )}
+                    <button className="btn-secondary small" onClick={handleSaveSelectionAsSticker}>
+                      <Sticker size={13} /> ステッカー
+                    </button>
                     <button className="btn-danger" style={{ padding: '4px 10px', fontSize: 12 }} onClick={handleDeleteSelection}>
                       削除
                     </button>
@@ -1879,7 +2395,7 @@ export default function App() {
                 ))}
               </div>
               <small className="muted">
-                ヒント：投げ縄で手書きを選択して「ステッカー化」すると、ここにマイステッカーが追加されます。
+                ヒント：投げ縄で手書きを選択して「ステッカー」を押すと、ここにマイステッカーが追加されます。
               </small>
             </div>
             <div className="modal-actions">
@@ -1888,6 +2404,235 @@ export default function App() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Margin Expansion Modal */}
+      {showMarginModal && (
+        <MarginExpandModal
+          onCancel={() => setShowMarginModal(false)}
+          onApply={handleExpandMargins}
+        />
+      )}
+
+      {/* Image Crop Modal */}
+      {cropTarget && (
+        <ImageCropModal
+          imageSrc={cropTarget.src}
+          onCancel={() => setCropTarget(null)}
+          onApplyCrop={async (croppedDataUrl, newAspect) => {
+            const newFileName = `img_crop_${uid()}.png`;
+            await NoteStorage.saveBlob(newFileName, croppedDataUrl);
+            const img = new Image();
+            img.onload = () => {
+              setImageMap((prev) => new Map(prev).set(newFileName, img));
+              mutatePage(currentPageIdx, (pg) => ({
+                ...pg,
+                images: pg.images.map((im) =>
+                  im.id === cropTarget.imageId
+                    ? { ...im, fileName: newFileName, height: im.width * newAspect }
+                    : im
+                ),
+              }));
+              setCropTarget(null);
+              showBanner('画像をトリミングしました');
+            };
+            img.src = croppedDataUrl;
+          }}
+        />
+      )}
+
+      {/* OCR Handwriting-to-Text Result Modal */}
+      {ocrResultModal && (
+        <div className="modal-backdrop" onClick={() => setOcrResultModal(null)}>
+          <div className="modal-card small" onClick={(e) => e.stopPropagation()}>
+            <h3>手書き文字認識 (OCR)</h3>
+            <div className="modal-body">
+              <div className="form-row">
+                <label>認識結果（編集可能）</label>
+                <textarea
+                  rows={4}
+                  value={ocrResultModal.text}
+                  onChange={(e) => setOcrResultModal({ ...ocrResultModal, text: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="modal-actions" style={{ flexWrap: 'wrap' }}>
+              <button
+                className="btn-secondary"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(ocrResultModal.text);
+                  showBanner('認識テキストをコピーしました');
+                  setOcrResultModal(null);
+                }}
+              >
+                コピー
+              </button>
+              <button
+                className="btn-secondary"
+                onClick={() => {
+                  const b = ocrResultModal.bounds;
+                  mutatePage(currentPageIdx, (pg) => ({
+                    ...pg,
+                    textBoxes: [
+                      ...pg.textBoxes,
+                      {
+                        id: uid(),
+                        text: ocrResultModal.text,
+                        x: b?.left ?? pg.widthPt * 0.15,
+                        y: b?.top ?? pg.heightPt * 0.2,
+                        fontSizePt: 15,
+                        colorArgb: penSettings.colorArgb,
+                      },
+                    ],
+                  }));
+                  setOcrResultModal(null);
+                  setLassoSelection(null);
+                  showBanner('テキストとして配置しました');
+                }}
+              >
+                テキスト配置
+              </button>
+              <button
+                className="btn-primary"
+                onClick={() => {
+                  const b = ocrResultModal.bounds;
+                  const sSet = new Set(lassoSelection?.strokeIds || []);
+                  mutatePage(currentPageIdx, (pg) => ({
+                    ...pg,
+                    strokes: pg.strokes.filter((s) => !sSet.has(s.id)),
+                    textBoxes: [
+                      ...pg.textBoxes,
+                      {
+                        id: uid(),
+                        text: ocrResultModal.text,
+                        x: b?.left ?? pg.widthPt * 0.15,
+                        y: b?.top ?? pg.heightPt * 0.2,
+                        fontSizePt: 15,
+                        colorArgb: penSettings.colorArgb,
+                      },
+                    ],
+                  }));
+                  setOcrResultModal(null);
+                  setLassoSelection(null);
+                  showBanner('手書きをテキストに変換しました');
+                }}
+              >
+                手書きを置換
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pen-mode PDF Gesture Annotation Modal */}
+      {pdfGesture && (
+        <div className="modal-backdrop" onClick={() => setPdfGesture(null)}>
+          <div className="modal-card small" onClick={(e) => e.stopPropagation()}>
+            <h3>PDFテキスト注釈・操作</h3>
+            <div className="modal-body">
+              {pdfGesture.text ? (
+                <div className="form-row">
+                  <label>選択範囲のPDFテキスト</label>
+                  <textarea
+                    rows={3}
+                    value={pdfGesture.text}
+                    onChange={(e) => setPdfGesture({ ...pdfGesture, text: e.target.value })}
+                  />
+                </div>
+              ) : (
+                <p className="muted">選択範囲に綺麗にハイライトや下線を引けます。</p>
+              )}
+              <div className="chip-row">
+                <button className="btn-primary" onClick={() => applyPdfGestureStroke(true)}>
+                  ハイライト
+                </button>
+                <button className="btn-secondary" onClick={() => applyPdfGestureStroke(false)}>
+                  下線を引く
+                </button>
+                {pdfGesture.text && (
+                  <>
+                    <button
+                      className="btn-secondary"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(pdfGesture.text);
+                        showBanner('PDFテキストをコピーしました');
+                        setPdfGesture(null);
+                      }}
+                    >
+                      コピー
+                    </button>
+                    <button
+                      className="btn-secondary"
+                      onClick={() => {
+                        window.open(
+                          `https://www.google.com/search?q=${encodeURIComponent(pdfGesture.text + ' 意味')}`,
+                          '_blank',
+                          'noopener'
+                        );
+                        setPdfGesture(null);
+                      }}
+                    >
+                      辞書検索
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="modal-actions">
+              <button className="btn-secondary" onClick={() => setPdfGesture(null)}>
+                閉じる
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Toolbar when Thumb Mode is ON */}
+      {currentNotebook && !isPresentation && preferences.bottomToolbarMode && (
+        <div className="editor-toolbar" style={{ borderTop: '1px solid var(--border)', borderBottom: 'none' }}>
+          {(preferences.toolOrder?.length
+            ? preferences.toolOrder
+            : (['PEN', 'HIGHLIGHTER', 'ERASER', 'LASSO', 'TEXT', 'TAPE', 'LASER', 'HAND'] as ActiveTool[])
+          ).map((tool) => {
+            const labels: Record<ActiveTool, string> = {
+              PEN: PEN_META[penSettings.penType].labelJa,
+              HIGHLIGHTER: 'マーカー',
+              ERASER: '消しゴム',
+              LASSO: lassoMode === 'RECTANGLE' ? '四角選択' : '投げ縄',
+              TEXT: 'テキスト',
+              TAPE: '暗記テープ',
+              LASER: 'レーザー',
+              HAND: '移動',
+            };
+            return (
+              <button
+                key={tool}
+                className={`tool-btn ${activeTool === tool ? 'active' : ''}`}
+                onClick={() => {
+                  if (tool === 'PEN' || tool === 'HIGHLIGHTER' || tool === 'ERASER') {
+                    if (activeTool === tool) setSettingsTab('pen');
+                    else {
+                      if (tool === 'ERASER') setPrevToolBeforeEraser(activeTool);
+                      setActiveTool(tool);
+                    }
+                  } else if (tool === 'LASSO' && activeTool === 'LASSO') {
+                    setLassoMode((m) => (m === 'FREEHAND' ? 'RECTANGLE' : 'FREEHAND'));
+                  } else {
+                    setActiveTool(tool);
+                  }
+                }}
+              >
+                {labels[tool]}
+              </button>
+            );
+          })}
+          <button className="tool-btn" onClick={() => setSettingsTab('input')}>
+            <Settings size={14} /> 補正:{currentStabilization.level}
+          </button>
+          <button className={`tool-btn ${isZoomBoxOpen ? 'active' : ''}`} onClick={() => setIsZoomBoxOpen((z) => !z)}>
+            <ZoomIn size={14} /> 拡大枠
+          </button>
         </div>
       )}
     </div>

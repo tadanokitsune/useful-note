@@ -375,6 +375,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <label className="switch-row">
                 <span>
+                  <strong>親指操作モード（下部ツールバー）</strong>
+                  <small className="muted block">ツールバーを画面下部に配置して片手で押しやすくします</small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={preferences.bottomToolbarMode}
+                  onChange={(e) => onUpdatePreferences({ bottomToolbarMode: e.target.checked })}
+                />
+              </label>
+
+              <div className="form-row">
+                <label>ツールバーの並び順</label>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {(preferences.toolOrder?.length
+                    ? preferences.toolOrder
+                    : (['PEN', 'HIGHLIGHTER', 'ERASER', 'LASSO', 'TEXT', 'TAPE', 'LASER', 'HAND'] as ActiveTool[])
+                  ).map((tool, idx, arr) => {
+                    const labels: Record<ActiveTool, string> = {
+                      PEN: 'ペン',
+                      HIGHLIGHTER: 'マーカー',
+                      ERASER: '消しゴム',
+                      LASSO: '投げ縄',
+                      TEXT: 'テキスト',
+                      TAPE: '暗記テープ',
+                      LASER: 'レーザー',
+                      HAND: '移動',
+                    };
+                    const move = (dir: -1 | 1) => {
+                      const next = [...arr];
+                      const target = idx + dir;
+                      if (target < 0 || target >= next.length) return;
+                      [next[idx], next[target]] = [next[target], next[idx]];
+                      onUpdatePreferences({ toolOrder: next });
+                    };
+                    return (
+                      <div key={tool} className="row-between" style={{ padding: '4px 8px', background: 'var(--bg)', borderRadius: 8 }}>
+                        <span style={{ fontSize: 13, fontWeight: 600 }}>{labels[tool] || tool}</span>
+                        <div className="row-gap">
+                          <button className="btn-secondary small" disabled={idx === 0} onClick={() => move(-1)}>
+                            ▲
+                          </button>
+                          <button className="btn-secondary small" disabled={idx === arr.length - 1} onClick={() => move(1)}>
+                            ▼
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <label className="switch-row">
+                <span>
                   <strong>ダークモード</strong>
                 </span>
                 <input

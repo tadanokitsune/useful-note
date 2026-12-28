@@ -53,6 +53,8 @@ interface NoteCanvasProps {
   onLassoPolygonCompleted: (poly: { x: number; y: number }[]) => void;
   onLassoRectCompleted: (rect: RectBounds) => void;
   onSelectionMoved: (dx: number, dy: number) => void;
+  onSelectionScaledXY?: (pivotX: number, pivotY: number, scaleX: number, scaleY: number, preserveStrokeWidth: boolean) => void;
+  onSelectionRotated?: (pivotX: number, pivotY: number, angleDeg: number) => void;
   onSelectionCleared: () => void;
   onTextTap: (x: number, y: number, existing?: TextBoxItem) => void;
   onHyperlinkTap: (url: string) => void;
@@ -135,6 +137,20 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     isMovingSelection: false,
     selMoveStart: { x: 0, y: 0 },
     selMoveOffset: { x: 0, y: 0 },
+    selTransformMode: 'NONE' as 'NONE' | 'CORNER' | 'EDGE_L' | 'EDGE_R' | 'EDGE_T' | 'EDGE_B' | 'ROTATE',
+    selPivot: { x: 0, y: 0 },
+    selStartDist: 1,
+    selStartAngle: 0,
+    selPreviewScaleX: 1,
+    selPreviewScaleY: 1,
+    selPreviewAngle: 0,
+
+    // Pen-mode PDF text gesture selection
+    isPdfSelecting: false,
+    pdfSelStart: { x: 0, y: 0 },
+    pdfSelEnd: { x: 0, y: 0 },
+    fingerHoldTimer: null as number | null,
+    fingerHoldPos: { x: 0, y: 0 },
 
     // Mask Tape
     isDraggingTape: false,
@@ -325,21 +341,89 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       ctx.restore();
     }
 
-    // Active Lasso selection bounds
+    // Active Lasso selection bounds + resize/rotate handles
     const selBounds = p.lassoSelection?.bounds || p.lassoSelection?.regionBounds;
     if (selBounds) {
       const ox = st.isMovingSelection ? st.selMoveOffset.x : 0;
       const oy = st.isMovingSelection ? st.selMoveOffset.y : 0;
+      const l = selBounds.left + ox;
+      const t = selBounds.top + oy;
+      const r = selBounds.right + ox;
+      const b = selBounds.bottom + oy;
+      const cx = (l + r) * 0.5;
+      const cy = (t + b) * 0.5;
+
       ctx.save();
+      if (st.selTransformMode === 'ROTATE') {
+        ctx.translate(st.selPivot.x, st.selPivot.y);
+        ctx.rotate((st.selPreviewAngle * Math.PI) / 180);
+        ctx.translate(-st.selPivot.x, -st.selPivot.y);
+      } else if (st.selTransformMode !== 'NONE') {
+        ctx.translate(st.selPivot.x, st.selPivot.y);
+        ctx.scale(st.selPreviewScaleX, st.selPreviewScaleY);
+        ctx.translate(-st.selPivot.x, -st.selPivot.y);
+      }
+
       ctx.strokeStyle = '#2563eb';
       ctx.lineWidth = 1.6 / v.scale;
       ctx.setLineDash([6 / v.scale, 4 / v.scale]);
-      ctx.strokeRect(
-        selBounds.left + ox,
-        selBounds.top + oy,
-        selBounds.right - selBounds.left,
-        selBounds.bottom - selBounds.top
-      );
+      ctx.strokeRect(l, t, r - l, b - t);
+      ctx.setLineDash([]);
+
+      const hr = 6 / v.scale;
+      const drawHandle = (hx: number, hy: number, fill = '#ffffff') => {
+        ctx.beginPath();
+        ctx.arc(hx, hy, hr, 0, Math.PI * 2);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.lineWidth = 1.6 / v.scale;
+        ctx.strokeStyle = '#2563eb';
+        ctx.stroke();
+      };
+      // 4 corners (aspect-preserving scale)
+      drawHandle(l, t);
+      drawHandle(r, t);
+      drawHandle(l, b);
+      drawHandle(r, b);
+
+      // Edge handles (independent X/Y resize for rectangles / images)
+      const isRectOnly =
+        p.lassoSelection &&
+        p.lassoSelection.textBoxIds.length === 0 &&
+        p.lassoSelection.strokeIds.every((sid) => {
+          const s = p.page.strokes.find((x) => x.id === sid);
+          return s?.shapeLabel === '四角形';
+        }) &&
+        (p.lassoSelection.strokeIds.length > 0 || p.lassoSelection.imageIds.length > 0);
+      if (isRectOnly) {
+        drawHandle(cx, t, '#dbeafe');
+        drawHandle(cx, b, '#dbeafe');
+        drawHandle(l, cy, '#dbeafe');
+        drawHandle(r, cy, '#dbeafe');
+      }
+
+      // Top rotate handle
+      const rotY = t - 24 / v.scale;
+      ctx.beginPath();
+      ctx.moveTo(cx, t);
+      ctx.lineTo(cx, rotY);
+      ctx.stroke();
+      drawHandle(cx, rotY, '#2563eb');
+      ctx.restore();
+    }
+
+    // Pen-mode PDF text gesture selection overlay
+    if (st.isPdfSelecting) {
+      const l = Math.min(st.pdfSelStart.x, st.pdfSelEnd.x);
+      const t = Math.min(st.pdfSelStart.y, st.pdfSelEnd.y);
+      const w = Math.max(8, Math.abs(st.pdfSelEnd.x - st.pdfSelStart.x));
+      const h = Math.max(16, Math.abs(st.pdfSelEnd.y - st.pdfSelStart.y));
+      ctx.save();
+      ctx.fillStyle = 'rgba(37, 99, 235, 0.22)';
+      ctx.strokeStyle = '#2563eb';
+      ctx.lineWidth = 1.5 / v.scale;
+      ctx.fillRect(l, t, w, h);
+      ctx.strokeRect(l, t, w, h);
       ctx.restore();
     }
 
@@ -487,6 +571,32 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     const st = stateRef.current;
     const p = propsRef.current;
     if (!st.isDrawing || !st.activeStroke || st.snappedShape) return;
+
+    // Stationary long-press on a PDF page enters pen-mode PDF text gesture annotation
+    if (p.page.pdfFileName && p.activeTool === 'PEN') {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const pt of st.activeStroke.points) {
+        if (pt.x < minX) minX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+      if (st.activeStroke.points.length <= 4 || (maxX - minX < 12 && maxY - minY < 12)) {
+        st.isDrawing = false;
+        st.activeStroke = null;
+        if (st.stabSessionId >= 0) {
+          SharedEngine.cancelStabilizer(st.stabSessionId);
+          st.stabSessionId = -1;
+        }
+        st.isPdfSelecting = true;
+        st.pdfSelStart = { x: st.holdAnchorX, y: st.holdAnchorY };
+        st.pdfSelEnd = { x: st.holdAnchorX, y: st.holdAnchorY };
+        p.onStatusFeedback('PDFテキスト選択：ドラッグして離してください');
+        redraw();
+        return;
+      }
+    }
+
     const recognized = SharedEngine.recognizeShape(
       st.activeStroke.points,
       st.activeStroke.baseWidth,
@@ -713,6 +823,10 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           lineStyle,
           fillAlpha: 0,
         };
+        if (p.holdToSnapEnabled || p.page.pdfFileName) {
+          if (st.holdTimer !== null) window.clearTimeout(st.holdTimer);
+          st.holdTimer = window.setTimeout(triggerHoldSnap, p.holdToSnapDelayMs || 450);
+        }
         redraw();
       } else if (p.activeTool === 'ERASER') {
         st.isErasing = true;
@@ -722,11 +836,82 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         redraw();
       } else if (p.activeTool === 'LASSO') {
         const sb = p.lassoSelection?.bounds;
-        if (sb && px >= sb.left && px <= sb.right && py >= sb.top && py <= sb.bottom) {
-          st.isMovingSelection = true;
-          st.selMoveStart = { x: px, y: py };
-          st.selMoveOffset = { x: 0, y: 0 };
-        } else {
+        const hitR = Math.max(10, 18 / v.scale);
+        let handled = false;
+        if (sb) {
+          const cx = (sb.left + sb.right) * 0.5;
+          const cy = (sb.top + sb.bottom) * 0.5;
+          const rotY = sb.top - 24 / v.scale;
+          if (Math.hypot(px - cx, py - rotY) <= hitR) {
+            st.selTransformMode = 'ROTATE';
+            st.selPivot = { x: cx, y: cy };
+            st.selStartAngle = (Math.atan2(py - cy, px - cx) * 180) / Math.PI;
+            st.selPreviewAngle = 0;
+            handled = true;
+          } else {
+            const corners: [number, number, number, number][] = [
+              [sb.left, sb.top, sb.right, sb.bottom],
+              [sb.right, sb.top, sb.left, sb.bottom],
+              [sb.left, sb.bottom, sb.right, sb.top],
+              [sb.right, sb.bottom, sb.left, sb.top],
+            ];
+            for (const [hx, hy, pivX, pivY] of corners) {
+              if (Math.hypot(px - hx, py - hy) <= hitR) {
+                st.selTransformMode = 'CORNER';
+                st.selPivot = { x: pivX, y: pivY };
+                st.selStartDist = Math.max(8, Math.hypot(hx - pivX, hy - pivY));
+                st.selPreviewScaleX = 1;
+                st.selPreviewScaleY = 1;
+                handled = true;
+                break;
+              }
+            }
+          }
+          if (!handled) {
+            const isRectOnly =
+              p.lassoSelection &&
+              p.lassoSelection.textBoxIds.length === 0 &&
+              p.lassoSelection.strokeIds.every((sid) => {
+                const s = p.page.strokes.find((x) => x.id === sid);
+                return s?.shapeLabel === '四角形';
+              }) &&
+              (p.lassoSelection.strokeIds.length > 0 || p.lassoSelection.imageIds.length > 0);
+            if (isRectOnly) {
+              if (Math.hypot(px - cx, py - sb.top) <= hitR) {
+                st.selTransformMode = 'EDGE_T';
+                st.selPivot = { x: cx, y: sb.bottom };
+                st.selStartDist = Math.max(8, sb.bottom - sb.top);
+                handled = true;
+              } else if (Math.hypot(px - cx, py - sb.bottom) <= hitR) {
+                st.selTransformMode = 'EDGE_B';
+                st.selPivot = { x: cx, y: sb.top };
+                st.selStartDist = Math.max(8, sb.bottom - sb.top);
+                handled = true;
+              } else if (Math.hypot(px - sb.left, py - cy) <= hitR) {
+                st.selTransformMode = 'EDGE_L';
+                st.selPivot = { x: sb.right, y: cy };
+                st.selStartDist = Math.max(8, sb.right - sb.left);
+                handled = true;
+              } else if (Math.hypot(px - sb.right, py - cy) <= hitR) {
+                st.selTransformMode = 'EDGE_R';
+                st.selPivot = { x: sb.left, y: cy };
+                st.selStartDist = Math.max(8, sb.right - sb.left);
+                handled = true;
+              }
+              if (handled) {
+                st.selPreviewScaleX = 1;
+                st.selPreviewScaleY = 1;
+              }
+            }
+          }
+          if (!handled && px >= sb.left && px <= sb.right && py >= sb.top && py <= sb.bottom) {
+            st.isMovingSelection = true;
+            st.selMoveStart = { x: px, y: py };
+            st.selMoveOffset = { x: 0, y: 0 };
+            handled = true;
+          }
+        }
+        if (!handled) {
           p.onSelectionCleared();
           if (p.lassoMode === 'RECTANGLE') {
             st.isDraggingLassoRect = true;
@@ -966,6 +1151,28 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           }
         }
         redraw();
+      } else if (st.isPdfSelecting) {
+        st.pdfSelEnd = { x: px, y: py };
+        redraw();
+      } else if (st.selTransformMode !== 'NONE') {
+        if (st.selTransformMode === 'ROTATE') {
+          const curAngle = (Math.atan2(py - st.selPivot.y, px - st.selPivot.x) * 180) / Math.PI;
+          st.selPreviewAngle = curAngle - st.selStartAngle;
+        } else if (st.selTransformMode === 'CORNER') {
+          const d = Math.max(8, Math.hypot(px - st.selPivot.x, py - st.selPivot.y));
+          const s = Math.max(0.2, Math.min(5, d / st.selStartDist));
+          st.selPreviewScaleX = s;
+          st.selPreviewScaleY = s;
+        } else if (st.selTransformMode === 'EDGE_L' || st.selTransformMode === 'EDGE_R') {
+          const d = Math.max(8, Math.abs(px - st.selPivot.x));
+          st.selPreviewScaleX = Math.max(0.2, Math.min(5, d / st.selStartDist));
+          st.selPreviewScaleY = 1;
+        } else if (st.selTransformMode === 'EDGE_T' || st.selTransformMode === 'EDGE_B') {
+          const d = Math.max(8, Math.abs(py - st.selPivot.y));
+          st.selPreviewScaleX = 1;
+          st.selPreviewScaleY = Math.max(0.2, Math.min(5, d / st.selStartDist));
+        }
+        redraw();
       } else if (st.isErasing) {
         st.eraserX = px;
         st.eraserY = py;
@@ -1028,6 +1235,48 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       if (st.holdTimer !== null) {
         window.clearTimeout(st.holdTimer);
         st.holdTimer = null;
+      }
+
+      if (st.isPdfSelecting) {
+        st.isPdfSelecting = false;
+        const dist = Math.hypot(st.pdfSelEnd.x - st.pdfSelStart.x, st.pdfSelEnd.y - st.pdfSelStart.y);
+        const region: RectBounds =
+          dist < 14
+            ? {
+                left: Math.max(0, st.pdfSelStart.x - 48),
+                top: Math.max(0, st.pdfSelStart.y - 12),
+                right: Math.min(p.page.widthPt, st.pdfSelStart.x + 48),
+                bottom: Math.min(p.page.heightPt, st.pdfSelStart.y + 12),
+              }
+            : {
+                left: Math.max(0, Math.min(st.pdfSelStart.x, st.pdfSelEnd.x)),
+                top: Math.max(0, Math.min(st.pdfSelStart.y, st.pdfSelEnd.y) - 6),
+                right: Math.min(p.page.widthPt, Math.max(st.pdfSelStart.x, st.pdfSelEnd.x)),
+                bottom: Math.min(p.page.heightPt, Math.max(st.pdfSelStart.y, st.pdfSelEnd.y) + 6),
+              };
+        p.onPdfRegionSelected?.(region);
+        redraw();
+        return;
+      }
+
+      if (st.selTransformMode !== 'NONE') {
+        const mode = st.selTransformMode;
+        st.selTransformMode = 'NONE';
+        if (mode === 'ROTATE') {
+          if (Math.abs(st.selPreviewAngle) > 0.5) {
+            p.onSelectionRotated?.(st.selPivot.x, st.selPivot.y, st.selPreviewAngle);
+          }
+        } else {
+          if (Math.abs(st.selPreviewScaleX - 1) > 0.01 || Math.abs(st.selPreviewScaleY - 1) > 0.01) {
+            const preserveW = mode !== 'CORNER';
+            p.onSelectionScaledXY?.(st.selPivot.x, st.selPivot.y, st.selPreviewScaleX, st.selPreviewScaleY, preserveW);
+          }
+        }
+        st.selPreviewScaleX = 1;
+        st.selPreviewScaleY = 1;
+        st.selPreviewAngle = 0;
+        redraw();
+        return;
       }
 
       if (st.isDrawing && st.activeStroke) {
