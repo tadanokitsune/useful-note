@@ -15,6 +15,7 @@ import {
   Hand,
   Highlighter,
   Image as ImageIcon,
+  Info,
   Lasso,
   Maximize2,
   PanelLeft,
@@ -129,7 +130,7 @@ export default function App() {
   const [currentPageIdx, setCurrentPageIdx] = useState(0);
   const [openTabs, setOpenTabs] = useState<OpenTab[]>([]);
 
-  // Home state (Goodnotes-style unified Documents grid)
+  // Home state (Documents-grid unified Documents grid)
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<string>('ALL');
   const [homeSort, setHomeSort] = useState<'DATE' | 'NAME' | 'TYPE'>('DATE');
@@ -151,6 +152,7 @@ export default function App() {
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
   const [showCloudMenu, setShowCloudMenu] = useState(false);
+  const [showLegalModal, setShowLegalModal] = useState(false);
 
   // Editor Tool State
   const [activeTool, setActiveTool] = useState<ActiveTool>('PEN');
@@ -1410,6 +1412,13 @@ export default function App() {
               >
                 {preferences.darkMode ? <Sun size={18} /> : <Moon size={18} />}
               </button>
+              <button
+                className="icon-btn"
+                onClick={() => setShowLegalModal(true)}
+                title="プライバシー・OSSライセンス・権利表記"
+              >
+                <Info size={18} />
+              </button>
             </div>
           </header>
 
@@ -1421,7 +1430,7 @@ export default function App() {
               if (showCloudMenu) setShowCloudMenu(false);
             }}
           >
-            {/* Goodnotes-style Title Bar + Date/Name/Type Segmented Sort */}
+            {/* Documents-grid Title Bar + Date/Name/Type Segmented Sort */}
             <div className="gn-title-bar">
               <div className="gn-page-title">
                 {selectedFolder !== 'ALL' && (
@@ -1473,7 +1482,7 @@ export default function App() {
               )}
             </div>
 
-            {/* Unified Goodnotes Grid: + New... + Folders + Notebooks */}
+            {/* Unified Unified Grid: + New... + Folders + Notebooks */}
             <div className="gn-grid">
               {/* 1. Dashed "+ New..." Card */}
               <div
@@ -2820,7 +2829,7 @@ export default function App() {
 
       {/* ==================== MODALS ==================== */}
 
-      {/* Goodnotes-style New Notebook Modal */}
+      {/* Documents-grid New Notebook Modal */}
       {showNewNoteModal && (() => {
         const curCover = COVER_TEMPLATES[newCover];
         const curPaperBg = PAPER_BG_COLORS[newBg] || PAPER_BG_COLORS.WHITE;
@@ -3642,6 +3651,46 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* Privacy Policy, OSS Licenses & Trademark Notices Modal */}
+      {showLegalModal && (
+        <div className="modal-backdrop" onClick={() => setShowLegalModal(false)}>
+          <div className="modal-card" style={{ maxWidth: 480, maxHeight: '84vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <h3>プライバシー・OSSライセンス・権利表記</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13, lineHeight: 1.6 }}>
+              <div>
+                <strong>プライバシーポリシー</strong>
+                <p className="muted" style={{ margin: '4px 0 0' }}>
+                  本アプリはブラウザ内ストレージ（IndexedDB）およびユーザー自身が選択したクラウドフォルダのみを使用し、ノート・PDF・手書きデータを開発者サーバーへ一切収集・送信しません。文字認識（OCR）もすべて端末上で完結します。
+                </p>
+              </div>
+              <div>
+                <strong>オープンソースライセンス</strong>
+                <ul className="muted" style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                  <li>Kotlin / Kotlin Multiplatform (Apache 2.0)</li>
+                  <li>React &amp; React DOM (MIT) / Vite (MIT)</li>
+                  <li>Lucide React (ISC)</li>
+                  <li>PDF.js (Apache 2.0) + Adobe CMap Resources (BSD 3-Clause)</li>
+                  <li>pdf-lib (MIT) / JSZip (MIT)</li>
+                  <li>Tesseract.js (Apache 2.0)</li>
+                  <li>Noto Sans JP Font (SIL OFL 1.1)</li>
+                </ul>
+              </div>
+              <div>
+                <strong>商標について</strong>
+                <p className="muted" style={{ margin: '4px 0 0' }}>
+                  Google Drive、OneDrive、iCloud、Dropbox、Android、Safari 等の製品・サービス名は各社の商標または登録商標です。
+                </p>
+              </div>
+            </div>
+            <div className="modal-actions">
+              <button className="btn-primary" onClick={() => setShowLegalModal(false)}>
+                {t('close')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Toolbar when Thumb Mode is ON */}
       {currentNotebook && !isPresentation && preferences.bottomToolbarMode && (

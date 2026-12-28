@@ -32,9 +32,11 @@ android {
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "ENABLE_SELF_UPDATE", "true")
         }
         release {
             isMinifyEnabled = false
+            buildConfigField("boolean", "ENABLE_SELF_UPDATE", "false")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -53,6 +55,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

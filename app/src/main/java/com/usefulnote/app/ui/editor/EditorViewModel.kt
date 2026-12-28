@@ -2663,6 +2663,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun checkForAppUpdate(silentIfUpToDate: Boolean = false) {
+        if (!com.usefulnote.app.BuildConfig.ENABLE_SELF_UPDATE) return
         if (_uiState.value.isCheckingUpdate || _uiState.value.isDownloadingUpdate) return
         val token = _uiState.value.preferences.githubUpdateToken
         viewModelScope.launch {
@@ -2680,6 +2681,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun downloadAndInstallUpdate(onInstallIntent: (com.usefulnote.app.data.InstallIntentResult) -> Unit) {
+        if (!com.usefulnote.app.BuildConfig.ENABLE_SELF_UPDATE) return
         val state = _uiState.value
         val info = state.updateCheckResult ?: return
         if (state.isDownloadingUpdate) return

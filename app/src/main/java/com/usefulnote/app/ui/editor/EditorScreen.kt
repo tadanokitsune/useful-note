@@ -1285,7 +1285,7 @@ fun EditorScreen(
                     }
                 }
 
-                // GoodNotes-style movable floating bar for current pen presets & editable color palette
+                // Movable floating movable floating bar for current pen presets & editable color palette
                 if (!isReadOnlyMode && !isPresentationMode && (state.activeTool == ActiveTool.PEN || state.activeTool == ActiveTool.HIGHLIGHTER)) {
                     val barPenType = if (state.activeTool == ActiveTool.HIGHLIGHTER) {
                         PenType.HIGHLIGHTER

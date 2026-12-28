@@ -721,6 +721,40 @@ private fun AppUpdateSettingsTab(
             }
         }
     }
+
+    HorizontalDivider()
+
+    Text("プライバシー・権利表記・OSSライセンス", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("プライバシーポリシー", style = MaterialTheme.typography.labelLarge)
+            Text(
+                "本アプリは端末内ストレージおよびユーザー自身が選択したクラウドフォルダのみを使用し、ノート・PDF・手書きデータを開発者サーバーへ一切収集・送信しません。文字認識(OCR)もすべて端末上で完結します。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+            Text("オープンソースライセンス", style = MaterialTheme.typography.labelLarge)
+            Text(
+                "• Kotlin / Coroutines / Serialization (Apache 2.0)\n" +
+                    "• AndroidX / Jetpack Compose / Material 3 (Apache 2.0)\n" +
+                    "• Google ML Kit On-Device Text Recognition (Apache 2.0 / Google APIs ToS)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+            Text("商標について", style = MaterialTheme.typography.labelLarge)
+            Text(
+                "Google Drive、OneDrive、iCloud、Dropbox、Android 等の製品・サービス名は各社の商標または登録商標です。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
 
 @Composable

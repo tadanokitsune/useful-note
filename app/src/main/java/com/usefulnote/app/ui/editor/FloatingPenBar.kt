@@ -74,7 +74,7 @@ import com.usefulnote.app.model.StrokeLineStyle
 import kotlin.math.roundToInt
 
 /**
- * GoodNotes-style movable floating bar for the currently active pen:
+ * Movable floating movable floating bar for the currently active pen:
  * - Drag handle (⋮⋮) to position anywhere over the canvas
  * - Horizontal / Vertical orientation toggle
  * - 3 preset slots per pen type (width + optional color + solid/dashed/dotted): 1-tap to switch, tap active or long-press to edit

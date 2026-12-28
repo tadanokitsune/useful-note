@@ -190,7 +190,7 @@ fun HomeScreen(
                     nb.folderName.contains(q, ignoreCase = true) ||
                     contentMatchesByNbId.containsKey(nb.id)
             } else if (selectedFilter == "ALL") {
-                // Root Goodnotes view: folders are cards, root shows unfiled notebooks
+                // Root Unified Documents view: folders are cards, root shows unfiled notebooks
                 nb.folderName.isBlank()
             } else {
                 nb.folderName == selectedFilter
@@ -350,7 +350,7 @@ fun HomeScreen(
                 }
             }
 
-            // Goodnotes-style Documents Title Bar + Date / Name / Type Segmented Control
+            // Documents Title Bar + Date / Name / Type Segmented Control
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -449,7 +449,7 @@ fun HomeScreen(
                 }
             }
 
-            // Unified Goodnotes Grid: + New... card + Folders + Notebooks coexist!
+            // Unified Unified Documents Grid: + New... card + Folders + Notebooks coexist!
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 148.dp),
                 modifier = Modifier.fillMaxSize(),
@@ -460,7 +460,7 @@ fun HomeScreen(
                 // 1. Blue Dashed "+ New..." Card with chooser dropdown
                 item(key = "__new_card__") {
                     Box {
-                        GoodnotesNewCard(
+                        HomeNewItemCard(
                             label = com.usefulnote.app.ui.theme.tr("new_ellipsis"),
                             onClick = { showNewCardMenu = true }
                         )
@@ -500,7 +500,7 @@ fun HomeScreen(
 
                 // 2. Customizable-Color 3D Folder Cards
                 items(visibleFolders, key = { "folder_${it.first}" }) { (fname, count, latestTs) ->
-                    GoodnotesFolderCard(
+                    HomeFolderCard(
                         folderName = fname,
                         itemCount = count,
                         updatedAt = latestTs,
@@ -991,7 +991,7 @@ private fun NotebookCard(
 }
 
 @Composable
-private fun GoodnotesNewCard(
+private fun HomeNewItemCard(
     label: String,
     onClick: () -> Unit
 ) {
@@ -1054,7 +1054,7 @@ private val FOLDER_COLOR_OPTIONS = listOf(
 )
 
 @Composable
-private fun GoodnotesFolderCard(
+private fun HomeFolderCard(
     folderName: String,
     itemCount: Int,
     updatedAt: Long,
