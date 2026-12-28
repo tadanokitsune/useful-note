@@ -1037,7 +1037,8 @@ final class AppStore: ObservableObject {
             return
         }
         var restoredCount = 0
-        for (nbId, nb) in archive.notebooks {
+        for nb in archive.notebooks {
+            let nbId = nb.id
             repository.saveNotebook(nb)
             let prefix = "\(nbId)/"
             for (k, b64) in archive.blobs where k.hasPrefix(prefix) {
