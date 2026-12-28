@@ -583,14 +583,22 @@ export default function App() {
     }
   };
 
-  // Cloud folder bidirectional sync
+  // Cloud folder bidirectional sync (100% Android UsefulNoteSync compatible)
   const handleCloudSync = async () => {
     try {
       const res = await NoteStorage.syncWithCloudFolder();
       setNotebooks(await NoteStorage.listNotebooks());
-      showBanner(`同期完了 (${res.folderName}): ↑${res.uploaded} ↓${res.downloaded} マージ${res.merged}`);
+      setPreferences(await NoteStorage.loadPreferences());
+      const parts: string[] = [];
+      if (res.uploaded > 0) parts.push(`↑${res.uploaded}件アップロード`);
+      if (res.downloaded > 0) parts.push(`↓${res.downloaded}件ダウンロード`);
+      if (res.merged > 0) parts.push(`⇄${res.merged}件自動マージ`);
+      const summary = parts.length > 0 ? parts.join(' / ') : '最新の状態です';
+      showBanner(`同期完了 (${res.folderName}): ${summary}`);
     } catch (err) {
-      showBanner((err as Error).message);
+      if ((err as Error).name !== 'AbortError') {
+        showBanner((err as Error).message);
+      }
     }
   };
 

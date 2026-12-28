@@ -178,64 +178,257 @@ export const NoteStorage = {
   },
 
   /**
-   * Bidirectional sync with any cloud-synced local folder (Google Drive / OneDrive / iCloud Drive)
-   * via Browser File System Access API.
+   * Bidirectional sync 100% compatible with Android CloudSyncManager.kt layout:
+   *   <selected>/UsefulNoteSync/
+   *     manifest.json
+   *     notebooks/<notebookId>/
+   *       notebook.json
+   *       <pdfFileName>.pdf
+   *       assets/<imageFileName>
+   * Also supports selecting `UsefulNoteSync` directly.
    */
-  async syncWithCloudFolder(): Promise<{ uploaded: number; downloaded: number; merged: number; folderName: string }> {
-    const picker = (window as unknown as { showDirectoryPicker?: (opts?: unknown) => Promise<FileSystemDirectoryHandle> })
-      .showDirectoryPicker;
+  async syncWithCloudFolder(): Promise<{
+    uploaded: number;
+    downloaded: number;
+    merged: number;
+    mergedFolders: string[];
+    folderName: string;
+  }> {
+    const picker = (
+      window as unknown as {
+        showDirectoryPicker?: (opts?: unknown) => Promise<FileSystemDirectoryHandle>;
+      }
+    ).showDirectoryPicker;
     if (!picker) {
-      throw new Error('このブラウザはフォルダ直接同期に未対応です（Chrome / Edge / PCブラウザ推奨、その他はバックアップ書き出し/復元をご利用ください）');
+      throw new Error(
+        'このブラウザはフォルダ直接同期に未対応です（PC版 Chrome / Edge を推奨。Safari等はバックアップ書き出し/復元をご利用ください）'
+      );
     }
-    const dirHandle = await picker({ mode: 'readwrite' });
+    const rootHandle = await picker({ mode: 'readwrite' });
+
+    const arrayBufferToDataUrl = (buf: ArrayBuffer, mime: string): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(new Blob([buf], { type: mime }));
+      });
+
+    const dataUrlToBlob = async (dataUrl: string): Promise<Blob> => {
+      const res = await fetch(dataUrl);
+      return res.blob();
+    };
+
+    const guessImageMime = (name: string): string => {
+      const lower = name.toLowerCase();
+      if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+      if (lower.endsWith('.webp')) return 'image/webp';
+      return 'image/png';
+    };
+
+    const hasSubdir = async (dir: FileSystemDirectoryHandle, name: string): Promise<boolean> => {
+      try {
+        await dir.getDirectoryHandle(name, { create: false });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    // Resolve UsefulNoteSync directory whether user picked parent folder or UsefulNoteSync itself
+    const syncDir =
+      rootHandle.name === 'UsefulNoteSync' || (await hasSubdir(rootHandle, 'notebooks'))
+        ? rootHandle
+        : await rootHandle.getDirectoryHandle('UsefulNoteSync', { create: true });
+
+    const notebooksDir = await syncDir.getDirectoryHandle('notebooks', { create: true });
+
+    // 1. Read & merge manifest.json (folder list)
+    const prefs = await this.loadPreferences();
+    let remoteFolders: string[] = [];
+    try {
+      const mfHandle = await syncDir.getFileHandle('manifest.json', { create: false });
+      const mfText = await (await mfHandle.getFile()).text();
+      const mf = JSON.parse(mfText) as { folders?: string[] };
+      if (Array.isArray(mf.folders)) remoteFolders = mf.folders;
+    } catch {
+      // manifest not yet created
+    }
+    const mergedFolders = Array.from(
+      new Set(
+        [...(prefs.customFolders || []), ...remoteFolders]
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+      )
+    ).sort();
+
+    // Helper: download PDFs & assets/ from remote notebook folder into IndexedDB
+    const downloadNotebookAssets = async (nbDirHandle: FileSystemDirectoryHandle) => {
+      for await (const [name, handle] of nbDirHandle as unknown as AsyncIterable<
+        [string, FileSystemHandle]
+      >) {
+        if (handle.kind === 'file' && name.toLowerCase().endsWith('.pdf')) {
+          const existing = await this.getBlob(name);
+          if (!(existing instanceof ArrayBuffer)) {
+            const file = await (handle as FileSystemFileHandle).getFile();
+            await this.saveBlob(name, await file.arrayBuffer());
+          }
+        } else if (handle.kind === 'directory' && name === 'assets') {
+          const assetsDir = handle as FileSystemDirectoryHandle;
+          for await (const [assetName, assetHandle] of assetsDir as unknown as AsyncIterable<
+            [string, FileSystemHandle]
+          >) {
+            if (assetHandle.kind === 'file') {
+              const existing = await this.getBlob(assetName);
+              if (typeof existing !== 'string') {
+                const f = await (assetHandle as FileSystemFileHandle).getFile();
+                const dataUrl = await arrayBufferToDataUrl(
+                  await f.arrayBuffer(),
+                  f.type || guessImageMime(assetName)
+                );
+                await this.saveBlob(assetName, dataUrl);
+              }
+            }
+          }
+        }
+      }
+    };
+
+    // Helper: upload notebook.json, PDFs, and assets/ to remote notebook folder
+    const uploadNotebookDir = async (nbDirHandle: FileSystemDirectoryHandle, nb: Notebook) => {
+      const nbFile = await nbDirHandle.getFileHandle('notebook.json', { create: true });
+      const writable = await nbFile.createWritable();
+      await writable.write(JSON.stringify(nb));
+      await writable.close();
+
+      // Upload referenced PDFs
+      const pdfNames = new Set<string>();
+      const imgNames = new Set<string>();
+      for (const pg of nb.pages) {
+        if (pg.pdfFileName) pdfNames.add(pg.pdfFileName);
+        for (const im of pg.images) {
+          if (im.fileName) imgNames.add(im.fileName);
+        }
+      }
+
+      for (const pdfName of pdfNames) {
+        const blob = await this.getBlob(pdfName);
+        if (blob instanceof ArrayBuffer) {
+          let exists = false;
+          try {
+            const f = await (await nbDirHandle.getFileHandle(pdfName, { create: false })).getFile();
+            if (f.size === blob.byteLength) exists = true;
+          } catch {
+            exists = false;
+          }
+          if (!exists) {
+            const fh = await nbDirHandle.getFileHandle(pdfName, { create: true });
+            const w = await fh.createWritable();
+            await w.write(blob);
+            await w.close();
+          }
+        }
+      }
+
+      if (imgNames.size > 0) {
+        const assetsDir = await nbDirHandle.getDirectoryHandle('assets', { create: true });
+        for (const imgName of imgNames) {
+          const data = await this.getBlob(imgName);
+          if (typeof data === 'string') {
+            let exists = false;
+            try {
+              await assetsDir.getFileHandle(imgName, { create: false });
+              exists = true;
+            } catch {
+              exists = false;
+            }
+            if (!exists) {
+              const imgBlob = await dataUrlToBlob(data);
+              const fh = await assetsDir.getFileHandle(imgName, { create: true });
+              const w = await fh.createWritable();
+              await w.write(imgBlob);
+              await w.close();
+            }
+          }
+        }
+      }
+    };
+
+    // 2. Index local & remote notebooks (UsefulNoteSync/notebooks/<id>/notebook.json)
     const localList = await this.listNotebooks();
     const localMap = new Map(localList.map((n) => [n.id, n]));
+    const remoteDirMap = new Map<string, FileSystemDirectoryHandle>();
+
+    for await (const [name, handle] of notebooksDir as unknown as AsyncIterable<
+      [string, FileSystemHandle]
+    >) {
+      if (handle.kind === 'directory') {
+        remoteDirMap.set(name, handle as FileSystemDirectoryHandle);
+      }
+    }
+
+    const allIds = Array.from(new Set([...localMap.keys(), ...remoteDirMap.keys()]));
     let uploaded = 0;
     let downloaded = 0;
     let merged = 0;
 
-    // 1. Read remote JSON files
-    const remoteIds = new Set<string>();
-    for await (const [name, handle] of (dirHandle as unknown as AsyncIterable<[string, FileSystemHandle]>)) {
-      if (handle.kind === 'file' && name.endsWith('.json') && name.startsWith('notebook_')) {
+    for (const nbId of allIds) {
+      const localNb = localMap.get(nbId);
+      const remoteDir = remoteDirMap.get(nbId);
+      let remoteNb: Notebook | null = null;
+      if (remoteDir) {
         try {
-          const file = await (handle as FileSystemFileHandle).getFile();
-          const remoteNb = JSON.parse(await file.text()) as Notebook;
-          if (!remoteNb.id) continue;
-          remoteIds.add(remoteNb.id);
-          const localNb = localMap.get(remoteNb.id);
-          if (!localNb) {
-            await this.saveNotebook(remoteNb);
-            localMap.set(remoteNb.id, remoteNb);
-            downloaded++;
-          } else if (remoteNb.updatedAt !== localNb.updatedAt) {
-            const combined = this.mergeNotebooksConflictSafe(localNb, remoteNb);
-            await this.saveNotebook(combined);
-            localMap.set(combined.id, combined);
-            const fh = await dirHandle.getFileHandle(name, { create: true });
-            const writable = await fh.createWritable();
-            await writable.write(JSON.stringify(combined, null, 2));
-            await writable.close();
-            merged++;
-          }
+          const nbFile = await remoteDir.getFileHandle('notebook.json', { create: false });
+          const text = await (await nbFile.getFile()).text();
+          remoteNb = JSON.parse(text) as Notebook;
         } catch {
-          // skip unreadable file
+          remoteNb = null;
         }
       }
-    }
 
-    // 2. Upload local-only notebooks
-    for (const nb of localMap.values()) {
-      if (!remoteIds.has(nb.id)) {
-        const fh = await dirHandle.getFileHandle(`notebook_${nb.id}.json`, { create: true });
-        const writable = await fh.createWritable();
-        await writable.write(JSON.stringify(nb, null, 2));
-        await writable.close();
+      if (localNb && remoteNb && remoteDir) {
+        if (Math.abs((localNb.updatedAt || 0) - (remoteNb.updatedAt || 0)) > 1000) {
+          await downloadNotebookAssets(remoteDir);
+          const combined = this.mergeNotebooksConflictSafe(localNb, remoteNb);
+          await idbPut(STORE_NOTEBOOKS, combined);
+          await uploadNotebookDir(remoteDir, combined);
+          merged++;
+        } else {
+          // Ensure any missing binary assets are downloaded locally
+          await downloadNotebookAssets(remoteDir);
+        }
+      } else if (remoteNb && remoteDir && !localNb) {
+        await downloadNotebookAssets(remoteDir);
+        await idbPut(STORE_NOTEBOOKS, remoteNb);
+        downloaded++;
+      } else if (localNb && !remoteNb) {
+        const targetDir = remoteDir ?? (await notebooksDir.getDirectoryHandle(nbId, { create: true }));
+        await uploadNotebookDir(targetDir, localNb);
         uploaded++;
       }
     }
 
-    return { uploaded, downloaded, merged, folderName: dirHandle.name };
+    // 3. Write updated manifest.json & save merged folders to preferences
+    const manifestHandle = await syncDir.getFileHandle('manifest.json', { create: true });
+    const mw = await manifestHandle.createWritable();
+    await mw.write(
+      JSON.stringify({
+        formatVersion: 1,
+        updatedAtEpochMs: Date.now(),
+        folders: mergedFolders,
+      })
+    );
+    await mw.close();
+
+    await this.savePreferences({ ...prefs, customFolders: mergedFolders });
+
+    return {
+      uploaded,
+      downloaded,
+      merged,
+      mergedFolders,
+      folderName: rootHandle.name,
+    };
   },
 
   async exportBackupJson(): Promise<string> {
