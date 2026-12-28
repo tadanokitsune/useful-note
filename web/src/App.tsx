@@ -7,7 +7,6 @@ import {
   Eraser,
   Eye,
   FilePlus2,
-  FileUp,
   FolderSync,
   Grid,
   Hand,
@@ -95,7 +94,8 @@ import {
 } from './types/models';
 import { SharedEngine } from './engine/SharedBridge';
 import { NoteStorage } from './storage/db';
-import { extractPdfTextInRegion, importPdfFile } from './engine/PdfEngine';
+import { extractPdfTextInRegion } from './engine/PdfEngine';
+import { importDocumentFile } from './engine/DocumentImporter';
 import { recognizeCanvasText } from './engine/OcrEngine';
 import {
   captureLassoRegionHiRes,
@@ -561,19 +561,19 @@ export default function App() {
     openNotebook(withCover, 0);
   };
 
-  // Import PDF
+  // Upload PDF / Image / PPTX / DOCX
   const handleImportPdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    showBanner('PDFを読み込んでいます...');
+    showBanner(`${file.name} をアップロードしています...`);
     try {
-      const nb = await importPdfFile(file, selectedFolder === 'ALL' ? '' : selectedFolder);
+      const nb = await importDocumentFile(file, selectedFolder === 'ALL' ? '' : selectedFolder);
       setNotebooks(await NoteStorage.listNotebooks());
       openNotebook(nb, 0);
-      showBanner(`PDF (${nb.pages.length}ページ) を読み込みました`);
+      showBanner(`${nb.title} (${nb.pages.length}P) を読み込みました`);
     } catch (err) {
-      showBanner(`PDF読み込み失敗: ${(err as Error).message}`);
+      showBanner(`アップロード失敗: ${(err as Error).message}`);
     }
   };
 
@@ -1148,7 +1148,13 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <input ref={pdfInputRef} type="file" accept="application/pdf" hidden onChange={handleImportPdf} />
+      <input
+        ref={pdfInputRef}
+        type="file"
+        accept=".pdf,image/*,.pptx,.docx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        hidden
+        onChange={handleImportPdf}
+      />
       <input ref={imgInputRef} type="file" accept="image/*" hidden onChange={handleInsertImage} />
       <input ref={backupInputRef} type="file" accept="application/json" hidden onChange={handleImportBackup} />
 
@@ -1174,7 +1180,7 @@ export default function App() {
                 <Upload size={15} /> {t('restore')}
               </button>
               <button className="btn-secondary" onClick={() => pdfInputRef.current?.click()}>
-                <FileUp size={15} /> {t('import_pdf')}
+                <Upload size={15} /> {t('import_pdf')}
               </button>
               <button className="btn-primary" onClick={() => setShowNewNoteModal(true)}>
                 <FilePlus2 size={15} /> {t('new_note')}
@@ -1346,7 +1352,7 @@ export default function App() {
                         pdfInputRef.current?.click();
                       }}
                     >
-                      <FileUp size={15} color="#7c3aed" />
+                      <Upload size={15} color="#7c3aed" />
                       <span>{t('import_pdf')}</span>
                     </button>
                   </div>

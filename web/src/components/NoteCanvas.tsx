@@ -555,6 +555,13 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
 
   // Re-fit when page changes or fitTrigger increments or zoomLock toggles ON
   useEffect(() => {
+    const st = stateRef.current;
+    if (st.postSnapStroke && !props.page.strokes.some((s) => s.id === st.postSnapStroke!.id)) {
+      st.postSnapStroke = null;
+      st.postSnapKind = '';
+      st.postSnapVertices = [];
+      st.draggingVertexIdx = -1;
+    }
     if (viewRef.current.initializedPageId !== props.page.id) {
       fitPageToView(props.zoomLockEnabled);
     }

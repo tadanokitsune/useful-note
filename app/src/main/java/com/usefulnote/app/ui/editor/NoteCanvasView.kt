@@ -77,6 +77,13 @@ class NoteCanvasView(context: Context) : View(context) {
         set(value) {
             val sizeChanged = field.widthPt != value.widthPt || field.heightPt != value.heightPt
             field = value
+            val ps = postSnapStroke
+            if (ps != null && value.strokes.none { it.id == ps.id }) {
+                postSnapStroke = null
+                postSnapKind = null
+                postSnapVertices = emptyList()
+                draggingPostSnapVertexIdx = -1
+            }
             if (sizeChanged && width > 0 && height > 0) {
                 fitPageToView()
             }

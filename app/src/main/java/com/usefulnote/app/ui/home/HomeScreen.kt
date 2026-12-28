@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.outlined.StarOutline
@@ -224,9 +225,13 @@ fun HomeScreen(
                         onClick = onImportPdfClick,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            androidx.compose.material.icons.Icons.Default.Upload,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(Modifier.width(4.dp))
-                        Text("PDF", style = MaterialTheme.typography.labelMedium)
+                        Text(com.usefulnote.app.ui.theme.tr("import_pdf"), style = MaterialTheme.typography.labelMedium)
                     }
                     IconButton(
                         onClick = {
@@ -489,7 +494,7 @@ fun HomeScreen(
                             }
                             DropdownMenuItem(
                                 text = { Text(com.usefulnote.app.ui.theme.tr("import_pdf")) },
-                                leadingIcon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Default.Upload, contentDescription = null) },
                                 onClick = {
                                     showNewCardMenu = false
                                     onImportPdfClick()

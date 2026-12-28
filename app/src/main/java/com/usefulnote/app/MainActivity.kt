@@ -129,7 +129,14 @@ class MainActivity : ComponentActivity() {
                             viewModel.createNotebook(title, size, ori, tmpl, bg, folder, cover)
                         },
                         onImportPdfClick = {
-                            pdfPickerLauncher.launch(arrayOf("application/pdf"))
+                            pdfPickerLauncher.launch(
+                                arrayOf(
+                                    "application/pdf",
+                                    "image/*",
+                                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                )
+                            )
                         },
                         onRenameNotebook = { id, newTitle ->
                             viewModel.renameNotebook(id, newTitle)

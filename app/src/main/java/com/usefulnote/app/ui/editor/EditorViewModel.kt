@@ -196,15 +196,15 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
 
     fun importPdf(uri: Uri) {
         viewModelScope.launch {
-            showBanner("PDFを読み込んでいます...")
-            val nb = pdfImporter.importPdfAsNotebook(uri)
+            showBanner("ファイルをアップロードしています...")
+            val nb = pdfImporter.importDocumentAsNotebook(uri)
             if (nb != null) {
                 val list = repository.listNotebooks()
                 _uiState.update { it.copy(notebooks = list) }
                 openNotebook(nb)
-                showBanner("PDF (${nb.pages.size}ページ) を読み込みました")
+                showBanner("${nb.title} (${nb.pages.size}ページ) を読み込みました")
             } else {
-                showBanner("PDFの読み込みに失敗しました")
+                showBanner("ファイルのアップロードに失敗しました")
             }
         }
     }
