@@ -334,7 +334,7 @@ object StrokeRenderer {
             canvas.drawRoundRect(rect, 3f, 3f, border)
         } else {
             val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = (0xF5 shl 24) or rgb
+                color = (0xFF shl 24) or rgb
                 style = Paint.Style.FILL
             }
             val stripe = Paint(Paint.ANTI_ALIAS_FLAG).apply {

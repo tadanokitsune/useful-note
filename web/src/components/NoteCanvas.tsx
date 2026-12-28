@@ -60,6 +60,7 @@ interface NoteCanvasProps {
   onHyperlinkTap: (url: string) => void;
   onMaskTapeCreated: (rect: RectBounds) => void;
   onMaskTapeToggle: (id: string) => void;
+  onMaskTapeDelete?: (id: string) => void;
   onZoomTargetMoved: (rect: RectBounds) => void;
   onEyedropperPicked: (argb: number) => void;
   onPdfRegionSelected?: (rect: RectBounds) => void;
@@ -86,6 +87,14 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
   // High-DPI PDF cache for current page
   const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfRenderKeyRef = useRef('');
+
+  // Offscreen cache of static page layer so live drawing runs at O(1) 120fps without re-rendering all strokes/PDF
+  const staticLayerRef = useRef<{ canvas: HTMLCanvasElement; valid: boolean }>({
+    canvas: document.createElement('canvas'),
+    valid: false,
+  });
+  const rafPendingRef = useRef<number | null>(null);
+  const lastSampleTsRef = useRef<number>(0);
 
   // Active gesture & palm rejection state
   const stateRef = useRef({
@@ -218,12 +227,13 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     renderPdfPageHiDpi(p.pdfFileName, p.pdfPageIndex, targetScale).then((bmp) => {
       if (bmp && pdfRenderKeyRef.current === key) {
         pdfCanvasRef.current = bmp;
+        staticLayerRef.current.valid = false;
         redraw();
       }
     });
   }, []);
 
-  const redraw = useCallback(() => {
+  const redraw = useCallback((useStaticCache = false) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -234,6 +244,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
+      staticLayerRef.current.valid = false;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -241,37 +252,62 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     const p = propsRef.current;
     const v = viewRef.current;
     const st = stateRef.current;
+    const cache = staticLayerRef.current;
 
+    if (!useStaticCache || !cache.valid || cache.canvas.width !== targetW || cache.canvas.height !== targetH) {
+      if (cache.canvas.width !== targetW || cache.canvas.height !== targetH) {
+        cache.canvas.width = targetW;
+        cache.canvas.height = targetH;
+      }
+      const bctx = cache.canvas.getContext('2d');
+      if (bctx) {
+        bctx.save();
+        bctx.scale(dpr, dpr);
+
+        // Desk background
+        bctx.fillStyle = p.isDarkTheme ? '#0f172a' : '#e2e8f0';
+        bctx.fillRect(0, 0, rect.width, rect.height);
+
+        // Page transform
+        bctx.save();
+        bctx.translate(v.panX, v.panY);
+        bctx.scale(v.scale, v.scale);
+
+        // Subtle page drop shadow
+        bctx.save();
+        bctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
+        bctx.shadowBlur = 16 / v.scale;
+        bctx.shadowOffsetY = 4 / v.scale;
+        bctx.fillStyle = '#ffffff';
+        bctx.fillRect(0, 0, p.page.widthPt, p.page.heightPt);
+        bctx.restore();
+
+        const highlightSet = p.lassoSelection ? new Set(p.lassoSelection.strokeIds) : undefined;
+        renderPageVector(bctx, p.page, {
+          pdfCanvas: pdfCanvasRef.current,
+          imageMap: p.imageMap,
+          guideStyle: p.writingGuideStyle,
+          includePaperBackground: true,
+          includeMaskTapes: true,
+          highlightStrokeIds: highlightSet,
+        });
+
+        bctx.restore();
+        bctx.restore();
+        cache.valid = true;
+      }
+    }
+
+    // Blit cached static page in O(1)
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(cache.canvas, 0, 0);
+
+    // Draw live overlays on top
     ctx.save();
     ctx.scale(dpr, dpr);
-
-    // Desk background
-    ctx.fillStyle = p.isDarkTheme ? '#0f172a' : '#e2e8f0';
-    ctx.fillRect(0, 0, rect.width, rect.height);
-
-    // Page transform
     ctx.save();
     ctx.translate(v.panX, v.panY);
     ctx.scale(v.scale, v.scale);
-
-    // Subtle page drop shadow
-    ctx.save();
-    ctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
-    ctx.shadowBlur = 16 / v.scale;
-    ctx.shadowOffsetY = 4 / v.scale;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, p.page.widthPt, p.page.heightPt);
-    ctx.restore();
-
-    const highlightSet = p.lassoSelection ? new Set(p.lassoSelection.strokeIds) : undefined;
-    renderPageVector(ctx, p.page, {
-      pdfCanvas: pdfCanvasRef.current,
-      imageMap: p.imageMap,
-      guideStyle: p.writingGuideStyle,
-      includePaperBackground: true,
-      includeMaskTapes: true,
-      highlightStrokeIds: highlightSet,
-    });
 
     // Live active stroke
     if (st.activeStroke) {
@@ -501,13 +537,21 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           ctx.stroke();
         }
         ctx.restore();
-        requestAnimationFrame(redraw);
+        requestAnimationFrame(() => redraw(true));
       }
     }
 
     ctx.restore();
     ctx.restore();
   }, []);
+
+  const scheduleLiveRedraw = useCallback(() => {
+    if (rafPendingRef.current !== null) return;
+    rafPendingRef.current = requestAnimationFrame(() => {
+      rafPendingRef.current = null;
+      redraw(true);
+    });
+  }, [redraw]);
 
   // Re-fit when page changes or fitTrigger increments or zoomLock toggles ON
   useEffect(() => {
@@ -799,19 +843,22 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         st.holdAnchorX = startX;
         st.holdAnchorY = startY;
 
+        const isPrecisionPointer = (isPen || e.pointerType === 'mouse') && p.inputMode !== 'FINGER';
         st.stabSessionId = SharedEngine.startStabilizer(
           p.stabilizationConfig,
           penType,
           width,
-          isPen && p.inputMode !== 'FINGER'
+          isPrecisionPointer
         );
         const pressure = e.pressure > 0 ? e.pressure : 0.5;
+        const downTs = Math.round(performance.now());
+        lastSampleTsRef.current = downTs;
         const pts = SharedEngine.addStabilizerPoint(
           st.stabSessionId,
           startX,
           startY,
           pressure,
-          performance.now()
+          downTs
         );
         st.activeStroke = {
           id: uid(),
@@ -827,7 +874,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           if (st.holdTimer !== null) window.clearTimeout(st.holdTimer);
           st.holdTimer = window.setTimeout(triggerHoldSnap, p.holdToSnapDelayMs || 450);
         }
-        redraw();
+        redraw(true);
       } else if (p.activeTool === 'ERASER') {
         st.isErasing = true;
         st.eraserX = px;
@@ -1130,16 +1177,22 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           return;
         }
 
-        // Feed high-frequency coalesced events (120Hz Apple Pencil / Stylus support!)
+        // Feed high-frequency coalesced events with monotonic performance.now() timestamps
         const nativeEvt = e.nativeEvent as PointerEvent;
         const coalesced = typeof nativeEvt.getCoalescedEvents === 'function' ? nativeEvt.getCoalescedEvents() : [nativeEvt];
         const samples = coalesced.length > 0 ? coalesced : [nativeEvt];
+        const nowMs = Math.round(performance.now());
+        const prevTs = lastSampleTsRef.current || nowMs - 4;
+        const span = Math.max(samples.length, nowMs - prevTs);
         let latestPts = st.activeStroke.points;
-        for (const s of samples) {
+        for (let i = 0; i < samples.length; i++) {
+          const s = samples[i];
           const [sx, sy] = viewToPage(s.clientX - rect.left, s.clientY - rect.top);
           const pr = s.pressure > 0 ? s.pressure : 0.5;
-          latestPts = SharedEngine.addStabilizerPoint(st.stabSessionId, sx, sy, pr, s.timeStamp || performance.now());
+          const sampleTs = Math.round(prevTs + (span * (i + 1)) / samples.length);
+          latestPts = SharedEngine.addStabilizerPoint(st.stabSessionId, sx, sy, pr, sampleTs);
         }
+        lastSampleTsRef.current = Math.max(nowMs, prevTs + samples.length);
         st.activeStroke = { ...st.activeStroke, points: latestPts };
 
         if (p.holdToSnapEnabled) {
@@ -1150,7 +1203,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
             st.holdTimer = window.setTimeout(triggerHoldSnap, p.holdToSnapDelayMs || 450);
           }
         }
-        redraw();
+        scheduleLiveRedraw();
       } else if (st.isPdfSelecting) {
         st.pdfSelEnd = { x: px, y: py };
         redraw();
@@ -1283,6 +1336,14 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         st.isDrawing = false;
         let finalStroke = st.activeStroke;
         if (!finalStroke.isShapeSnapped && st.stabSessionId >= 0) {
+          const canvas = canvasRef.current;
+          if (canvas) {
+            const rect = canvas.getBoundingClientRect();
+            const [upX, upY] = viewToPage(e.clientX - rect.left, e.clientY - rect.top);
+            const upPr = e.pressure > 0 ? e.pressure : 0.5;
+            const upTs = Math.max(Math.round(performance.now()), lastSampleTsRef.current + 1);
+            SharedEngine.addStabilizerPoint(st.stabSessionId, upX, upY, upPr, upTs);
+          }
           const finalPts = SharedEngine.finishStabilizer(st.stabSessionId);
           st.stabSessionId = -1;
           if (finalPts.length > 0) {
@@ -1413,6 +1474,24 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     [ensurePdfRendered, redraw]
   );
 
+  const handleContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const [px, py] = viewToPage(e.clientX - rect.left, e.clientY - rect.top);
+      const p = propsRef.current;
+      const hitTape = [...p.page.maskTapes].reverse().find(
+        (t) => px >= t.x - 4 && px <= t.x + t.width + 4 && py >= t.y - 4 && py <= t.y + t.height + 4
+      );
+      if (hitTape && p.onMaskTapeDelete) {
+        e.preventDefault();
+        p.onMaskTapeDelete(hitTape.id);
+      }
+    },
+    [viewToPage]
+  );
+
   return (
     <canvas
       ref={canvasRef}
@@ -1421,6 +1500,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       onWheel={handleWheel}
+      onContextMenu={handleContextMenu}
       style={{
         width: '100%',
         height: '100%',

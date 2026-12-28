@@ -1816,7 +1816,22 @@ export default function App() {
                   onEraseAt={(x, y, r, mode) => {
                     mutatePage(
                       currentPageIdx,
-                      (pg) => ({ ...pg, strokes: SharedEngine.eraseAt(pg.strokes, x, y, r, mode) }),
+                      (pg) => {
+                        const newStrokes = SharedEngine.eraseAt(pg.strokes, x, y, r, mode);
+                        const newMaskTapes =
+                          mode === 'HIGHLIGHTER_ONLY'
+                            ? pg.maskTapes
+                            : pg.maskTapes.filter(
+                                (mt) =>
+                                  !(
+                                    x >= mt.x - r * 0.5 &&
+                                    x <= mt.x + mt.width + r * 0.5 &&
+                                    y >= mt.y - r * 0.5 &&
+                                    y <= mt.y + mt.height + r * 0.5
+                                  )
+                              );
+                        return { ...pg, strokes: newStrokes, maskTapes: newMaskTapes };
+                      },
                       false
                     );
                   }}
@@ -1898,8 +1913,15 @@ export default function App() {
                   onMaskTapeToggle={(id) => {
                     mutatePage(currentPageIdx, (pg) => ({
                       ...pg,
-                      maskTapes: pg.maskTapes.map((t) => (t.id === id ? { ...t, isRevealed: !t.isRevealed } : t)),
+                      maskTapes: pg.maskTapes.map((mt) => (mt.id === id ? { ...mt, isRevealed: !mt.isRevealed } : mt)),
                     }));
+                  }}
+                  onMaskTapeDelete={(id) => {
+                    mutatePage(currentPageIdx, (pg) => ({
+                      ...pg,
+                      maskTapes: pg.maskTapes.filter((mt) => mt.id !== id),
+                    }));
+                    showBanner(t('delete'));
                   }}
                   onZoomTargetMoved={setZoomTargetRect}
                   onEyedropperPicked={(argb) => {
@@ -1914,6 +1936,33 @@ export default function App() {
                   onTwoFingerUndo={handleUndo}
                   onThreeFingerRedo={handleRedo}
                 />
+
+                {/* Mask Tape Quick Bar (Reveal All / Hide All / Delete All) */}
+                {!isPresentation && !isReadOnly && activeTool === 'TAPE' && currentPage.maskTapes.length > 0 && (
+                  <div className="lasso-bar">
+                    <button
+                      className="btn-secondary small"
+                      onClick={() => {
+                        const allRev = currentPage.maskTapes.every((mt) => mt.isRevealed);
+                        mutatePage(currentPageIdx, (pg) => ({
+                          ...pg,
+                          maskTapes: pg.maskTapes.map((mt) => ({ ...mt, isRevealed: !allRev })),
+                        }));
+                      }}
+                    >
+                      <Eye size={13} /> {currentPage.maskTapes.every((mt) => mt.isRevealed) ? 'すべて隠す' : 'すべて表示'}
+                    </button>
+                    <button
+                      className="btn-danger"
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => {
+                        mutatePage(currentPageIdx, (pg) => ({ ...pg, maskTapes: [] }));
+                      }}
+                    >
+                      <Trash2 size={13} /> {t('delete')} ({currentPage.maskTapes.length})
+                    </button>
+                  </div>
+                )}
 
                 {/* Movable Floating Pen Bar */}
                 {!isPresentation && !isReadOnly && (activeTool === 'PEN' || activeTool === 'HIGHLIGHTER') && (
@@ -2093,7 +2142,22 @@ export default function App() {
                     onEraseAt={(x, y, r, mode) => {
                       mutatePage(
                         secondaryPageIdx,
-                        (pg) => ({ ...pg, strokes: SharedEngine.eraseAt(pg.strokes, x, y, r, mode) }),
+                        (pg) => ({
+                          ...pg,
+                          strokes: SharedEngine.eraseAt(pg.strokes, x, y, r, mode),
+                          maskTapes:
+                            mode === 'HIGHLIGHTER_ONLY'
+                              ? pg.maskTapes
+                              : pg.maskTapes.filter(
+                                  (mt) =>
+                                    !(
+                                      x >= mt.x - r * 0.5 &&
+                                      x <= mt.x + mt.width + r * 0.5 &&
+                                      y >= mt.y - r * 0.5 &&
+                                      y <= mt.y + mt.height + r * 0.5
+                                    )
+                                ),
+                        }),
                         false
                       );
                     }}

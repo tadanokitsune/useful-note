@@ -92,8 +92,8 @@ class StrokeStabilizer(
             x to y
         }
 
-        // Optional string-pulling blend for high/MAX stabilization
-        val blend = (effectiveSmoothing * 0.42f).coerceIn(0f, 0.45f)
+        // Optional light string-pulling blend for high/MAX stabilization (kept tight so line never lags far behind tip)
+        val blend = (effectiveSmoothing * 0.24f).coerceIn(0f, 0.26f)
         val sx = last.x * blend + fx * (1f - blend)
         val sy = last.y * blend + fy * (1f - blend)
 
@@ -122,16 +122,42 @@ class StrokeStabilizer(
     }
 
     /**
-     * Finalizes the stroke on ACTION_UP, applying lift-off flick/hook correction,
-     * corner-preserving smoothing, Catmull-Rom resampling, and calligraphic width shaping.
+     * Finalizes the stroke on ACTION_UP, catching up to the true lift-off coordinate,
+     * applying lift-off flick/hook correction, corner-preserving smoothing,
+     * Catmull-Rom resampling, and calligraphic width shaping.
      */
     fun finishStroke(): List<StrokePoint> {
         val haraiStrength = detectHaraiStrength(rawPoints)
-        if (livePoints.size <= 2) {
-            return applyFinalWidths(livePoints.toList(), haraiStrength = 0f)
+        val working = livePoints.toMutableList()
+
+        // Catch up to the true raw lift-off point so One-Euro / string-pulling lag NEVER shortens the stroke
+        if (working.isNotEmpty() && rawPoints.isNotEmpty()) {
+            val rawEnd = rawPoints.last()
+            val curEnd = working.last()
+            val gap = hypot(rawEnd.x - curEnd.x, rawEnd.y - curEnd.y)
+            if (gap > 0.5f) {
+                val steps = min(6, max(1, (gap / 4.0f).toInt()))
+                for (s in 1..steps) {
+                    val t = s.toFloat() / steps.toFloat()
+                    working.add(
+                        StrokePoint(
+                            x = curEnd.x + (rawEnd.x - curEnd.x) * t,
+                            y = curEnd.y + (rawEnd.y - curEnd.y) * t,
+                            pressure = curEnd.pressure + (rawEnd.pressure - curEnd.pressure) * t,
+                            timestamp = curEnd.timestamp + ((rawEnd.timestamp - curEnd.timestamp) * t).toLong(),
+                            tilt = rawEnd.tilt,
+                            width = curEnd.width
+                        )
+                    )
+                }
+            }
         }
 
-        var pts = livePoints.toList()
+        if (working.size <= 2) {
+            return applyFinalWidths(working, haraiStrength = 0f)
+        }
+
+        var pts: List<StrokePoint> = working
 
         // 1. Lift-off flick & hook overshoot correction (はね・抜き異常補正)
         if (config.tailFlickCorrection && config.tailFlickStrength > 0.05f && !isStylusInput) {
@@ -205,13 +231,13 @@ class StrokeStabilizer(
     }
 
     private fun oneEuroFilter(x: Float, y: Float, timestampMs: Long): Pair<Float, Float> {
-        val dtSec = max(0.002f, (timestampMs - prevTimeMs) / 1000f)
+        val dtSec = ((timestampMs - prevTimeMs) / 1000f).coerceIn(0.004f, 0.1f)
         prevTimeMs = timestampMs
 
         val dx = (x - prevFilteredX) / dtSec
         val dy = (y - prevFilteredY) / dtSec
 
-        val dCutoff = 1.0f
+        val dCutoff = 1.2f
         val alphaD = smoothingFactor(dtSec, dCutoff)
         val edx = exponentialSmooth(alphaD, dx, prevDx)
         val edy = exponentialSmooth(alphaD, dy, prevDy)
@@ -219,9 +245,9 @@ class StrokeStabilizer(
         prevDy = edy
 
         val speed = hypot(edx, edy)
-        // Lower minCutoff & beta = stronger jitter suppression even when finger wobbles rapidly
-        val minCutoff = (3.4f - effectiveJitter * 3.05f).coerceIn(0.32f, 4.0f)
-        val beta = (0.028f - effectiveJitter * 0.025f).coerceIn(0.0025f, 0.035f)
+        // Responsive One-Euro filter: suppresses stationary tremor while tracking fast strokes closely
+        val minCutoff = (4.2f - effectiveJitter * 2.8f).coerceIn(1.1f, 4.5f)
+        val beta = (0.048f - effectiveJitter * 0.026f).coerceIn(0.015f, 0.055f)
         val cutoff = minCutoff + beta * speed
         val alpha = smoothingFactor(dtSec, cutoff)
 

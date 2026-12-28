@@ -119,9 +119,9 @@ export const ZoomWritingBox: React.FC<ZoomWritingBoxProps> = (props) => {
       props.stabilizationConfig,
       penType,
       width,
-      e.pointerType === 'pen' && props.inputMode !== 'FINGER'
+      (e.pointerType === 'pen' || e.pointerType === 'mouse') && props.inputMode !== 'FINGER'
     );
-    const pts = SharedEngine.addStabilizerPoint(stabId, px, py, e.pressure || 0.5, performance.now());
+    const pts = SharedEngine.addStabilizerPoint(stabId, px, py, e.pressure || 0.5, Math.round(performance.now()));
     drawRef.current = {
       isDrawing: true,
       isErasing: false,
@@ -146,18 +146,20 @@ export const ZoomWritingBox: React.FC<ZoomWritingBoxProps> = (props) => {
       return;
     }
     if (!drawRef.current.isDrawing || !drawRef.current.activeStroke) return;
-    const pts = SharedEngine.addStabilizerPoint(drawRef.current.stabId, px, py, e.pressure || 0.5, performance.now());
+    const pts = SharedEngine.addStabilizerPoint(drawRef.current.stabId, px, py, e.pressure || 0.5, Math.round(performance.now()));
     drawRef.current.activeStroke = { ...drawRef.current.activeStroke, points: pts };
     redraw();
   };
 
-  const onUp = () => {
+  const onUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (drawRef.current.isErasing) {
       drawRef.current.isErasing = false;
       props.onEraseFinished();
       return;
     }
     if (drawRef.current.isDrawing && drawRef.current.activeStroke) {
+      const [px, py] = toPagePt(e);
+      SharedEngine.addStabilizerPoint(drawRef.current.stabId, px, py, e.pressure || 0.5, Math.round(performance.now()));
       const finalPts = SharedEngine.finishStabilizer(drawRef.current.stabId);
       const st = { ...drawRef.current.activeStroke, points: finalPts.length > 0 ? finalPts : drawRef.current.activeStroke.points };
       drawRef.current = { isDrawing: false, isErasing: false, stabId: -1, activeStroke: null };

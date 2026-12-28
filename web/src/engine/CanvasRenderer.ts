@@ -463,15 +463,25 @@ function drawTextBox(ctx: CanvasRenderingContext2D, tb: TextBoxItem): void {
 function drawMaskTape(ctx: CanvasRenderingContext2D, tape: MaskTapeItem): void {
   ctx.save();
   if (tape.isRevealed) {
-    ctx.strokeStyle = 'rgba(234, 88, 12, 0.75)';
+    ctx.fillStyle = tape.colorArgb ? argbToRgba(tape.colorArgb, 0.14) : 'rgba(249, 115, 22, 0.14)';
+    ctx.beginPath();
+    ctx.roundRect(tape.x, tape.y, tape.width, tape.height, 4);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(234, 88, 12, 0.8)';
     ctx.lineWidth = 1.2;
     ctx.setLineDash([4, 3]);
     ctx.strokeRect(tape.x, tape.y, tape.width, tape.height);
   } else {
-    ctx.fillStyle = tape.colorArgb ? argbToRgba(tape.colorArgb, 0.94) : 'rgba(249, 115, 22, 0.94)';
+    // 100% opaque solid fill so underlying PDF/handwriting never bleeds through
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1.0;
+    ctx.fillStyle = tape.colorArgb ? argbToRgba(tape.colorArgb, 1.0) : '#f97316';
     ctx.beginPath();
     ctx.roundRect(tape.x, tape.y, tape.width, tape.height, 4);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(154, 52, 18, 0.35)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
   }
   ctx.restore();
 }
