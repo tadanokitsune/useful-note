@@ -214,6 +214,21 @@ struct EditorView: View {
                         .zIndex(25)
                     }
 
+                    // Apple Pencil Pro Squeeze Mini Palette at Pencil location!
+                    if store.isSqueezePaletteVisible && !store.isPresentation {
+                        GeometryReader { geo in
+                            let pw: CGFloat = 250
+                            let ph: CGFloat = 136
+                            let cx = min(max(pw * 0.5 + 12, store.squeezePalettePos.x), max(pw * 0.5 + 12, geo.size.width - pw * 0.5 - 12))
+                            let cy = min(max(ph * 0.5 + 12, store.squeezePalettePos.y), max(ph * 0.5 + 12, geo.size.height - ph * 0.5 - 12))
+                            ApplePencilSqueezePaletteView(store: store)
+                                .frame(width: pw)
+                                .position(x: cx, y: cy)
+                                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                        }
+                        .zIndex(28)
+                    }
+
                     // Presentation Mode Exit Pill
                     if store.isPresentation {
                         VStack {
@@ -1458,4 +1473,125 @@ private struct DictionaryLookupSheet: UIViewControllerRepresentable {
         UIReferenceLibraryViewController(term: term)
     }
     func updateUIViewController(_ vc: UIReferenceLibraryViewController, context: Context) {}
+}
+
+/// Compact Apple Pencil Pro Squeeze floating tool & color mini-palette shown right at the Pencil's location.
+private struct ApplePencilSqueezePaletteView: View {
+    @ObservedObject var store: AppStore
+
+    private var activePenType: PenType {
+        store.activeTool == .HIGHLIGHTER ? .HIGHLIGHTER : store.penSettings.penType
+    }
+
+    private var paletteColors: [Int32] {
+        Array(store.preferences.barConfig(for: activePenType).paletteColors.prefix(6))
+    }
+
+    private var activeColorArgb: Int32 {
+        store.activeTool == .HIGHLIGHTER ? store.highlighterSettings.colorArgb : store.penSettings.colorArgb
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            // Row 1: Core Tools
+            HStack(spacing: 8) {
+                squeezeToolBtn(tool: .PEN, icon: "pencil.tip")
+                squeezeToolBtn(tool: .HIGHLIGHTER, icon: "highlighter")
+                squeezeToolBtn(tool: .ERASER, icon: "eraser")
+                squeezeToolBtn(tool: .LASSO, icon: "lasso")
+                squeezeToolBtn(tool: .TEXT, icon: "textformat")
+                Button {
+                    store.isRulerVisible.toggle()
+                    store.isSqueezePaletteVisible = false
+                } label: {
+                    Image(systemName: "ruler")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: 32, height: 32)
+                        .background(store.isRulerVisible ? Color.accentColor : Color(.secondarySystemBackground))
+                        .foregroundStyle(store.isRulerVisible ? Color.white : Color.primary)
+                        .clipShape(Circle())
+                }
+            }
+
+            // Row 2: Quick Colors
+            HStack(spacing: 10) {
+                ForEach(paletteColors, id: \.self) { argb in
+                    let isSel = argb == activeColorArgb
+                    Button {
+                        if store.activeTool == .HIGHLIGHTER {
+                            store.highlighterSettings.colorArgb = argb
+                        } else {
+                            store.penSettings.colorArgb = argb
+                            store.activeTool = .PEN
+                        }
+                        store.isSqueezePaletteVisible = false
+                    } label: {
+                        Circle()
+                            .fill(argb.swiftUIColor)
+                            .frame(width: 24, height: 24)
+                            .overlay(
+                                Circle()
+                                    .stroke(isSel ? Color.primary : Color.gray.opacity(0.3), lineWidth: isSel ? 2.5 : 1)
+                                    .padding(isSel ? -2 : 0)
+                            )
+                    }
+                }
+            }
+
+            // Row 3: Undo / Redo / Close
+            HStack(spacing: 16) {
+                Button {
+                    store.undo()
+                } label: {
+                    Label("戻す", systemImage: "arrow.uturn.backward")
+                        .font(.caption.bold())
+                }
+                .disabled(!store.canUndo)
+
+                Button {
+                    store.redo()
+                } label: {
+                    Label("進む", systemImage: "arrow.uturn.forward")
+                        .font(.caption.bold())
+                }
+                .disabled(!store.canRedo)
+
+                Spacer()
+
+                Button {
+                    store.isSqueezePaletteVisible = false
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 4)
+        }
+        .padding(12)
+        .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.24), radius: 16, y: 6)
+    }
+
+    private func squeezeToolBtn(tool: ActiveTool, icon: String) -> some View {
+        let isSel = store.activeTool == tool
+        return Button {
+            if tool == .ERASER && store.activeTool != .ERASER {
+                store.prevToolBeforeEraser = store.activeTool
+            }
+            store.activeTool = tool
+            store.isSqueezePaletteVisible = false
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 32, height: 32)
+                .background(isSel ? Color.accentColor : Color(.secondarySystemBackground))
+                .foregroundStyle(isSel ? Color.white : Color.primary)
+                .clipShape(Circle())
+        }
+    }
 }

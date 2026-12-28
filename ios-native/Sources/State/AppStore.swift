@@ -59,6 +59,8 @@ final class AppStore: ObservableObject {
     @Published var croppingImageItem: PastedImage? = nil
     @Published var pdfTextSelection: PdfGestureSelection? = nil
     @Published var dictionaryLookupWord: String? = nil
+    @Published var isSqueezePaletteVisible: Bool = false
+    @Published var squeezePalettePos: CGPoint = CGPoint(x: 260, y: 260)
     @Published var ocrConvertedText: String = ""
     @Published var showOcrConvertSheet: Bool = false
 
@@ -853,6 +855,15 @@ final class AppStore: ObservableObject {
     func resetToolOrder() {
         updatePreferences { $0.toolOrder = ActiveTool.allCases }
         showBanner("ツールの順番を初期状態に戻しました")
+    }
+
+    func toggleSqueezePalette(at viewPoint: CGPoint) {
+        if isSqueezePaletteVisible {
+            isSqueezePaletteVisible = false
+        } else {
+            squeezePalettePos = viewPoint
+            isSqueezePaletteVisible = true
+        }
     }
 
     func handleApplePencilDoubleTap() {

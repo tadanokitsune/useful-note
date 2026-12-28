@@ -104,10 +104,22 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         rot.delegate = self
         addGestureRecognizer(rot)
 
-        // Apple Pencil 2 / Pro double-tap interaction
+        // Apple Pencil hover tracking (for Apple Pencil Pro Squeeze palette position)
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(handlePencilHover(_:)))
+        addGestureRecognizer(hover)
+
+        // Apple Pencil 2 / Pro double-tap & squeeze interaction
         let pencilInteraction = UIPencilInteraction()
         pencilInteraction.delegate = self
         addInteraction(pencilInteraction)
+    }
+
+    private var lastHoverViewPoint: CGPoint?
+
+    @objc private func handlePencilHover(_ g: UIHoverGestureRecognizer) {
+        if g.state == .began || g.state == .changed {
+            lastHoverViewPoint = g.location(in: self)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -119,6 +131,16 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
         Task { @MainActor [weak self] in
             self?.store?.handleApplePencilDoubleTap()
+        }
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        guard squeeze.phase == .ended else { return }
+        let loc = squeeze.hoverPose?.location ?? lastHoverViewPoint ?? CGPoint(x: bounds.midX, y: bounds.midY)
+        Task { @MainActor [weak self] in
+            self?.store?.toggleSqueezePalette(at: loc)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
     }
 
@@ -237,6 +259,9 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let store = store, let page = activePage, let touch = touches.first else { return }
+        if store.isSqueezePaletteVisible {
+            store.isSqueezePaletteVisible = false
+        }
 
         // Multi-touch -> yield to pinch/pan gestures
         if (event?.allTouches?.count ?? 1) >= 2 {

@@ -244,8 +244,40 @@ enum PageRenderer {
             return
         }
 
-        // Uniform-width fast path for dashed/dotted/highlighter/ballpoint/snapped shapes
-        if stroke.lineStyle != .SOLID || stroke.penType == .HIGHLIGHTER || stroke.penType == .BALLPOINT || stroke.isShape || stroke.isStraightLine {
+        // Pinhole-free, overlap-free Highlighter rendering using a CG transparency layer:
+        // Drawing each short segment with opaque round caps inside a transparency layer guarantees
+        // zero self-intersection pinholes AND uniform translucency with multiply blend.
+        if stroke.penType == .HIGHLIGHTER {
+            ctx.setBlendMode(.multiply)
+            ctx.setAlpha(alpha)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.setStrokeColor(baseColor.cgColor)
+            ctx.setFillColor(baseColor.cgColor)
+            ctx.setLineWidth(CGFloat(stroke.baseWidth))
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            if stroke.points.count == 1 {
+                let p = stroke.points[0]
+                let r = max(1.0, stroke.baseWidth * 0.5)
+                ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+            } else {
+                // Draw each segment individually as a convex capsule (guaranteed 0 pinholes)
+                for i in 1..<stroke.points.count {
+                    let p0 = stroke.points[i - 1]
+                    let p1 = stroke.points[i]
+                    ctx.move(to: CGPoint(x: p0.x, y: p0.y))
+                    ctx.addLine(to: CGPoint(x: p1.x, y: p1.y))
+                    ctx.strokePath()
+                }
+            }
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+            return
+        }
+
+        // Uniform-width fast path for dashed/dotted/ballpoint/snapped shapes
+        if stroke.lineStyle != .SOLID || stroke.penType == .BALLPOINT || stroke.isShape || stroke.isStraightLine {
             ctx.setLineWidth(CGFloat(stroke.baseWidth))
             ctx.move(to: CGPoint(x: stroke.points[0].x, y: stroke.points[0].y))
             for i in 1..<stroke.points.count {
