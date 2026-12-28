@@ -156,6 +156,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     init {
         viewModelScope.launch {
             val prefs = repository.loadPreferences()
+            textRecognizer.currentLanguage = prefs.appLanguage
             val list = repository.listNotebooks()
             val loadedStickers = repository.loadStickers()
             _uiState.update { it.copy(notebooks = list, preferences = prefs, stickers = loadedStickers) }
@@ -1001,6 +1002,13 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
                 penStabilizations = updatedMap
             )
         )
+    }
+
+    fun setAppLanguage(lang: com.usefulnote.app.model.AppLanguage) {
+        val prefs = _uiState.value.preferences
+        textRecognizer.currentLanguage = lang
+        updatePreferences(prefs.copy(appLanguage = lang))
+        showBanner("言語 / OCR設定: ${lang.nativeLabel}")
     }
 
     fun setZoomLockEnabled(enabled: Boolean) {

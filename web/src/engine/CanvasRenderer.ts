@@ -427,7 +427,7 @@ function drawTextBox(ctx: CanvasRenderingContext2D, tb: TextBoxItem): void {
   ctx.save();
   const hasLink = Boolean(tb.linkUrl && tb.linkUrl.trim());
   ctx.fillStyle = hasLink ? '#2563eb' : argbToRgba(tb.colorArgb, 1);
-  ctx.font = `${tb.fontSizePt}px "Noto Sans JP", "Hiragino Sans", -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.font = `${tb.fontSizePt}px "Noto Sans JP", "Hiragino Sans", "Yu Gothic", "Meiryo", "Noto Sans SC", "Noto Sans TC", "Noto Sans KR", "PingFang SC", "Apple SD Gothic Neo", -apple-system, BlinkMacSystemFont, sans-serif`;
   ctx.textBaseline = 'top';
 
   if (tb.isVertical) {

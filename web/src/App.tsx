@@ -85,7 +85,7 @@ import {
 import { SharedEngine } from './engine/SharedBridge';
 import { NoteStorage } from './storage/db';
 import { extractPdfTextInRegion, importPdfFile } from './engine/PdfEngine';
-import { recognizeCanvasTextJaEn } from './engine/OcrEngine';
+import { recognizeCanvasText } from './engine/OcrEngine';
 import {
   captureLassoRegionHiRes,
   exportPagesAsPdf,
@@ -901,7 +901,7 @@ export default function App() {
     if (!b) return;
     try {
       const dataUrl = await captureLassoRegionHiRes(currentPage, b, imageMap, true);
-      const text = await recognizeCanvasTextJaEn(dataUrl, showBanner);
+      const text = await recognizeCanvasText(dataUrl, preferences.appLanguage || 'SYSTEM', showBanner);
       if (!text) {
         showBanner('文字を認識できませんでした');
         return;
@@ -916,7 +916,7 @@ export default function App() {
     if (!currentPage) return;
     try {
       const hiRes = await renderPageToHiResCanvas(currentPage, imageMap, true, 2.0);
-      const text = await recognizeCanvasTextJaEn(hiRes, showBanner);
+      const text = await recognizeCanvasText(hiRes, preferences.appLanguage || 'SYSTEM', showBanner);
       if (text) {
         mutatePage(
           currentPageIdx,

@@ -145,7 +145,21 @@ enum class StylusButtonAction(val labelJa: String) {
 }
 
 @Serializable
+enum class AppLanguage(val code: String, val nativeLabel: String, val tesseractLang: String) {
+    SYSTEM("system", "システム設定 / Auto", "jpn+eng"),
+    JA("ja", "日本語", "jpn+eng"),
+    EN("en", "English", "eng"),
+    ZH_CN("zh-CN", "简体中文", "chi_sim+eng"),
+    ZH_TW("zh-TW", "繁體中文", "chi_tra+eng"),
+    KO("ko", "한국어", "kor+eng"),
+    ES("es", "Español", "spa+eng"),
+    FR("fr", "Français", "fra+eng"),
+    DE("de", "Deutsch", "deu+eng")
+}
+
+@Serializable
 data class AppPreferences(
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val inputMode: InputMode = InputMode.AUTO,
     val fingerRole: FingerRole = FingerRole.SCROLL_ONLY,
     val zoomLockEnabled: Boolean = false,

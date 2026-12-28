@@ -7,11 +7,14 @@ import android.graphics.Canvas
 import android.graphics.Color
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.usefulnote.app.engine.LassoEngine
 import com.usefulnote.app.engine.LassoSelection
 import com.usefulnote.app.engine.StrokeRenderer
 import com.usefulnote.app.engine.captureSelectionBitmap
+import com.usefulnote.app.model.AppLanguage
 import com.usefulnote.app.model.PageData
 import com.usefulnote.app.model.PaperTemplate
 import kotlinx.coroutines.Dispatchers
@@ -23,22 +26,35 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * On-device offline OCR engine powered by ML Kit Japanese + Latin Text Recognition.
- *
- * Recognizes both embedded PDF text (rendered at high DPI) and handwritten Japanese/English notes,
- * supporting full-page indexing for search as well as Lasso region Handwriting-to-Text conversion.
+ * On-device offline multilingual OCR engine powered by ML Kit
+ * (Japanese, Chinese Simplified/Traditional, Korean, English & European Latin scripts).
  */
 class TextRecognitionManager(
     @Suppress("UNUSED_PARAMETER") private val context: Context
 ) {
-    private val recognizer by lazy {
+    @Volatile
+    var currentLanguage: AppLanguage = AppLanguage.SYSTEM
+
+    private val jpRecognizer by lazy {
         TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+    }
+    private val zhRecognizer by lazy {
+        TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+    }
+    private val koRecognizer by lazy {
+        TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+    }
+
+    private fun activeRecognizer() = when (currentLanguage) {
+        AppLanguage.ZH_CN, AppLanguage.ZH_TW -> zhRecognizer
+        AppLanguage.KO -> koRecognizer
+        else -> jpRecognizer
     }
 
     suspend fun recognizeBitmap(bitmap: Bitmap): String = withContext(Dispatchers.Default) {
         suspendCancellableCoroutine { cont ->
             val inputImage = InputImage.fromBitmap(bitmap, 0)
-            recognizer.process(inputImage)
+            activeRecognizer().process(inputImage)
                 .addOnSuccessListener { visionText ->
                     if (cont.isActive) {
                         cont.resume(visionText.text.trim())
@@ -223,6 +239,8 @@ class TextRecognitionManager(
     }
 
     fun close() {
-        runCatching { recognizer.close() }
+        runCatching { jpRecognizer.close() }
+        runCatching { zhRecognizer.close() }
+        runCatching { koRecognizer.close() }
     }
 }

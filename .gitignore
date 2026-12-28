@@ -15,4 +15,5 @@
 /shared/build
 /web/node_modules
 /web/dist
+/web/public/pdfjs
 /kotlin-js-store

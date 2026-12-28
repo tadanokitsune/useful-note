@@ -175,7 +175,19 @@ export interface HighlighterSettings {
   straightLineMode: boolean;
 }
 
+export type AppLanguage =
+  | 'SYSTEM'
+  | 'JA'
+  | 'EN'
+  | 'ZH_CN'
+  | 'ZH_TW'
+  | 'KO'
+  | 'ES'
+  | 'FR'
+  | 'DE';
+
 export interface AppPreferences {
+  appLanguage?: AppLanguage;
   inputMode: InputMode;
   fingerRole: FingerRole;
   zoomLockEnabled: boolean;

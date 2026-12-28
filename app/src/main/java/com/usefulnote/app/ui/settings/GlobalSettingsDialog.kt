@@ -94,6 +94,7 @@ fun GlobalSettingsDialog(
     updateCheckResult: com.usefulnote.app.data.UpdateCheckResult? = null,
     initialTab: Int = 0,
     onDismiss: () -> Unit,
+    onSelectAppLanguage: (com.usefulnote.app.model.AppLanguage) -> Unit = {},
     onToggleDarkMode: () -> Unit,
     onToggleBottomToolbar: () -> Unit,
     onSelectInputMode: (InputMode) -> Unit,
@@ -161,6 +162,7 @@ fun GlobalSettingsDialog(
                     when (selectedTab) {
                         0 -> GeneralSettingsTab(
                             preferences = preferences,
+                            onSelectAppLanguage = onSelectAppLanguage,
                             onToggleDarkMode = onToggleDarkMode,
                             onToggleBottomToolbar = onToggleBottomToolbar,
                             onSelectInputMode = onSelectInputMode,
@@ -208,6 +210,7 @@ fun GlobalSettingsDialog(
 @Composable
 private fun GeneralSettingsTab(
     preferences: AppPreferences,
+    onSelectAppLanguage: (com.usefulnote.app.model.AppLanguage) -> Unit = {},
     onToggleDarkMode: () -> Unit,
     onToggleBottomToolbar: () -> Unit,
     onSelectInputMode: (InputMode) -> Unit,
@@ -216,6 +219,23 @@ private fun GeneralSettingsTab(
     onChangeHoldToSnapDelay: (Long) -> Unit,
     onUpdateDefaultPaper: (PaperSize, PaperTemplate, PaperBackgroundColor) -> Unit
 ) {
+    // Language & OCR
+    Text("言語・OCR設定 / Language", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        com.usefulnote.app.model.AppLanguage.entries.forEach { lang ->
+            FilterChip(
+                selected = preferences.appLanguage == lang,
+                onClick = { onSelectAppLanguage(lang) },
+                label = { Text(lang.nativeLabel) }
+            )
+        }
+    }
+
+    HorizontalDivider()
+
     // Appearance & Layout
     Text("表示・レイアウト", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
     SettingSwitchRow(

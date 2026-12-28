@@ -426,6 +426,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
+              <div className="form-row">
+                <label>表示・OCR 言語 / Language</label>
+                <div className="chip-row">
+                  {(
+                    [
+                      ['SYSTEM', '自動 / Auto'],
+                      ['JA', '日本語'],
+                      ['EN', 'English'],
+                      ['ZH_CN', '简体中文'],
+                      ['ZH_TW', '繁體中文'],
+                      ['KO', '한국어'],
+                      ['ES', 'Español'],
+                      ['FR', 'Français'],
+                      ['DE', 'Deutsch'],
+                    ] as const
+                  ).map(([code, label]) => (
+                    <button
+                      key={code}
+                      className={`chip ${(preferences.appLanguage || 'SYSTEM') === code ? 'active' : ''}`}
+                      onClick={() => onUpdatePreferences({ appLanguage: code })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <label className="switch-row">
                 <span>
                   <strong>ダークモード</strong>

@@ -11,6 +11,16 @@ type PdfDoc = pdfjsLib.PDFDocumentProxy;
 const docCache = new Map<string, Promise<PdfDoc>>();
 const pageBitmapCache = new Map<string, HTMLCanvasElement>();
 
+function pdfDocParams(data: ArrayBuffer) {
+  return {
+    data,
+    cMapUrl: './pdfjs/cmaps/',
+    cMapPacked: true,
+    standardFontDataUrl: './pdfjs/standard_fonts/',
+    useSystemFonts: true,
+  };
+}
+
 async function loadPdfDocument(pdfFileName: string): Promise<PdfDoc | null> {
   if (docCache.has(pdfFileName)) {
     return docCache.get(pdfFileName)!;
@@ -18,7 +28,7 @@ async function loadPdfDocument(pdfFileName: string): Promise<PdfDoc | null> {
   const blob = await NoteStorage.getBlob(pdfFileName);
   if (!(blob instanceof ArrayBuffer)) return null;
   const copy = blob.slice(0);
-  const promise = pdfjsLib.getDocument({ data: copy }).promise;
+  const promise = pdfjsLib.getDocument(pdfDocParams(copy)).promise;
   docCache.set(pdfFileName, promise);
   return promise;
 }
@@ -32,7 +42,7 @@ export async function importPdfFile(file: File, folderName = ''): Promise<Notebo
   const pdfFileName = `pdf_${uid()}.pdf`;
   await NoteStorage.saveBlob(pdfFileName, buf);
 
-  const doc = await pdfjsLib.getDocument({ data: buf.slice(0) }).promise;
+  const doc = await pdfjsLib.getDocument(pdfDocParams(buf.slice(0))).promise;
   docCache.set(pdfFileName, Promise.resolve(doc));
 
   const pages: PageData[] = [];

@@ -377,6 +377,7 @@ class MainActivity : ComponentActivity() {
                         updateCheckResult = state.updateCheckResult,
                         initialTab = globalSettingsTab,
                         onDismiss = { showGlobalSettings = false },
+                        onSelectAppLanguage = { viewModel.setAppLanguage(it) },
                         onToggleDarkMode = { viewModel.toggleDarkMode() },
                         onToggleBottomToolbar = { viewModel.toggleBottomToolbarMode() },
                         onSelectInputMode = { viewModel.setInputMode(it) },
