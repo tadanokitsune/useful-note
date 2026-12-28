@@ -5,6 +5,8 @@ struct SettingsSheet: View {
     let onPickCloudFolder: () -> Void
     var onPickCloudSyncFile: () -> Void = {}
     var onCreateCloudSyncFile: () -> Void = {}
+    var onExportBackup: () -> Void = {}
+    var onRestoreBackup: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -145,6 +147,20 @@ struct SettingsSheet: View {
                     Text("※iPadOS の仕様上、Google Drive / OneDrive はフォルダ選択ができないため、Google Drive / OneDrive 同期時は上の「同期ファイル（UfulNoteSync.json）」をご利用ください。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+
+                // 3b. Manual Backup (Export / Restore)
+                Section("手動バックアップ（全ノート・PDF・画像）") {
+                    Button {
+                        onExportBackup()
+                    } label: {
+                        Label("バックアップファイルを保存 (.json)", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        onRestoreBackup()
+                    } label: {
+                        Label("バックアップファイルから復元 (.json)", systemImage: "arrow.counterclockwise")
+                    }
                 }
 
                 // 4. In-App Update (Sideload builds only; automatically hidden in AppStore builds)

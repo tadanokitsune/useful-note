@@ -9,6 +9,12 @@ struct OpenNotebookTab: Identifiable, Equatable {
     var pageIndex: Int
 }
 
+struct PdfGestureSelection: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+    let rectPt: RectBounds
+}
+
 @MainActor
 final class AppStore: ObservableObject {
     let repository = NotebookRepository.shared
@@ -50,6 +56,9 @@ final class AppStore: ObservableObject {
 
     @Published var selection: LassoSelection = LassoSelection()
     @Published var editingTextBox: TextBoxItem? = nil
+    @Published var croppingImageItem: PastedImage? = nil
+    @Published var pdfTextSelection: PdfGestureSelection? = nil
+    @Published var dictionaryLookupWord: String? = nil
     @Published var ocrConvertedText: String = ""
     @Published var showOcrConvertSheet: Bool = false
 
@@ -856,6 +865,203 @@ final class AppStore: ObservableObject {
             isRecognizingText = false
             showBanner("全ノート一括OCR完了（\(updatedCount)冊を更新）")
         }
+    }
+
+    // MARK: - Image Cropping
+
+    func applyImageCrop(imageId: String, left: Double, top: Double, right: Double, bottom: Double) {
+        let cl = max(0.0, min(0.92, left))
+        let ct = max(0.0, min(0.92, top))
+        let cr = max(cl + 0.05, min(1.0, right))
+        let cb = max(ct + 0.05, min(1.0, bottom))
+        mutateCurrentPage(pushUndo: true) { p in
+            if let idx = p.images.firstIndex(where: { $0.id == imageId }) {
+                let oldSpanX = max(0.05, p.images[idx].cropRight - p.images[idx].cropLeft)
+                let oldSpanY = max(0.05, p.images[idx].cropBottom - p.images[idx].cropTop)
+                let newSpanX = cr - cl
+                let newSpanY = cb - ct
+                p.images[idx].cropLeft = cl
+                p.images[idx].cropTop = ct
+                p.images[idx].cropRight = cr
+                p.images[idx].cropBottom = cb
+                p.images[idx].width = max(24, p.images[idx].width * (newSpanX / oldSpanX))
+                p.images[idx].height = max(24, p.images[idx].height * (newSpanY / oldSpanY))
+            }
+        }
+        croppingImageItem = nil
+        showBanner("画像をトリミングしました")
+    }
+
+    // MARK: - Smart Paste (Auto-Link Selected Text / Fetch URL Title Card / Paste Image)
+
+    func smartPasteFromClipboard() {
+        guard let page = currentPage else { return }
+        if let img = UIPasteboard.general.image {
+            pasteImageToCurrentPage(img)
+            return
+        }
+        guard let rawText = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawText.isEmpty else {
+            showBanner("クリップボードに貼り付け可能な内容がありません")
+            return
+        }
+
+        let isUrl = rawText.lowercased().hasPrefix("http://") || rawText.lowercased().hasPrefix("https://")
+        if isUrl {
+            // If a TextBox is currently selected with Lasso, turn it into a hyperlink without overwriting its text!
+            if selection.textBoxIds.count == 1, let tbId = selection.textBoxIds.first {
+                mutateCurrentPage(pushUndo: true) { p in
+                    if let idx = p.textBoxes.firstIndex(where: { $0.id == tbId }) {
+                        p.textBoxes[idx].linkUrl = rawText
+                    }
+                }
+                showBanner("選択中のテキストをハイパーリンク化しました")
+                return
+            }
+            // Standalone URL -> fetch page title asynchronously and insert a Link Card!
+            showBanner("リンク先のタイトルを取得中...")
+            let fallbackHost = URL(string: rawText)?.host ?? rawText
+            let cx = page.widthPt * 0.2
+            let cy = page.heightPt * 0.3
+            Task {
+                let title = await fetchWebPageTitle(urlString: rawText) ?? fallbackHost
+                let cardText = "🔗 \(title)\n\(fallbackHost)"
+                let tb = TextBoxItem(
+                    text: cardText,
+                    x: cx,
+                    y: cy,
+                    width: min(320, max(180, page.widthPt * 0.55)),
+                    height: 54,
+                    fontSizePt: 14,
+                    colorArgb: .argb(0xFF1D4ED8),
+                    isBold: true,
+                    linkUrl: rawText
+                )
+                mutateCurrentPage(pushUndo: true) { $0.textBoxes.append(tb) }
+                showBanner("リンクカードを貼り付けました")
+            }
+            return
+        }
+
+        // Plain text paste
+        let tb = TextBoxItem(
+            text: rawText,
+            x: page.widthPt * 0.2,
+            y: page.heightPt * 0.3,
+            width: min(340, max(160, page.widthPt * 0.6)),
+            height: 60,
+            fontSizePt: 16,
+            colorArgb: penSettings.colorArgb
+        )
+        mutateCurrentPage(pushUndo: true) { $0.textBoxes.append(tb) }
+        showBanner("テキストを貼り付けました")
+    }
+
+    private func fetchWebPageTitle(urlString: String) async -> String? {
+        guard let url = URL(string: urlString) else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 4.5
+        req.setValue("Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let html = String(data: data.prefix(65536), encoding: .utf8) ?? String(data: data.prefix(65536), encoding: .shiftJIS) else {
+            return nil
+        }
+        guard let startRange = html.range(of: "<title", options: .caseInsensitive),
+              let gtRange = html.range(of: ">", range: startRange.upperBound..<html.endIndex),
+              let endRange = html.range(of: "</title>", options: .caseInsensitive, range: gtRange.upperBound..<html.endIndex) else {
+            return nil
+        }
+        let raw = String(html[gtRange.upperBound..<endRange.lowerBound])
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? nil : String(raw.prefix(64))
+    }
+
+    // MARK: - PDF Text Gesture Annotation (Highlight / Underline / Copy / Dictionary)
+
+    func applyPdfGestureHighlight(colorArgb: Int32 = .argb(0xFFFFF026)) {
+        guard let sel = pdfTextSelection else { return }
+        let r = sel.rectPt
+        let midY = (r.top + r.bottom) * 0.5
+        let h = max(10.0, min(28.0, r.height * 1.05))
+        let pts = [
+            StrokePoint(x: r.left, y: midY, pressure: 0.5, width: h),
+            StrokePoint(x: r.right, y: midY, pressure: 0.5, width: h)
+        ]
+        let st = Stroke(
+            penType: .HIGHLIGHTER,
+            colorArgb: colorArgb,
+            baseWidth: h,
+            alpha: 0.45,
+            points: pts,
+            isStraightLine: true
+        )
+        mutateCurrentPage(pushUndo: true) { $0.strokes.append(st) }
+        pdfTextSelection = nil
+        showBanner("PDFテキストをハイライトしました")
+    }
+
+    func applyPdfGestureUnderline(colorArgb: Int32 = .argb(0xFFEF4444)) {
+        guard let sel = pdfTextSelection else { return }
+        let r = sel.rectPt
+        let y = r.bottom + 1.5
+        let pts = [
+            StrokePoint(x: r.left, y: y, pressure: 0.5, width: 2.0),
+            StrokePoint(x: r.right, y: y, pressure: 0.5, width: 2.0)
+        ]
+        let st = Stroke(
+            penType: .BALLPOINT,
+            colorArgb: colorArgb,
+            baseWidth: 2.0,
+            alpha: 1.0,
+            points: pts,
+            isStraightLine: true
+        )
+        mutateCurrentPage(pushUndo: true) { $0.strokes.append(st) }
+        pdfTextSelection = nil
+        showBanner("PDFテキストに下線を引きました")
+    }
+
+    // MARK: - Manual Backup Restore (PortableSyncArchive JSON)
+
+    func restoreManualBackup(from url: URL) {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url),
+              let archive = try? JSONDecoder().decode(PortableSyncArchive.self, from: data) else {
+            showBanner("バックアップファイルの読み込みに失敗しました")
+            return
+        }
+        var restoredCount = 0
+        for (nbId, nb) in archive.notebooks {
+            repository.saveNotebook(nb)
+            let prefix = "\(nbId)/"
+            for (k, b64) in archive.blobs where k.hasPrefix(prefix) {
+                let rel = String(k.dropFirst(prefix.count))
+                if let bin = Data(base64Encoded: b64) {
+                    let dest: URL
+                    if rel.hasPrefix("assets/") {
+                        dest = repository.assetsDir(nbId).appendingPathComponent(String(rel.dropFirst("assets/".count)))
+                    } else {
+                        dest = repository.notebookDir(nbId).appendingPathComponent(rel)
+                    }
+                    try? bin.write(to: dest)
+                }
+            }
+            restoredCount += 1
+        }
+        if !archive.folders.isEmpty {
+            updatePreferences { prefs in
+                let merged = Set(prefs.customFolders + archive.folders).sorted()
+                prefs.customFolders = merged
+            }
+        }
+        notebooks = repository.listNotebooks()
+        showBanner("バックアップから \(restoredCount) 冊のノートを復元しました")
     }
 
     // MARK: - Cloud Sync

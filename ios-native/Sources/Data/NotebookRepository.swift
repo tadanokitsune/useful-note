@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import PDFKit
+import Compression
 
 final class NotebookRepository {
     static let shared = NotebookRepository()
@@ -195,7 +196,240 @@ final class NotebookRepository {
             return nb
         }
 
+        if ext == "docx" || ext == "pptx" {
+            let destName = "source.pdf"
+            let destUrl = notebookDir(nbId).appendingPathComponent(destName)
+            guard let pdfData = renderOfficeDocumentToPdf(url: url, ext: ext) else { return nil }
+            do {
+                try pdfData.write(to: destUrl)
+            } catch {
+                return nil
+            }
+            guard let doc = PDFDocument(url: destUrl), doc.pageCount > 0 else { return nil }
+            pdfCache["\(nbId)/\(destName)"] = doc
+            var pages: [PageData] = []
+            for i in 0..<doc.pageCount {
+                guard let p = doc.page(at: i) else { continue }
+                let box = p.bounds(for: .mediaBox)
+                pages.append(PageData(
+                    widthPt: Double(box.width),
+                    heightPt: Double(box.height),
+                    template: .BLANK,
+                    backgroundColor: .WHITE,
+                    pdfFileName: destName,
+                    pdfPageIndex: i,
+                    recognizedText: p.string ?? ""
+                ))
+            }
+            let nb = Notebook(
+                id: nbId,
+                title: baseTitle.isEmpty ? (ext == "pptx" ? "スライドノート" : "ドキュメントノート") : baseTitle,
+                defaultPaperSize: .A4,
+                defaultOrientation: ext == "pptx" ? .LANDSCAPE : .PORTRAIT,
+                defaultTemplate: .BLANK,
+                defaultBackgroundColor: .WHITE,
+                isPdfNotebook: true,
+                folderName: folderName,
+                pages: pages
+            )
+            saveNotebook(nb)
+            return nb
+        }
+
         return nil
+    }
+
+    // MARK: - Native DOCX / PPTX (OOXML ZIP) -> Vector PDF Renderer
+
+    private func renderOfficeDocumentToPdf(url: URL, ext: String) -> Data? {
+        guard let zipData = try? Data(contentsOf: url) else { return nil }
+        let entries = extractZipEntries(from: zipData)
+        guard !entries.isEmpty else { return nil }
+
+        if ext == "pptx" {
+            let slideKeys = entries.keys
+                .filter { $0.hasPrefix("ppt/slides/slide") && $0.hasSuffix(".xml") }
+                .sorted { a, b in
+                    let na = Int(a.replacingOccurrences(of: "ppt/slides/slide", with: "").replacingOccurrences(of: ".xml", with: "")) ?? 0
+                    let nb = Int(b.replacingOccurrences(of: "ppt/slides/slide", with: "").replacingOccurrences(of: ".xml", with: "")) ?? 0
+                    return na < nb
+                }
+            guard !slideKeys.isEmpty else { return nil }
+            let pageRect = CGRect(x: 0, y: 0, width: 842, height: 595)
+            let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
+            return renderer.pdfData { ctx in
+                for (idx, key) in slideKeys.enumerated() {
+                    ctx.beginPage()
+                    UIColor.white.setFill()
+                    UIRectFill(pageRect)
+                    let xmlStr = String(data: entries[key] ?? Data(), encoding: .utf8) ?? ""
+                    let paragraphs = extractXmlTextParagraphs(xml: xmlStr, tag: "a:p", textTag: "a:t")
+                    let headerAttrs: [NSAttributedString.Key: Any] = [
+                        .font: UIFont.boldSystemFont(ofSize: 11),
+                        .foregroundColor: UIColor.secondaryLabel
+                    ]
+                    "Slide \(idx + 1)".draw(at: CGPoint(x: 42, y: 24), withAttributes: headerAttrs)
+                    var curY: CGFloat = 56
+                    for (pIdx, para) in paragraphs.enumerated() {
+                        let isTitle = pIdx == 0
+                        let font = isTitle ? UIFont.boldSystemFont(ofSize: 22) : UIFont.systemFont(ofSize: 15)
+                        let attrs: [NSAttributedString.Key: Any] = [
+                            .font: font,
+                            .foregroundColor: UIColor.label
+                        ]
+                        let drawRect = CGRect(x: 48, y: curY, width: pageRect.width - 96, height: pageRect.height - curY - 32)
+                        let measured = (para as NSString).boundingRect(
+                            with: CGSize(width: drawRect.width, height: .greatestFiniteMagnitude),
+                            options: [.usesLineFragmentOrigin, .usesFontLeading],
+                            attributes: attrs,
+                            context: nil
+                        )
+                        if curY + measured.height > pageRect.height - 28 { break }
+                        (para as NSString).draw(in: CGRect(x: 48, y: curY, width: drawRect.width, height: measured.height + 4), withAttributes: attrs)
+                        curY += measured.height + (isTitle ? 18 : 10)
+                    }
+                }
+            }
+        } else {
+            // DOCX
+            guard let docData = entries["word/document.xml"],
+                  let xmlStr = String(data: docData, encoding: .utf8) else { return nil }
+            let paragraphs = extractXmlTextParagraphs(xml: xmlStr, tag: "w:p", textTag: "w:t")
+            let pageRect = CGRect(x: 0, y: 0, width: 595, height: 842)
+            let marginX: CGFloat = 46
+            let marginY: CGFloat = 48
+            let contentW = pageRect.width - marginX * 2
+            let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
+            return renderer.pdfData { ctx in
+                ctx.beginPage()
+                UIColor.white.setFill()
+                UIRectFill(pageRect)
+                var curY = marginY
+                let bodyAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: 12.5),
+                    .foregroundColor: UIColor.black
+                ]
+                for para in paragraphs {
+                    if para.isEmpty {
+                        curY += 10
+                        continue
+                    }
+                    let measured = (para as NSString).boundingRect(
+                        with: CGSize(width: contentW, height: .greatestFiniteMagnitude),
+                        options: [.usesLineFragmentOrigin, .usesFontLeading],
+                        attributes: bodyAttrs,
+                        context: nil
+                    )
+                    if curY + measured.height > pageRect.height - marginY {
+                        ctx.beginPage()
+                        UIColor.white.setFill()
+                        UIRectFill(pageRect)
+                        curY = marginY
+                    }
+                    (para as NSString).draw(in: CGRect(x: marginX, y: curY, width: contentW, height: measured.height + 4), withAttributes: bodyAttrs)
+                    curY += measured.height + 8
+                }
+            }
+        }
+    }
+
+    private func extractXmlTextParagraphs(xml: String, tag: String, textTag: String) -> [String] {
+        var result: [String] = []
+        let paraParts = xml.components(separatedBy: "</\(tag)>")
+        for part in paraParts {
+            var line = ""
+            var searchStart = part.startIndex
+            while let openRange = part.range(of: "<\(textTag)", range: searchStart..<part.endIndex),
+                  let gtRange = part.range(of: ">", range: openRange.upperBound..<part.endIndex),
+                  let closeRange = part.range(of: "</\(textTag)>", range: gtRange.upperBound..<part.endIndex) {
+                let token = String(part[gtRange.upperBound..<closeRange.lowerBound])
+                line += token
+                searchStart = closeRange.upperBound
+            }
+            let decoded = line
+                .replacingOccurrences(of: "&amp;", with: "&")
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&apos;", with: "'")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !decoded.isEmpty {
+                result.append(decoded)
+            }
+        }
+        return result
+    }
+
+    /// Minimal native ZIP reader (Central Directory + Store/Deflate via Apple Compression framework).
+    private func extractZipEntries(from data: Data) -> [String: Data] {
+        var out: [String: Data] = [:]
+        let bytes = [UInt8](data)
+        let count = bytes.count
+        guard count >= 22 else { return out }
+
+        func u16(_ offset: Int) -> Int {
+            Int(bytes[offset]) | (Int(bytes[offset + 1]) << 8)
+        }
+        func u32(_ offset: Int) -> Int {
+            Int(bytes[offset]) | (Int(bytes[offset + 1]) << 8) | (Int(bytes[offset + 2]) << 16) | (Int(bytes[offset + 3]) << 24)
+        }
+
+        // Locate End of Central Directory (PK\x05\x06)
+        var eocdOffset = -1
+        let searchMin = max(0, count - 65557)
+        var i = count - 22
+        while i >= searchMin {
+            if bytes[i] == 0x50 && bytes[i + 1] == 0x4B && bytes[i + 2] == 0x05 && bytes[i + 3] == 0x06 {
+                eocdOffset = i
+                break
+            }
+            i -= 1
+        }
+        guard eocdOffset >= 0 else { return out }
+
+        let cdOffset = u32(eocdOffset + 16)
+        let cdCount = u16(eocdOffset + 10)
+        var pos = cdOffset
+        for _ in 0..<cdCount {
+            guard pos + 46 <= count,
+                  bytes[pos] == 0x50 && bytes[pos + 1] == 0x4B && bytes[pos + 2] == 0x01 && bytes[pos + 3] == 0x02 else {
+                break
+            }
+            let method = u16(pos + 10)
+            let compSize = u32(pos + 20)
+            let uncompSize = u32(pos + 24)
+            let nameLen = u16(pos + 28)
+            let extraLen = u16(pos + 30)
+            let commentLen = u16(pos + 32)
+            let localHeaderOffset = u32(pos + 42)
+            let nameStart = pos + 46
+            guard nameStart + nameLen <= count else { break }
+            let name = String(bytes: bytes[nameStart..<(nameStart + nameLen)], encoding: .utf8) ?? ""
+            pos = nameStart + nameLen + extraLen + commentLen
+
+            if !(name == "word/document.xml" || (name.hasPrefix("ppt/slides/slide") && name.hasSuffix(".xml"))) {
+                continue
+            }
+            guard localHeaderOffset + 30 <= count else { continue }
+            let lhNameLen = u16(localHeaderOffset + 26)
+            let lhExtraLen = u16(localHeaderOffset + 28)
+            let dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen
+            guard dataStart + compSize <= count else { continue }
+
+            if method == 0 {
+                out[name] = Data(bytes[dataStart..<(dataStart + compSize)])
+            } else if method == 8 && uncompSize > 0 && uncompSize < 50_000_000 {
+                var dst = [UInt8](repeating: 0, count: uncompSize)
+                let decodedSize = bytes.withUnsafeBufferPointer { srcBuf -> Int in
+                    guard let base = srcBuf.baseAddress else { return 0 }
+                    return compression_decode_buffer(&dst, uncompSize, base.advanced(by: dataStart), compSize, nil, COMPRESSION_ZLIB)
+                }
+                if decodedSize > 0 {
+                    out[name] = Data(dst.prefix(decodedSize))
+                }
+            }
+        }
+        return out
     }
 
     // MARK: - Export PDF & High-Res PNG

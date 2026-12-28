@@ -803,6 +803,37 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     @MainActor
     private func trySnapActiveStroke() {
         guard let store = store, var st = activeStroke, let page = activePage else { return }
+
+        // Pen-mode PDF Text Gesture Annotation: if holding still on a PDF page over text -> select PDF text!
+        if page.pdfFileName != nil,
+           st.bounds.width < 12 && st.bounds.height < 12,
+           let nb = store.currentNotebook,
+           let pdfPage = store.repository.loadPdfPage(notebookId: nb.id, page: page),
+           let first = st.points.first {
+            let mediaBox = pdfPage.bounds(for: .mediaBox)
+            let pdfPt = CGPoint(
+                x: mediaBox.origin.x + CGFloat(first.x / max(1, page.widthPt)) * mediaBox.width,
+                y: mediaBox.origin.y + (1.0 - CGFloat(first.y / max(1, page.heightPt))) * mediaBox.height
+            )
+            if let pdfSel = pdfPage.selectionForWord(at: pdfPt) ?? pdfPage.selectionForLine(at: pdfPt),
+               let text = pdfSel.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty {
+                let selBounds = pdfSel.bounds(for: pdfPage)
+                let leftPt = Double((selBounds.minX - mediaBox.origin.x) / max(1, mediaBox.width)) * page.widthPt
+                let rightPt = Double((selBounds.maxX - mediaBox.origin.x) / max(1, mediaBox.width)) * page.widthPt
+                let topPt = (1.0 - Double((selBounds.maxY - mediaBox.origin.y) / max(1, mediaBox.height))) * page.heightPt
+                let bottomPt = (1.0 - Double((selBounds.minY - mediaBox.origin.y) / max(1, mediaBox.height))) * page.heightPt
+                cancelActiveStroke()
+                store.pdfTextSelection = PdfGestureSelection(
+                    text: text,
+                    rectPt: RectBounds(left: leftPt, top: topPt, right: rightPt, bottom: bottomPt)
+                )
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                setNeedsDisplay()
+                return
+            }
+        }
+
         guard var rec = ShapeRecognizer.recognize(points: st.points, existingStrokes: page.strokes) else { return }
         if rec.kind == .line, rec.vertices.count >= 2 {
             let (snappedStart, snappedEnd) = LassoEngine.snapStraightLineEndpoints(

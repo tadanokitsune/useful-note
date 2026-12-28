@@ -157,6 +157,45 @@ struct EditorView: View {
                         .zIndex(18)
                     }
 
+                    // Pen-mode PDF Text Gesture Annotation Bar (Highlight / Underline / Copy / Dictionary)
+                    if let pdfSel = store.pdfTextSelection, !store.isPresentation {
+                        VStack {
+                            Spacer()
+                            HStack(spacing: 10) {
+                                Text(pdfSel.text)
+                                    .font(.caption.bold())
+                                    .lineLimit(1)
+                                    .frame(maxWidth: 110)
+                                Divider().frame(height: 16)
+                                Button {
+                                    store.applyPdfGestureHighlight()
+                                } label: { Label("ハイライト", systemImage: "highlighter") }
+                                Button {
+                                    store.applyPdfGestureUnderline()
+                                } label: { Label("下線", systemImage: "underline") }
+                                Button {
+                                    UIPasteboard.general.string = pdfSel.text
+                                    store.pdfTextSelection = nil
+                                    store.showBanner("テキストをコピーしました")
+                                } label: { Label("コピー", systemImage: "doc.on.doc") }
+                                Button {
+                                    store.dictionaryLookupWord = pdfSel.text
+                                    store.pdfTextSelection = nil
+                                } label: { Label("辞書", systemImage: "book") }
+                                Button { store.pdfTextSelection = nil } label: { Image(systemName: "xmark") }
+                            }
+                            .font(.caption.bold())
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(.ultraThinMaterial)
+                            .clipShape(Capsule())
+                            .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                            .padding(.bottom, store.isZoomBoxOpen ? 240 : 18)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .zIndex(19)
+                    }
+
                     // Movable & Resizable Zoom Writing Box
                     if store.isZoomBoxOpen && !store.isReadOnly && !store.isPresentation {
                         VStack {
@@ -242,6 +281,17 @@ struct EditorView: View {
         }
         .sheet(isPresented: $showPageTemplateSheet) {
             PageTemplateChangeSheet(store: store)
+        }
+        .sheet(item: $store.croppingImageItem) { imgItem in
+            ImageCropSheet(store: store, item: imgItem)
+        }
+        .sheet(isPresented: Binding(
+            get: { store.dictionaryLookupWord != nil },
+            set: { if !$0 { store.dictionaryLookupWord = nil } }
+        )) {
+            if let word = store.dictionaryLookupWord {
+                DictionaryLookupSheet(term: word)
+            }
         }
         .alert("マイステッカーとして保存", isPresented: $showSaveStickerAlert) {
             TextField("ステッカー名", text: $stickerNameInput)
@@ -496,6 +546,18 @@ struct EditorView: View {
                     showPhotoPicker = true
                 } label: {
                     Image(systemName: "photo.badge.plus")
+                        .font(.system(size: 15, weight: .semibold))
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .background(Color(.secondarySystemBackground))
+                        .foregroundStyle(Color.primary)
+                        .clipShape(Capsule())
+                }
+
+                // Smart Paste Tool (Auto-Link / URL Card / Image / Text)
+                Button {
+                    store.smartPasteFromClipboard()
+                } label: {
+                    Image(systemName: "doc.on.clipboard")
                         .font(.system(size: 15, weight: .semibold))
                         .padding(.horizontal, 9).padding(.vertical, 7)
                         .background(Color(.secondarySystemBackground))
@@ -767,6 +829,15 @@ struct EditorView: View {
                     Button {
                         store.recognizeLassoToText()
                     } label: { Label("文字変換", systemImage: "text.viewfinder") }
+
+                    if store.selection.imageIds.count == 1,
+                       let imgId = store.selection.imageIds.first,
+                       let page = store.currentPage,
+                       let imgItem = page.images.first(where: { $0.id == imgId }) {
+                        Button {
+                            store.croppingImageItem = imgItem
+                        } label: { Label("トリミング", systemImage: "crop") }
+                    }
 
                     if !store.selection.strokeIds.isEmpty {
                         Button {
@@ -1224,4 +1295,106 @@ private struct ShareActivityView: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+
+private struct ImageCropSheet: View {
+    @ObservedObject var store: AppStore
+    let item: PastedImage
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var cropLeft: Double = 0
+    @State private var cropTop: Double = 0
+    @State private var cropRight: Double = 1
+    @State private var cropBottom: Double = 1
+
+    private var sourceImage: UIImage? {
+        guard let nb = store.currentNotebook else { return nil }
+        return store.repository.loadImage(notebookId: nb.id, fileName: item.fileName)
+    }
+
+    var body: some View {
+        NavigationView {
+            VStack(spacing: 16) {
+                if let img = sourceImage {
+                    GeometryReader { geo in
+                        let aspect = img.size.width / max(1, img.size.height)
+                        let fitW = min(geo.size.width, geo.size.height * aspect)
+                        let fitH = fitW / max(0.01, aspect)
+                        ZStack(alignment: .topLeading) {
+                            Image(uiImage: img)
+                                .resizable()
+                                .frame(width: fitW, height: fitH)
+                            // Dim outside crop area & draw blue crop border
+                            Rectangle()
+                                .stroke(Color.accentColor, lineWidth: 2.5)
+                                .background(Color.accentColor.opacity(0.08))
+                                .frame(
+                                    width: max(8, CGFloat(cropRight - cropLeft) * fitW),
+                                    height: max(8, CGFloat(cropBottom - cropTop) * fitH)
+                                )
+                                .offset(x: CGFloat(cropLeft) * fitW, y: CGFloat(cropTop) * fitH)
+                        }
+                        .frame(width: fitW, height: fitH)
+                        .position(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
+                    }
+                    .frame(height: 260)
+                    .background(Color(.secondarySystemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+
+                VStack(spacing: 10) {
+                    HStack {
+                        Text("左 \(Int(cropLeft * 100))%").font(.caption).frame(width: 62, alignment: .leading)
+                        Slider(value: $cropLeft, in: 0...max(0.05, cropRight - 0.1))
+                    }
+                    HStack {
+                        Text("右 \(Int(cropRight * 100))%").font(.caption).frame(width: 62, alignment: .leading)
+                        Slider(value: $cropRight, in: min(0.95, cropLeft + 0.1)...1.0)
+                    }
+                    HStack {
+                        Text("上 \(Int(cropTop * 100))%").font(.caption).frame(width: 62, alignment: .leading)
+                        Slider(value: $cropTop, in: 0...max(0.05, cropBottom - 0.1))
+                    }
+                    HStack {
+                        Text("下 \(Int(cropBottom * 100))%").font(.caption).frame(width: 62, alignment: .leading)
+                        Slider(value: $cropBottom, in: min(0.95, cropTop + 0.1)...1.0)
+                    }
+                }
+                .padding(.horizontal)
+
+                Button("トリミングをリセット") {
+                    cropLeft = 0; cropTop = 0; cropRight = 1; cropBottom = 1
+                }
+                .font(.caption.bold())
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("画像のトリミング")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                cropLeft = item.cropLeft
+                cropTop = item.cropTop
+                cropRight = item.cropRight
+                cropBottom = item.cropBottom
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("適用") {
+                        store.applyImageCrop(imageId: item.id, left: cropLeft, top: cropTop, right: cropRight, bottom: cropBottom)
+                        dismiss()
+                    }
+                    .font(.body.bold())
+                }
+            }
+        }
+    }
+}
+
+private struct DictionaryLookupSheet: UIViewControllerRepresentable {
+    let term: String
+    func makeUIViewController(context: Context) -> UIReferenceLibraryViewController {
+        UIReferenceLibraryViewController(term: term)
+    }
+    func updateUIViewController(_ vc: UIReferenceLibraryViewController, context: Context) {}
 }
