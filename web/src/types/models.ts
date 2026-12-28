@@ -226,6 +226,7 @@ export interface AppPreferences {
   toolOrder: ActiveTool[];
   customFolders: string[];
   folderColors?: Record<string, number>;
+  deletedNotebookIds?: Record<string, number>;
   defaultPaperSize: PaperSize;
   defaultPaperTemplate: PaperTemplate;
   defaultPaperBg: PaperBackgroundColor;

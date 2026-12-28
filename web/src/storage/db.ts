@@ -85,6 +85,14 @@ export const NoteStorage = {
 
   async deleteNotebook(id: string): Promise<void> {
     await idbDelete(STORE_NOTEBOOKS, id);
+    const prefs = await this.loadPreferences();
+    await this.savePreferences({
+      ...prefs,
+      deletedNotebookIds: {
+        ...(prefs.deletedNotebookIds || {}),
+        [id]: Date.now(),
+      },
+    });
   },
 
   async saveBlob(key: string, data: ArrayBuffer | string): Promise<void> {
@@ -191,6 +199,7 @@ export const NoteStorage = {
     uploaded: number;
     downloaded: number;
     merged: number;
+    deleted: number;
     mergedFolders: string[];
     folderName: string;
   }> {
@@ -243,14 +252,21 @@ export const NoteStorage = {
 
     const notebooksDir = await syncDir.getDirectoryHandle('notebooks', { create: true });
 
-    // 1. Read & merge manifest.json (folder list)
+    // 1. Read & merge manifest.json (folder list + deletion tombstones)
     const prefs = await this.loadPreferences();
     let remoteFolders: string[] = [];
+    let remoteDeletedNotebooks: Record<string, number> = {};
     try {
       const mfHandle = await syncDir.getFileHandle('manifest.json', { create: false });
       const mfText = await (await mfHandle.getFile()).text();
-      const mf = JSON.parse(mfText) as { folders?: string[] };
+      const mf = JSON.parse(mfText) as {
+        folders?: string[];
+        deletedNotebooks?: Record<string, number>;
+      };
       if (Array.isArray(mf.folders)) remoteFolders = mf.folders;
+      if (mf.deletedNotebooks && typeof mf.deletedNotebooks === 'object') {
+        remoteDeletedNotebooks = mf.deletedNotebooks;
+      }
     } catch {
       // manifest not yet created
     }
@@ -261,6 +277,19 @@ export const NoteStorage = {
           .filter((s) => s.length > 0)
       )
     ).sort();
+
+    const retentionCutoffMs = Date.now() - 180 * 24 * 60 * 60 * 1000;
+    const mergedDeletedNotebooks: Record<string, number> = {};
+    for (const [id, ts] of Object.entries(prefs.deletedNotebookIds || {})) {
+      if (typeof ts === 'number' && ts > retentionCutoffMs) {
+        mergedDeletedNotebooks[id] = Math.max(mergedDeletedNotebooks[id] || 0, ts);
+      }
+    }
+    for (const [id, ts] of Object.entries(remoteDeletedNotebooks)) {
+      if (typeof ts === 'number' && ts > retentionCutoffMs) {
+        mergedDeletedNotebooks[id] = Math.max(mergedDeletedNotebooks[id] || 0, ts);
+      }
+    }
 
     // Helper: download PDFs & assets/ from remote notebook folder into IndexedDB
     const downloadNotebookAssets = async (nbDirHandle: FileSystemDirectoryHandle) => {
@@ -367,10 +396,13 @@ export const NoteStorage = {
       }
     }
 
-    const allIds = Array.from(new Set([...localMap.keys(), ...remoteDirMap.keys()]));
+    const allIds = Array.from(
+      new Set([...localMap.keys(), ...remoteDirMap.keys(), ...Object.keys(mergedDeletedNotebooks)])
+    );
     let uploaded = 0;
     let downloaded = 0;
     let merged = 0;
+    let deleted = 0;
 
     for (const nbId of allIds) {
       const localNb = localMap.get(nbId);
@@ -383,6 +415,32 @@ export const NoteStorage = {
           remoteNb = JSON.parse(text) as Notebook;
         } catch {
           remoteNb = null;
+        }
+      }
+
+      // 2a. Tombstone reconciliation: propagate notebook deletions bidirectionally
+      const deletedAt = mergedDeletedNotebooks[nbId] || 0;
+      if (deletedAt > 0) {
+        const localNewer = !!localNb && (localNb.updatedAt || 0) > deletedAt + 1000;
+        const remoteNewer = !!remoteNb && (remoteNb.updatedAt || 0) > deletedAt + 1000;
+        if (!localNewer && !remoteNewer) {
+          let didDelete = false;
+          if (localNb) {
+            await idbDelete(STORE_NOTEBOOKS, nbId);
+            didDelete = true;
+          }
+          if (remoteDir) {
+            try {
+              await notebooksDir.removeEntry(nbId, { recursive: true });
+              didDelete = true;
+            } catch {
+              // Ignore if already removed by another device
+            }
+          }
+          if (didDelete) deleted++;
+          continue;
+        } else {
+          delete mergedDeletedNotebooks[nbId];
         }
       }
 
@@ -408,7 +466,7 @@ export const NoteStorage = {
       }
     }
 
-    // 3. Write updated manifest.json & save merged folders to preferences
+    // 3. Write updated manifest.json & save merged folders + deletion tombstones to preferences
     const manifestHandle = await syncDir.getFileHandle('manifest.json', { create: true });
     const mw = await manifestHandle.createWritable();
     await mw.write(
@@ -416,16 +474,22 @@ export const NoteStorage = {
         formatVersion: 1,
         updatedAtEpochMs: Date.now(),
         folders: mergedFolders,
+        deletedNotebooks: mergedDeletedNotebooks,
       })
     );
     await mw.close();
 
-    await this.savePreferences({ ...prefs, customFolders: mergedFolders });
+    await this.savePreferences({
+      ...prefs,
+      customFolders: mergedFolders,
+      deletedNotebookIds: mergedDeletedNotebooks,
+    });
 
     return {
       uploaded,
       downloaded,
       merged,
+      deleted,
       mergedFolders,
       folderName: rootHandle.name,
     };

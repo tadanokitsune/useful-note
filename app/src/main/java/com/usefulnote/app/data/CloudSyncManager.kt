@@ -19,7 +19,8 @@ import com.usefulnote.app.model.PageData
 data class CloudSyncManifest(
     val formatVersion: Int = 1,
     val updatedAtEpochMs: Long = 0L,
-    val folders: List<String> = emptyList()
+    val folders: List<String> = emptyList(),
+    val deletedNotebooks: Map<String, Long> = emptyMap()
 )
 
 data class CloudSyncResult(
@@ -27,7 +28,9 @@ data class CloudSyncResult(
     val uploadedCount: Int = 0,
     val downloadedCount: Int = 0,
     val mergedCount: Int = 0,
+    val deletedCount: Int = 0,
     val mergedFolders: List<String> = emptyList(),
+    val mergedDeletedNotebooks: Map<String, Long> = emptyMap(),
     val updatedSyncedAtMap: Map<String, Long> = emptyMap(),
     val message: String
 )
@@ -40,7 +43,8 @@ data class CloudSyncResult(
  * a portable open directory layout (`UsefulNoteSync/notebooks/<id>/...`) designed to be
  * directly compatible with a future Web / iCloud Drive client.
  *
- * Supports conflict detection via per-notebook [lastSyncedAtMap] and automatic page/element-level
+ * Supports conflict detection via per-notebook [lastSyncedAtMap], tombstone-based deletion
+ * propagation via `manifest.json` (`deletedNotebooks`), and automatic page/element-level
  * smart merging when two devices edit the same notebook offline before syncing.
  */
 class CloudSyncManager(
@@ -90,7 +94,8 @@ class CloudSyncManager(
     suspend fun syncWithTreeUri(
         treeUri: Uri,
         localFolders: List<String>,
-        lastSyncedAtMap: Map<String, Long> = emptyMap()
+        lastSyncedAtMap: Map<String, Long> = emptyMap(),
+        localDeletedNotebooks: Map<String, Long> = emptyMap()
     ): CloudSyncResult = withContext(Dispatchers.IO) {
         runCatching {
             val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -105,7 +110,7 @@ class CloudSyncManager(
                     message = "同期用サブフォルダの作成に失敗しました"
                 )
 
-            // 1. Merge folder list via manifest.json
+            // 1. Merge folder list & deletion tombstones via manifest.json
             val syncChildren = listChildren(treeUri, syncDirId)
             val remoteManifest = syncChildren.firstOrNull { it.name == "manifest.json" && !it.isDirectory }
                 ?.let { entry ->
@@ -119,17 +124,32 @@ class CloudSyncManager(
                 .distinct()
                 .sorted()
 
+            val nowMs = System.currentTimeMillis()
+            val retentionCutoffMs = nowMs - 180L * 24L * 60L * 60L * 1000L // keep tombstones for 180 days
+            val mergedDeletedNotebooks = mutableMapOf<String, Long>()
+            for ((id, ts) in localDeletedNotebooks) {
+                if (ts > retentionCutoffMs) {
+                    mergedDeletedNotebooks[id] = maxOf(mergedDeletedNotebooks[id] ?: 0L, ts)
+                }
+            }
+            for ((id, ts) in (remoteManifest?.deletedNotebooks ?: emptyMap())) {
+                if (ts > retentionCutoffMs) {
+                    mergedDeletedNotebooks[id] = maxOf(mergedDeletedNotebooks[id] ?: 0L, ts)
+                }
+            }
+
             // 2. Index local & remote notebooks
             val localNotebooks = repository.listNotebooks().associateBy { it.id }
             val remoteNotebookDirs = listChildren(treeUri, notebooksDirId)
                 .filter { it.isDirectory }
                 .associateBy { it.name }
 
-            val allIds = (localNotebooks.keys + remoteNotebookDirs.keys).toSortedSet()
+            val allIds = (localNotebooks.keys + remoteNotebookDirs.keys + mergedDeletedNotebooks.keys).toSortedSet()
             val updatedSyncedAt = lastSyncedAtMap.toMutableMap()
             var uploaded = 0
             var downloaded = 0
             var merged = 0
+            var deleted = 0
 
             for (nbId in allIds) {
                 val localNb = localNotebooks[nbId]
@@ -141,6 +161,30 @@ class CloudSyncManager(
                         readTextFile(treeUri, entry.docId)?.let { text ->
                             runCatching { json.decodeFromString<Notebook>(text) }.getOrNull()
                         }
+                    }
+                }
+
+                // 2a. Tombstone reconciliation: propagate notebook deletions bidirectionally
+                val deletedAt = mergedDeletedNotebooks[nbId] ?: 0L
+                if (deletedAt > 0L) {
+                    val localNewer = localNb != null && localNb.updatedAt > deletedAt + 1000L
+                    val remoteNewer = remoteNb != null && remoteNb.updatedAt > deletedAt + 1000L
+                    if (!localNewer && !remoteNewer) {
+                        var didDelete = false
+                        if (localNb != null) {
+                            repository.deleteNotebook(nbId)
+                            didDelete = true
+                        }
+                        if (remoteDir != null) {
+                            deleteDocumentRecursive(treeUri, remoteDir.docId, isDir = true)
+                            didDelete = true
+                        }
+                        updatedSyncedAt.remove(nbId)
+                        if (didDelete) deleted++
+                        continue
+                    } else {
+                        // A newer edit/restore occurred after deletion — clear stale tombstone
+                        mergedDeletedNotebooks.remove(nbId)
                     }
                 }
 
@@ -190,7 +234,8 @@ class CloudSyncManager(
             val newManifest = CloudSyncManifest(
                 formatVersion = 1,
                 updatedAtEpochMs = System.currentTimeMillis(),
-                folders = mergedFolders
+                folders = mergedFolders,
+                deletedNotebooks = mergedDeletedNotebooks
             )
             writeTextFile(
                 treeUri = treeUri,
@@ -205,6 +250,7 @@ class CloudSyncManager(
                 if (uploaded > 0) add("↑${uploaded}件アップロード")
                 if (downloaded > 0) add("↓${downloaded}件ダウンロード")
                 if (merged > 0) add("⇄${merged}件自動マージ")
+                if (deleted > 0) add("🗑${deleted}件削除")
             }
             val summary = if (parts.isEmpty()) "最新の状態です（変更なし）" else parts.joinToString(" / ")
             CloudSyncResult(
@@ -212,7 +258,9 @@ class CloudSyncManager(
                 uploadedCount = uploaded,
                 downloadedCount = downloaded,
                 mergedCount = merged,
+                deletedCount = deleted,
                 mergedFolders = mergedFolders,
+                mergedDeletedNotebooks = mergedDeletedNotebooks,
                 updatedSyncedAtMap = updatedSyncedAt,
                 message = "同期完了: $summary"
             )
@@ -491,6 +539,18 @@ class CloudSyncManager(
         }
         if (tmp.exists()) {
             tmp.renameTo(destFile)
+        }
+    }
+
+    private fun deleteDocumentRecursive(treeUri: Uri, docId: String, isDir: Boolean) {
+        if (isDir) {
+            for (child in listChildren(treeUri, docId)) {
+                deleteDocumentRecursive(treeUri, child.docId, child.isDirectory)
+            }
+        }
+        val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+        runCatching {
+            DocumentsContract.deleteDocument(context.contentResolver, uri)
         }
     }
 }

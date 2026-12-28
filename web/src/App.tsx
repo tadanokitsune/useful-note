@@ -660,12 +660,17 @@ export default function App() {
   const handleCloudSync = async () => {
     try {
       const res = await NoteStorage.syncWithCloudFolder();
-      setNotebooks(await NoteStorage.listNotebooks());
+      const updatedList = await NoteStorage.listNotebooks();
+      const validIds = new Set(updatedList.map((n) => n.id));
+      setNotebooks(updatedList);
+      setOpenTabs((prev) => prev.filter((tab) => validIds.has(tab.notebookId)));
+      setCurrentNotebook((cur) => (cur && validIds.has(cur.id) ? updatedList.find((n) => n.id === cur.id) || cur : null));
       setPreferences(await NoteStorage.loadPreferences());
       const parts: string[] = [];
       if (res.uploaded > 0) parts.push(`↑${res.uploaded}件アップロード`);
       if (res.downloaded > 0) parts.push(`↓${res.downloaded}件ダウンロード`);
       if (res.merged > 0) parts.push(`⇄${res.merged}件自動マージ`);
+      if (res.deleted > 0) parts.push(`🗑${res.deleted}件削除`);
       const summary = parts.length > 0 ? parts.join(' / ') : '最新の状態です';
       showBanner(`同期完了 (${res.folderName}): ${summary}`);
     } catch (err) {
@@ -1651,7 +1656,9 @@ export default function App() {
                             setOpenItemMenuId(null);
                             if (!window.confirm(`${nb.title}${t('delete_confirm')}`)) return;
                             await NoteStorage.deleteNotebook(nb.id);
+                            setOpenTabs((prev) => prev.filter((tab) => tab.notebookId !== nb.id));
                             setNotebooks(await NoteStorage.listNotebooks());
+                            setPreferences(await NoteStorage.loadPreferences());
                           }}
                         >
                           <Trash2 size={14} />

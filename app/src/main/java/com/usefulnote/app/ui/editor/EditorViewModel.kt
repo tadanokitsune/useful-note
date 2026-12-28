@@ -232,8 +232,24 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteNotebook(id: String) {
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val curPrefs = _uiState.value.preferences
+            val updatedPrefs = curPrefs.copy(
+                deletedNotebookIds = curPrefs.deletedNotebookIds + (id to now)
+            )
+            _uiState.update { state ->
+                state.copy(
+                    preferences = updatedPrefs,
+                    openTabs = state.openTabs.filterNot { it.notebookId == id },
+                    currentNotebook = if (state.currentNotebook?.id == id) null else state.currentNotebook
+                )
+            }
+            repository.savePreferences(updatedPrefs)
             repository.deleteNotebook(id)
             refreshNotebooks()
+            if (updatedPrefs.cloudSync.autoSyncEnabled && !updatedPrefs.cloudSync.folderUri.isNullOrBlank()) {
+                syncCloudNow(silentIfNotConfigured = true)
+            }
         }
     }
 
@@ -2432,12 +2448,14 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
             val result = cloudSyncManager.syncWithTreeUri(
                 treeUri = Uri.parse(uriStr),
                 localFolders = _uiState.value.preferences.customFolders,
-                lastSyncedAtMap = _uiState.value.preferences.cloudSync.lastSyncedAtMap
+                lastSyncedAtMap = _uiState.value.preferences.cloudSync.lastSyncedAtMap,
+                localDeletedNotebooks = _uiState.value.preferences.deletedNotebookIds
             )
             val latestPrefs = _uiState.value.preferences
             val updatedPrefs = if (result.success) {
                 latestPrefs.copy(
                     customFolders = result.mergedFolders,
+                    deletedNotebookIds = result.mergedDeletedNotebooks,
                     cloudSync = latestPrefs.cloudSync.copy(
                         lastSyncEpochMs = System.currentTimeMillis(),
                         lastSyncSummary = result.message.removePrefix("同期完了: "),
@@ -2451,13 +2469,15 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
                 repository.savePreferences(updatedPrefs)
             }
             val notebooks = repository.listNotebooks()
+            val validIds = notebooks.mapTo(HashSet()) { it.id }
             val refreshedCurrent = _uiState.value.currentNotebook?.let { cur ->
-                notebooks.firstOrNull { it.id == cur.id } ?: cur
+                notebooks.firstOrNull { it.id == cur.id }
             }
             _uiState.update {
                 it.copy(
                     notebooks = notebooks,
                     currentNotebook = refreshedCurrent,
+                    openTabs = it.openTabs.filter { tab -> tab.notebookId in validIds },
                     preferences = updatedPrefs,
                     isCloudSyncing = false
                 )
