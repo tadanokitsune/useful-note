@@ -616,7 +616,7 @@ private struct TextBoxEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { onSave(item); dismiss() }.bold()
+                    Button("保存") { onSave(item); dismiss() }.font(.body.bold())
                 }
             }
         }

@@ -96,7 +96,7 @@ struct NewNotebookSheet: View {
                         )
                         dismiss()
                     }
-                    .bold()
+                    .font(.body.bold())
                 }
             }
             .onAppear {
