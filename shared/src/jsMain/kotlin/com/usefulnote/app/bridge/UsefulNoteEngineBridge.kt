@@ -356,6 +356,13 @@ fun defaultPreferencesJson(): String = bridgeJson.encodeToString(AppPreferences(
 fun defaultStickersJson(): String = bridgeJson.encodeToString(DefaultStickers.presets())
 
 @JsExport
+fun getTranslationsJson(langName: String): String {
+    val lang = runCatching { com.usefulnote.app.model.AppLanguage.valueOf(langName) }
+        .getOrDefault(com.usefulnote.app.model.AppLanguage.SYSTEM)
+    return bridgeJson.encodeToString(com.usefulnote.app.model.AppStrings.mapFor(lang))
+}
+
+@JsExport
 fun createNewNotebookJson(
     title: String,
     paperSizeName: String,

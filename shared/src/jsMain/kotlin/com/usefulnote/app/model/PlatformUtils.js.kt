@@ -20,3 +20,8 @@ actual fun platformRandomUuid(): String {
 }
 
 actual fun platformCurrentTimeMillis(): Long = Date.now().toLong()
+
+actual fun platformDefaultLanguageCode(): String {
+    val nav = js("typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'ja'")
+    return nav.toString()
+}

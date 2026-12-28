@@ -48,9 +48,11 @@ import {
   RotateCw,
   Group,
   Ungroup,
+  Globe,
 } from 'lucide-react';
 import type {
   ActiveTool,
+  AppLanguage,
   AppPreferences,
   EraserMode,
   HighlighterSettings,
@@ -99,6 +101,7 @@ import { ZoomWritingBox } from './components/ZoomWritingBox';
 import { StudyTimer } from './components/StudyTimer';
 import { ImageCropModal } from './components/ImageCropModal';
 import { MarginExpandModal } from './components/MarginExpandModal';
+import { APP_LANGUAGE_LIST, getTranslator } from './i18n/translations';
 
 interface OpenTab {
   notebookId: string;
@@ -182,6 +185,9 @@ export default function App() {
   const [pdfGesture, setPdfGesture] = useState<{ region: RectBounds; text: string } | null>(null);
   const [sidebarSelectMode, setSidebarSelectMode] = useState(false);
   const [selectedPageIndices, setSelectedPageIndices] = useState<Set<number>>(new Set());
+  const [showLangMenu, setShowLangMenu] = useState(false);
+
+  const t = useMemo(() => getTranslator(preferences.appLanguage), [preferences.appLanguage]);
 
   // Undo / Redo stacks per active page
   const undoStackRef = useRef<PageData[]>([]);
@@ -1098,25 +1104,67 @@ export default function App() {
               <span className="brand-badge">Web + KMP Engine</span>
             </div>
             <div className="row-gap" style={{ flexWrap: 'wrap' }}>
-              <button className="btn-secondary" onClick={handleCloudSync} title="Google Drive / OneDrive / iCloud Driveの同期フォルダと双方向マージ同期">
-                <FolderSync size={15} /> クラウド同期
+              <button className="btn-secondary" onClick={handleCloudSync}>
+                <FolderSync size={15} /> {t('cloud_sync')}
               </button>
               <button className="btn-secondary" onClick={handleExportBackup}>
-                <Download size={15} /> バックアップ
+                <Download size={15} /> {t('backup')}
               </button>
               <button className="btn-secondary" onClick={() => backupInputRef.current?.click()}>
-                <Upload size={15} /> 復元
+                <Upload size={15} /> {t('restore')}
               </button>
               <button className="btn-secondary" onClick={() => pdfInputRef.current?.click()}>
-                <FileUp size={15} /> PDF読込
+                <FileUp size={15} /> {t('import_pdf')}
               </button>
               <button className="btn-primary" onClick={() => setShowNewNoteModal(true)}>
-                <FilePlus2 size={15} /> 新規ノート
+                <FilePlus2 size={15} /> {t('new_note')}
               </button>
+              <div style={{ position: 'relative' }}>
+                <button
+                  className="btn-secondary"
+                  onClick={() => setShowLangMenu((v) => !v)}
+                  title={t('language')}
+                >
+                  <Globe size={15} />
+                  <span>
+                    {APP_LANGUAGE_LIST.find((l) => l.id === (preferences.appLanguage || 'SYSTEM'))?.label || 'Auto'}
+                  </span>
+                </button>
+                {showLangMenu && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      right: 0,
+                      top: 38,
+                      minWidth: 168,
+                      background: 'var(--surface)',
+                      border: '1px solid var(--border)',
+                      borderRadius: 12,
+                      boxShadow: 'var(--shadow)',
+                      zIndex: 60,
+                      padding: 6,
+                    }}
+                  >
+                    {APP_LANGUAGE_LIST.map((l) => (
+                      <div
+                        key={l.id}
+                        className={`page-item ${(preferences.appLanguage || 'SYSTEM') === l.id ? 'active' : ''}`}
+                        style={{ marginBottom: 4 }}
+                        onClick={() => {
+                          updatePrefs({ appLanguage: l.id as AppLanguage });
+                          setShowLangMenu(false);
+                        }}
+                      >
+                        <span>{l.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
               <button
                 className="icon-btn"
                 onClick={() => updatePrefs({ darkMode: !preferences.darkMode })}
-                title="ダークモード切替"
+                title={t('dark_mode')}
               >
                 {preferences.darkMode ? <Sun size={18} /> : <Moon size={18} />}
               </button>
@@ -1128,7 +1176,7 @@ export default function App() {
               <Search size={16} color="#64748b" />
               <input
                 type="text"
-                placeholder="ノート名・PDF内テキスト・テキストボックスを一括検索..."
+                placeholder={t('search_placeholder')}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -1144,7 +1192,7 @@ export default function App() {
                 className={`chip ${selectedFolder === 'ALL' ? 'active' : ''}`}
                 onClick={() => setSelectedFolder('ALL')}
               >
-                すべて ({notebooks.length})
+                {t('all')} ({notebooks.length})
               </button>
               {folders.map((f) => (
                 <button
@@ -1158,28 +1206,28 @@ export default function App() {
               <button
                 className="chip"
                 onClick={() => {
-                  const name = window.prompt('新しいフォルダ名');
+                  const name = window.prompt(t('new_folder_prompt'));
                   if (name && name.trim()) {
                     updatePrefs({ customFolders: Array.from(new Set([...(preferences.customFolders || []), name.trim()])) });
                   }
                 }}
               >
-                <Plus size={12} /> フォルダ追加
+                <Plus size={12} /> {t('add_folder')}
               </button>
             </div>
 
             {filteredNotebooks.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '64px 16px' }}>
-                <p style={{ fontSize: 16, fontWeight: 700, marginBottom: 8 }}>まだノートがありません</p>
+                <p style={{ fontSize: 16, fontWeight: 700, marginBottom: 8 }}>{t('empty_notes_title')}</p>
                 <p className="muted" style={{ marginBottom: 18 }}>
-                  「新規ノート」または「PDF読込」から書き始められます。Android版のバックアップJSONもそのまま読み込めます。
+                  {t('empty_notes_desc')}
                 </p>
                 <div className="row-gap" style={{ justifyContent: 'center' }}>
                   <button className="btn-primary" onClick={() => setShowNewNoteModal(true)}>
-                    <FilePlus2 size={15} /> 新規ノートを作成
+                    <FilePlus2 size={15} /> {t('create_new_note')}
                   </button>
                   <button className="btn-secondary" onClick={() => pdfInputRef.current?.click()}>
-                    <FileUp size={15} /> PDFを読み込む
+                    <FileUp size={15} /> {t('open_pdf')}
                   </button>
                 </div>
               </div>
@@ -1197,15 +1245,15 @@ export default function App() {
                     <div className="nb-meta">
                       {nb.folderName ? `📁 ${nb.folderName} ・ ` : ''}
                       {PAPER_SIZES[nb.defaultPaperSize]?.labelJa || nb.defaultPaperSize} ・{' '}
-                      {PAPER_TEMPLATES[nb.defaultTemplate] || nb.defaultTemplate}
+                      {t(`tpl_${nb.defaultTemplate}`)}
                     </div>
                     <div className="nb-meta">
-                      更新: {new Date(nb.updatedAt).toLocaleString('ja-JP', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                      {t('updated')}: {new Date(nb.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                     </div>
                     <div className="nb-card-actions" onClick={(e) => e.stopPropagation()}>
                       <button
                         className="icon-btn"
-                        title="ピン留め"
+                        title={t('pin')}
                         onClick={async () => {
                           await NoteStorage.saveNotebook({ ...nb, isPinned: !nb.isPinned });
                           setNotebooks(await NoteStorage.listNotebooks());
@@ -1215,9 +1263,9 @@ export default function App() {
                       </button>
                       <button
                         className="icon-btn"
-                        title="削除"
+                        title={t('delete')}
                         onClick={async () => {
-                          if (!window.confirm(`「${nb.title}」を削除しますか？`)) return;
+                          if (!window.confirm(`${nb.title}${t('delete_confirm')}`)) return;
                           await NoteStorage.deleteNotebook(nb.id);
                           setNotebooks(await NoteStorage.listNotebooks());
                         }}
@@ -1351,27 +1399,66 @@ export default function App() {
                   <button
                     className={`icon-btn ${isDualView ? 'active' : ''}`}
                     onClick={() => setIsDualView((d) => !d)}
-                    title="2画面分割（同一PDF・ノートの別ページを並べて表示）"
+                    title={t('dual_view')}
                   >
                     <Columns2 size={17} />
                   </button>
                   <button
                     className={`icon-btn ${isReadOnly ? 'active' : ''}`}
                     onClick={() => setIsReadOnly((r) => !r)}
-                    title="閲覧専用モード"
+                    title={t('read_only')}
                   >
                     <Eye size={17} />
                   </button>
                   <button
                     className="icon-btn"
                     onClick={() => setIsPresentation(true)}
-                    title="プレゼンテーションモード"
+                    title={t('presentation')}
                   >
                     <Presentation size={17} />
                   </button>
-                  <button className="icon-btn" onClick={() => setShowExportModal(true)} title="PDF / 画像で書き出し">
+                  <button className="icon-btn" onClick={() => setShowExportModal(true)} title={t('export')}>
                     <Download size={17} />
                   </button>
+                  <div style={{ position: 'relative' }}>
+                    <button
+                      className="icon-btn"
+                      onClick={() => setShowLangMenu((v) => !v)}
+                      title={t('language')}
+                    >
+                      <Globe size={17} />
+                    </button>
+                    {showLangMenu && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          right: 0,
+                          top: 38,
+                          minWidth: 168,
+                          background: 'var(--surface)',
+                          border: '1px solid var(--border)',
+                          borderRadius: 12,
+                          boxShadow: 'var(--shadow)',
+                          zIndex: 200,
+                          padding: 6,
+                        }}
+                      >
+                        {APP_LANGUAGE_LIST.map((l) => (
+                          <div
+                            key={l.id}
+                            className={`page-item ${(preferences.appLanguage || 'SYSTEM') === l.id ? 'active' : ''}`}
+                            style={{ marginBottom: 4 }}
+                            onClick={() => {
+                              updatePrefs({ appLanguage: l.id as AppLanguage });
+                              setShowLangMenu(false);
+                            }}
+                          >
+                            <span>{l.label}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </header>
 
@@ -1389,7 +1476,7 @@ export default function App() {
                           onClick={() => (activeTool === 'PEN' ? setSettingsTab('pen') : setActiveTool('PEN'))}
                         >
                           <PenTool size={15} />
-                          {activeTool === 'PEN' && <span>{PEN_META[penSettings.penType].labelJa}</span>}
+                          {activeTool === 'PEN' && <span>{t(`pen_${penSettings.penType}`)}</span>}
                         </button>
                       );
                     }
@@ -1403,7 +1490,7 @@ export default function App() {
                           }
                         >
                           <Highlighter size={15} />
-                          {activeTool === 'HIGHLIGHTER' && <span>マーカー</span>}
+                          {activeTool === 'HIGHLIGHTER' && <span>{t('tool_HIGHLIGHTER')}</span>}
                         </button>
                       );
                     }
@@ -1421,7 +1508,7 @@ export default function App() {
                           }}
                         >
                           <Eraser size={15} />
-                          {activeTool === 'ERASER' && <span>消しゴム</span>}
+                          {activeTool === 'ERASER' && <span>{t('tool_ERASER')}</span>}
                         </button>
                       );
                     }
@@ -1439,7 +1526,7 @@ export default function App() {
                           }}
                         >
                           {lassoMode === 'RECTANGLE' ? <Square size={15} /> : <Lasso size={15} />}
-                          {activeTool === 'LASSO' && <span>{lassoMode === 'RECTANGLE' ? '四角選択' : '投げ縄'}</span>}
+                          {activeTool === 'LASSO' && <span>{lassoMode === 'RECTANGLE' ? t('tool_LASSO_RECT') : t('tool_LASSO')}</span>}
                         </button>
                       );
                     }
@@ -1451,7 +1538,7 @@ export default function App() {
                           onClick={() => setActiveTool('TEXT')}
                         >
                           <Type size={15} />
-                          {activeTool === 'TEXT' && <span>テキスト</span>}
+                          {activeTool === 'TEXT' && <span>{t('tool_TEXT')}</span>}
                         </button>
                       );
                     }
@@ -1463,7 +1550,7 @@ export default function App() {
                           onClick={() => setActiveTool('TAPE')}
                         >
                           <Sparkles size={15} />
-                          {activeTool === 'TAPE' && <span>暗記テープ</span>}
+                          {activeTool === 'TAPE' && <span>{t('tool_TAPE')}</span>}
                         </button>
                       );
                     }
@@ -1475,7 +1562,7 @@ export default function App() {
                           onClick={() => setActiveTool('LASER')}
                         >
                           <Sliders size={15} />
-                          {activeTool === 'LASER' && <span>レーザー</span>}
+                          {activeTool === 'LASER' && <span>{t('tool_LASER')}</span>}
                         </button>
                       );
                     }
@@ -1486,7 +1573,7 @@ export default function App() {
                         onClick={() => setActiveTool('HAND')}
                       >
                         <Hand size={15} />
-                        {activeTool === 'HAND' && <span>移動</span>}
+                        {activeTool === 'HAND' && <span>{t('tool_HAND')}</span>}
                       </button>
                     );
                   })}
@@ -1494,13 +1581,13 @@ export default function App() {
                   <div className="fpb-divider-v" />
 
                   <button className="tool-btn" onClick={() => setSettingsTab('input')}>
-                    <Settings size={14} /> 補正:{currentStabilization.level}
+                    <Settings size={14} /> {t('stabilizer_badge')}:{t(`stab_${currentStabilization.level}`)}
                   </button>
                   <button
                     className={`tool-btn ${isZoomBoxOpen ? 'active' : ''}`}
                     onClick={() => setIsZoomBoxOpen((z) => !z)}
                   >
-                    <ZoomIn size={14} /> 拡大枠
+                    <ZoomIn size={14} /> {t('zoom_box')}
                   </button>
                   <button
                     className={`tool-btn ${writingGuide !== 'NONE' ? 'active' : ''}`}
@@ -1509,37 +1596,37 @@ export default function App() {
                       setWritingGuide(order[(order.indexOf(writingGuide) + 1) % order.length]);
                     }}
                   >
-                    <Grid size={14} /> ガイド
+                    <Grid size={14} /> {t('guide')}
                   </button>
                   <button
                     className={`tool-btn ${rulerVisible ? 'active' : ''}`}
                     onClick={() => setRulerVisible((r) => !r)}
                   >
-                    <Ruler size={14} /> 定規
+                    <Ruler size={14} /> {t('ruler')}
                   </button>
                   <button
                     className={`tool-btn ${showStudyTimer ? 'active' : ''}`}
                     onClick={() => setShowStudyTimer((t) => !t)}
                   >
-                    <Timer size={14} /> タイマー
+                    <Timer size={14} /> {t('timer')}
                   </button>
                   <button className="tool-btn" onClick={() => setShowMarginModal(true)}>
-                    <Expand size={14} /> 余白拡張
+                    <Expand size={14} /> {t('margin_expand')}
                   </button>
-                  <button className="tool-btn" onClick={handleSmartPaste} title="URL自動リンク化・スマート貼付">
-                    <ClipboardPaste size={14} /> スマート貼付
+                  <button className="tool-btn" onClick={handleSmartPaste}>
+                    <ClipboardPaste size={14} /> {t('smart_paste')}
                   </button>
-                  <button className="tool-btn" onClick={handleOcrCurrentPageIndex} title="このページの手書き文字をOCR検索登録">
-                    <ScanText size={14} /> OCR
+                  <button className="tool-btn" onClick={handleOcrCurrentPageIndex}>
+                    <ScanText size={14} /> {t('ocr')}
                   </button>
                   <button className="tool-btn" onClick={() => imgInputRef.current?.click()}>
-                    <ImageIcon size={14} /> 画像
+                    <ImageIcon size={14} /> {t('image')}
                   </button>
                   <button className="tool-btn" onClick={() => setShowStickerModal(true)}>
-                    <Sticker size={14} /> ステッカー
+                    <Sticker size={14} /> {t('sticker')}
                   </button>
                   <button className="tool-btn" onClick={() => setFitTrigger((v) => v + 1)}>
-                    <Maximize2 size={14} /> 全体表示
+                    <Maximize2 size={14} /> {t('fit_screen')}
                   </button>
                 </div>
               )}
@@ -1554,7 +1641,7 @@ export default function App() {
               <button
                 className="sidebar-fab"
                 onClick={() => setShowSidebar((s) => !s)}
-                title="ページ一覧サイドバー"
+                title={t('pages')}
               >
                 <PanelLeft size={18} />
               </button>
@@ -1564,7 +1651,7 @@ export default function App() {
             {showSidebar && (
               <aside className="page-sidebar">
                 <div className="page-sidebar-header">
-                  <span>ページ ({currentNotebook.pages.length})</span>
+                  <span>{t('pages')} ({currentNotebook.pages.length})</span>
                   <div className="row-gap">
                     <button
                       className={`btn-secondary small ${sidebarSelectMode ? 'active' : ''}`}
@@ -1573,7 +1660,7 @@ export default function App() {
                         setSelectedPageIndices(new Set());
                       }}
                     >
-                      {sidebarSelectMode ? '完了' : '選択'}
+                      {sidebarSelectMode ? t('done') : t('select')}
                     </button>
                     <button className="icon-btn" onClick={() => setShowSidebar(false)}>
                       <X size={16} />
@@ -1591,17 +1678,17 @@ export default function App() {
                     }}
                   >
                     <button className="btn-secondary small" onClick={handleBatchRotatePages}>
-                      <RotateCw size={12} /> 90°回転
+                      <RotateCw size={12} /> {t('rotate_90')}
                     </button>
                     <button className="btn-secondary small" onClick={handleBatchExportSelectedPages}>
-                      <Download size={12} /> PDF出力
+                      <Download size={12} /> {t('pdf_export')}
                     </button>
                     <button
                       className="btn-danger"
                       style={{ padding: '4px 8px', fontSize: 11 }}
                       onClick={handleBatchDeletePages}
                     >
-                      削除({selectedPageIndices.size})
+                      {t('delete')}({selectedPageIndices.size})
                     </button>
                   </div>
                 )}
@@ -1878,39 +1965,39 @@ export default function App() {
                 {lassoSelection && (
                   <div className="lasso-bar">
                     <button className="btn-secondary small" onClick={handleLassoScreenshot}>
-                      <Camera size={13} /> スクショ
+                      <Camera size={13} /> {t('screenshot')}
                     </button>
                     <button className="btn-secondary small" onClick={handleOcrLassoSelection}>
-                      <ScanText size={13} /> OCR文字化
+                      <ScanText size={13} /> {t('ocr_to_text')}
                     </button>
                     <button className="btn-secondary small" onClick={handleDuplicateSelection}>
-                      <Copy size={13} /> 複製
+                      <Copy size={13} /> {t('duplicate')}
                     </button>
-                    <button className="btn-secondary small" onClick={() => handleRestyleSelectionWidth(-0.6)} title="線を細く">
-                      細く
+                    <button className="btn-secondary small" onClick={() => handleRestyleSelectionWidth(-0.6)} title={t('thinner')}>
+                      {t('thinner')}
                     </button>
-                    <button className="btn-secondary small" onClick={() => handleRestyleSelectionWidth(0.6)} title="線を太く">
-                      太く
+                    <button className="btn-secondary small" onClick={() => handleRestyleSelectionWidth(0.6)} title={t('thicker')}>
+                      {t('thicker')}
                     </button>
                     <input
                       type="color"
-                      title="選択した線の色を変更"
+                      title={t('color')}
                       onChange={(e) => handleRecolorSelection(hexToArgb(e.target.value))}
                       style={{ width: 24, height: 24, border: 'none', cursor: 'pointer', background: 'transparent' }}
                     />
-                    <button className="btn-secondary small" onClick={() => handleGroupSelection(false)} title="グループ化">
+                    <button className="btn-secondary small" onClick={() => handleGroupSelection(false)}>
                       <Group size={13} />
                     </button>
-                    <button className="btn-secondary small" onClick={() => handleGroupSelection(true)} title="グループ解除">
+                    <button className="btn-secondary small" onClick={() => handleGroupSelection(true)}>
                       <Ungroup size={13} />
                     </button>
                     {(lassoSelection.imageIds.length > 0 || lassoSelection.textBoxIds.length > 0) && (
                       <>
-                        <button className="btn-secondary small" onClick={() => handleReorderLayer(true)} title="最前面へ">
-                          <Layers size={12} /> 前面
+                        <button className="btn-secondary small" onClick={() => handleReorderLayer(true)} title={t('front')}>
+                          <Layers size={12} /> {t('front')}
                         </button>
-                        <button className="btn-secondary small" onClick={() => handleReorderLayer(false)} title="最背面へ">
-                          背面
+                        <button className="btn-secondary small" onClick={() => handleReorderLayer(false)} title={t('back_layer')}>
+                          {t('back_layer')}
                         </button>
                       </>
                     )}
@@ -1925,14 +2012,14 @@ export default function App() {
                           if (typeof data === 'string') setCropTarget({ imageId: imgId, src: data });
                         }}
                       >
-                        <Crop size={13} /> トリミング
+                        <Crop size={13} /> {t('crop')}
                       </button>
                     )}
                     <button className="btn-secondary small" onClick={handleSaveSelectionAsSticker}>
-                      <Sticker size={13} /> ステッカー
+                      <Sticker size={13} /> {t('sticker')}
                     </button>
                     <button className="btn-danger" style={{ padding: '4px 10px', fontSize: 12 }} onClick={handleDeleteSelection}>
-                      削除
+                      {t('delete')}
                     </button>
                     <button className="icon-btn" onClick={() => setLassoSelection(null)}>
                       <X size={14} />
@@ -1957,7 +2044,7 @@ export default function App() {
                       <ChevronLeft size={14} />
                     </button>
                     <span>
-                      右画面 P.{secondaryPageIdx + 1}/{currentNotebook.pages.length}
+                      {t('right_pane')} P.{secondaryPageIdx + 1}/{currentNotebook.pages.length}
                     </span>
                     <button
                       className="icon-btn"
@@ -2104,7 +2191,7 @@ export default function App() {
                 <ChevronRight size={18} />
               </button>
               <button className="btn-danger" onClick={() => setIsPresentation(false)}>
-                プレゼン終了
+                {t('exit_presentation')}
               </button>
             </div>
           )}
@@ -2117,19 +2204,19 @@ export default function App() {
       {showNewNoteModal && (
         <div className="modal-backdrop" onClick={() => setShowNewNoteModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3>新規ノート作成</h3>
+            <h3>{t('new_note_title')}</h3>
             <div className="modal-body">
               <div className="form-row">
-                <label>タイトル</label>
+                <label>{t('title')}</label>
                 <input
                   type="text"
-                  placeholder="例：数学ノート・講義メモ"
+                  placeholder={t('title_placeholder')}
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                 />
               </div>
               <div className="form-row">
-                <label>用紙サイズ</label>
+                <label>{t('paper_size')}</label>
                 <div className="chip-row">
                   {(Object.keys(PAPER_SIZES) as PaperSize[]).map((sz) => (
                     <button key={sz} className={`chip ${newSize === sz ? 'active' : ''}`} onClick={() => setNewSize(sz)}>
@@ -2139,42 +2226,42 @@ export default function App() {
                 </div>
               </div>
               <div className="form-row">
-                <label>向き</label>
+                <label>{t('orientation')}</label>
                 <div className="chip-row">
                   <button className={`chip ${newOrient === 'PORTRAIT' ? 'active' : ''}`} onClick={() => setNewOrient('PORTRAIT')}>
-                    縦向き
+                    {t('portrait')}
                   </button>
                   <button className={`chip ${newOrient === 'LANDSCAPE' ? 'active' : ''}`} onClick={() => setNewOrient('LANDSCAPE')}>
-                    横向き
+                    {t('landscape')}
                   </button>
                 </div>
               </div>
               <div className="form-row">
-                <label>テンプレート</label>
+                <label>{t('template')}</label>
                 <div className="chip-row">
                   {(Object.keys(PAPER_TEMPLATES) as PaperTemplate[]).map((tp) => (
                     <button key={tp} className={`chip ${newTemplate === tp ? 'active' : ''}`} onClick={() => setNewTemplate(tp)}>
-                      {PAPER_TEMPLATES[tp]}
+                      {t(`tpl_${tp}`)}
                     </button>
                   ))}
                 </div>
               </div>
               <div className="form-row">
-                <label>紙の色</label>
+                <label>{t('paper_color')}</label>
                 <div className="chip-row">
                   {(Object.keys(PAPER_BG_COLORS) as PaperBackgroundColor[]).map((bg) => (
                     <button key={bg} className={`chip ${newBg === bg ? 'active' : ''}`} onClick={() => setNewBg(bg)}>
                       <span className="inline-dot" style={{ background: PAPER_BG_COLORS[bg].hex, border: '1px solid #94a3b8' }} />
-                      {PAPER_BG_COLORS[bg].labelJa}
+                      {t(`bg_${bg}`)}
                     </button>
                   ))}
                 </div>
               </div>
               {folders.length > 0 && (
                 <div className="form-row">
-                  <label>フォルダ</label>
+                  <label>{t('folder')}</label>
                   <select value={newFolder} onChange={(e) => setNewFolder(e.target.value)}>
-                    <option value="">なし</option>
+                    <option value="">{t('none')}</option>
                     {folders.map((f) => (
                       <option key={f} value={f}>
                         {f}
@@ -2186,10 +2273,10 @@ export default function App() {
             </div>
             <div className="modal-actions">
               <button className="btn-secondary" onClick={() => setShowNewNoteModal(false)}>
-                キャンセル
+                {t('cancel')}
               </button>
               <button className="btn-primary" onClick={handleCreateNotebook}>
-                作成して開く
+                {t('create_and_open')}
               </button>
             </div>
           </div>
@@ -2239,10 +2326,10 @@ export default function App() {
       {editingText && (
         <div className="modal-backdrop" onClick={() => setEditingText(null)}>
           <div className="modal-card small" onClick={(e) => e.stopPropagation()}>
-            <h3>{editingText.existing ? 'テキスト編集' : 'テキストを追加'}</h3>
+            <h3>{editingText.existing ? t('text_edit') : t('text_add')}</h3>
             <div className="modal-body">
               <div className="form-row">
-                <label>内容</label>
+                <label>{t('text_content')}</label>
                 <textarea
                   rows={4}
                   value={editingText.text}
@@ -2251,7 +2338,7 @@ export default function App() {
                 />
               </div>
               <div className="form-row">
-                <label>文字サイズ: {editingText.fontSizePt} pt</label>
+                <label>{t('font_size')}: {editingText.fontSizePt} pt</label>
                 <input
                   type="range"
                   min={8}
@@ -2261,7 +2348,7 @@ export default function App() {
                 />
               </div>
               <label className="switch-row">
-                <span>縦書きテキスト</span>
+                <span>{t('vertical_text')}</span>
                 <input
                   type="checkbox"
                   checked={editingText.isVertical}
@@ -2269,10 +2356,10 @@ export default function App() {
                 />
               </label>
               <div className="form-row">
-                <label>ハイパーリンク (URL または page:3)</label>
+                <label>{t('hyperlink')}</label>
                 <input
                   type="text"
-                  placeholder="https://... または page:2"
+                  placeholder="https://... / page:2"
                   value={editingText.linkUrl}
                   onChange={(e) => setEditingText({ ...editingText, linkUrl: e.target.value })}
                 />
@@ -2286,16 +2373,16 @@ export default function App() {
                     const id = editingText.existing!.id;
                     mutatePage(currentPageIdx, (pg) => ({
                       ...pg,
-                      textBoxes: pg.textBoxes.filter((t) => t.id !== id),
+                      textBoxes: pg.textBoxes.filter((tb) => tb.id !== id),
                     }));
                     setEditingText(null);
                   }}
                 >
-                  削除
+                  {t('delete')}
                 </button>
               )}
               <button className="btn-secondary" onClick={() => setEditingText(null)}>
-                キャンセル
+                {t('cancel')}
               </button>
               <button
                 className="btn-primary"
@@ -2309,16 +2396,16 @@ export default function App() {
                     const id = editingText.existing.id;
                     mutatePage(currentPageIdx, (pg) => ({
                       ...pg,
-                      textBoxes: pg.textBoxes.map((t) =>
-                        t.id === id
+                      textBoxes: pg.textBoxes.map((tb) =>
+                        tb.id === id
                           ? {
-                              ...t,
+                              ...tb,
                               text: trimmed,
                               fontSizePt: editingText.fontSizePt,
                               isVertical: editingText.isVertical,
                               linkUrl: editingText.linkUrl.trim() || null,
                             }
-                          : t
+                          : tb
                       ),
                     }));
                   } else {
@@ -2342,7 +2429,7 @@ export default function App() {
                   setEditingText(null);
                 }}
               >
-                保存
+                {t('save')}
               </button>
             </div>
           </div>
@@ -2353,10 +2440,10 @@ export default function App() {
       {showExportModal && (
         <div className="modal-backdrop" onClick={() => setShowExportModal(false)}>
           <div className="modal-card small" onClick={(e) => e.stopPropagation()}>
-            <h3>高画質書き出し</h3>
+            <h3>{t('export_title')}</h3>
             <div className="modal-body">
               <div className="form-row">
-                <label>出力形式</label>
+                <label>{t('export_format')}</label>
                 <div className="chip-row">
                   {(['PDF', 'PNG', 'JPEG'] as const).map((fmt) => (
                     <button key={fmt} className={`chip ${exportFormat === fmt ? 'active' : ''}`} onClick={() => setExportFormat(fmt)}>
@@ -2367,8 +2454,8 @@ export default function App() {
               </div>
               <label className="switch-row">
                 <span>
-                  <strong>背景の罫線・方眼・PDFを含める</strong>
-                  <small className="muted block">OFFにすると白紙背景で書き出します</small>
+                  <strong>{t('include_bg')}</strong>
+                  <small className="muted block">{t('include_bg_desc')}</small>
                 </span>
                 <input
                   type="checkbox"
@@ -2379,10 +2466,10 @@ export default function App() {
             </div>
             <div className="modal-actions">
               <button className="btn-secondary" onClick={() => setShowExportModal(false)}>
-                キャンセル
+                {t('cancel')}
               </button>
               <button className="btn-primary" onClick={handleExport}>
-                ダウンロード
+                {t('download')}
               </button>
             </div>
           </div>
@@ -2393,7 +2480,7 @@ export default function App() {
       {showStickerModal && (
         <div className="modal-backdrop" onClick={() => setShowStickerModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3>ステッカー</h3>
+            <h3>{t('sticker')}</h3>
             <div className="modal-body">
               <div className="chip-row">
                 {stickers.map((st) => (
@@ -2403,12 +2490,12 @@ export default function App() {
                 ))}
               </div>
               <small className="muted">
-                ヒント：投げ縄で手書きを選択して「ステッカー」を押すと、ここにマイステッカーが追加されます。
+                {t('sticker_hint')}
               </small>
             </div>
             <div className="modal-actions">
               <button className="btn-primary" onClick={() => setShowStickerModal(false)}>
-                閉じる
+                {t('close')}
               </button>
             </div>
           </div>
@@ -2443,7 +2530,7 @@ export default function App() {
                 ),
               }));
               setCropTarget(null);
-              showBanner('画像をトリミングしました');
+              showBanner(t('crop_title'));
             };
             img.src = croppedDataUrl;
           }}
@@ -2454,10 +2541,10 @@ export default function App() {
       {ocrResultModal && (
         <div className="modal-backdrop" onClick={() => setOcrResultModal(null)}>
           <div className="modal-card small" onClick={(e) => e.stopPropagation()}>
-            <h3>手書き文字認識 (OCR)</h3>
+            <h3>{t('ocr_title')}</h3>
             <div className="modal-body">
               <div className="form-row">
-                <label>認識結果（編集可能）</label>
+                <label>{t('text_content')}</label>
                 <textarea
                   rows={4}
                   value={ocrResultModal.text}
@@ -2470,11 +2557,11 @@ export default function App() {
                 className="btn-secondary"
                 onClick={async () => {
                   await navigator.clipboard.writeText(ocrResultModal.text);
-                  showBanner('認識テキストをコピーしました');
+                  showBanner(t('copy'));
                   setOcrResultModal(null);
                 }}
               >
-                コピー
+                {t('copy')}
               </button>
               <button
                 className="btn-secondary"
@@ -2496,10 +2583,10 @@ export default function App() {
                   }));
                   setOcrResultModal(null);
                   setLassoSelection(null);
-                  showBanner('テキストとして配置しました');
+                  showBanner(t('ocr_place'));
                 }}
               >
-                テキスト配置
+                {t('ocr_place')}
               </button>
               <button
                 className="btn-primary"
@@ -2523,10 +2610,10 @@ export default function App() {
                   }));
                   setOcrResultModal(null);
                   setLassoSelection(null);
-                  showBanner('手書きをテキストに変換しました');
+                  showBanner(t('ocr_replace'));
                 }}
               >
-                手書きを置換
+                {t('ocr_replace')}
               </button>
             </div>
           </div>
@@ -2537,11 +2624,11 @@ export default function App() {
       {pdfGesture && (
         <div className="modal-backdrop" onClick={() => setPdfGesture(null)}>
           <div className="modal-card small" onClick={(e) => e.stopPropagation()}>
-            <h3>PDFテキスト注釈・操作</h3>
+            <h3>{t('pdf_gesture_title')}</h3>
             <div className="modal-body">
               {pdfGesture.text ? (
                 <div className="form-row">
-                  <label>選択範囲のPDFテキスト</label>
+                  <label>PDF</label>
                   <textarea
                     rows={3}
                     value={pdfGesture.text}
@@ -2549,14 +2636,14 @@ export default function App() {
                   />
                 </div>
               ) : (
-                <p className="muted">選択範囲に綺麗にハイライトや下線を引けます。</p>
+                <p className="muted">{t('pdf_gesture_title')}</p>
               )}
               <div className="chip-row">
                 <button className="btn-primary" onClick={() => applyPdfGestureStroke(true)}>
-                  ハイライト
+                  {t('highlight')}
                 </button>
                 <button className="btn-secondary" onClick={() => applyPdfGestureStroke(false)}>
-                  下線を引く
+                  {t('underline')}
                 </button>
                 {pdfGesture.text && (
                   <>
@@ -2564,24 +2651,24 @@ export default function App() {
                       className="btn-secondary"
                       onClick={async () => {
                         await navigator.clipboard.writeText(pdfGesture.text);
-                        showBanner('PDFテキストをコピーしました');
+                        showBanner(t('copy'));
                         setPdfGesture(null);
                       }}
                     >
-                      コピー
+                      {t('copy')}
                     </button>
                     <button
                       className="btn-secondary"
                       onClick={() => {
                         window.open(
-                          `https://www.google.com/search?q=${encodeURIComponent(pdfGesture.text + ' 意味')}`,
+                          `https://www.google.com/search?q=${encodeURIComponent(pdfGesture.text)}`,
                           '_blank',
                           'noopener'
                         );
                         setPdfGesture(null);
                       }}
                     >
-                      辞書検索
+                      {t('dict_search')}
                     </button>
                   </>
                 )}
@@ -2589,7 +2676,7 @@ export default function App() {
             </div>
             <div className="modal-actions">
               <button className="btn-secondary" onClick={() => setPdfGesture(null)}>
-                閉じる
+                {t('close')}
               </button>
             </div>
           </div>
@@ -2603,16 +2690,12 @@ export default function App() {
             ? preferences.toolOrder
             : (['PEN', 'HIGHLIGHTER', 'ERASER', 'LASSO', 'TEXT', 'TAPE', 'LASER', 'HAND'] as ActiveTool[])
           ).map((tool) => {
-            const labels: Record<ActiveTool, string> = {
-              PEN: PEN_META[penSettings.penType].labelJa,
-              HIGHLIGHTER: 'マーカー',
-              ERASER: '消しゴム',
-              LASSO: lassoMode === 'RECTANGLE' ? '四角選択' : '投げ縄',
-              TEXT: 'テキスト',
-              TAPE: '暗記テープ',
-              LASER: 'レーザー',
-              HAND: '移動',
-            };
+            const label =
+              tool === 'PEN'
+                ? t(`pen_${penSettings.penType}`)
+                : tool === 'LASSO' && lassoMode === 'RECTANGLE'
+                ? t('tool_LASSO_RECT')
+                : t(`tool_${tool}`);
             return (
               <button
                 key={tool}
@@ -2631,15 +2714,15 @@ export default function App() {
                   }
                 }}
               >
-                {labels[tool]}
+                {label}
               </button>
             );
           })}
           <button className="tool-btn" onClick={() => setSettingsTab('input')}>
-            <Settings size={14} /> 補正:{currentStabilization.level}
+            <Settings size={14} /> {t('stabilizer_badge')}:{t(`stab_${currentStabilization.level}`)}
           </button>
           <button className={`tool-btn ${isZoomBoxOpen ? 'active' : ''}`} onClick={() => setIsZoomBoxOpen((z) => !z)}>
-            <ZoomIn size={14} /> 拡大枠
+            <ZoomIn size={14} /> {t('zoom_box')}
           </button>
         </div>
       )}

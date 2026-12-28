@@ -144,6 +144,10 @@ export const SharedEngine = {
     return JSON.parse(shared.defaultStickersJson()) as StickerItem[];
   },
 
+  getTranslations(lang: string): Record<string, string> {
+    return JSON.parse(shared.getTranslationsJson(lang || 'SYSTEM')) as Record<string, string>;
+  },
+
   createNewNotebook(
     title: string,
     paperSize: PaperSize,

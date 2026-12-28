@@ -63,6 +63,7 @@ declare module 'usefulnote-shared' {
 
   export function defaultPreferencesJson(): string;
   export function defaultStickersJson(): string;
+  export function getTranslationsJson(langName: string): string;
 
   export function createNewNotebookJson(
     title: string,

@@ -68,7 +68,10 @@ class MainActivity : ComponentActivity() {
             var globalSettingsTab by remember { mutableIntStateOf(0) }
             val widgetFolderFilter by pendingWidgetFolder
 
-            UsefulNoteTheme(darkTheme = state.preferences.darkMode) {
+            UsefulNoteTheme(
+                darkTheme = state.preferences.darkMode,
+                appLanguage = state.preferences.appLanguage
+            ) {
                 val pdfPickerLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
                 ) { uri ->
@@ -144,6 +147,7 @@ class MainActivity : ComponentActivity() {
                             viewModel.deleteNotebook(id)
                         },
                         onToggleDarkMode = { viewModel.toggleDarkMode() },
+                        onSelectAppLanguage = { viewModel.setAppLanguage(it) },
                         onOpenGlobalSettings = { tab ->
                             globalSettingsTab = tab
                             showGlobalSettings = true

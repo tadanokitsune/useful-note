@@ -107,6 +107,7 @@ fun HomeScreen(
     onDuplicateNotebook: (String) -> Unit = {},
     onDeleteNotebook: (String) -> Unit,
     onToggleDarkMode: () -> Unit,
+    onSelectAppLanguage: (com.usefulnote.app.model.AppLanguage) -> Unit = {},
     onOpenGlobalSettings: (Int) -> Unit,
     onSyncCloudNow: () -> Unit,
     onExportBackupClick: () -> Unit,
@@ -229,16 +230,20 @@ fun HomeScreen(
                             )
                         }
                     }
+                    com.usefulnote.app.ui.theme.LanguagePickerButton(
+                        currentLanguage = preferences.appLanguage,
+                        onSelectLanguage = onSelectAppLanguage
+                    )
                     IconButton(onClick = { onOpenGlobalSettings(0) }) {
-                        Icon(Icons.Default.Settings, contentDescription = "全体設定")
+                        Icon(Icons.Default.Settings, contentDescription = com.usefulnote.app.ui.theme.tr("settings"))
                     }
                     Box {
                         IconButton(onClick = { showMoreMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "その他メニュー")
+                            Icon(Icons.Default.MoreVert, contentDescription = "Menu")
                         }
                         DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
                             DropdownMenuItem(
-                                text = { Text("新規フォルダを作成") },
+                                text = { Text(com.usefulnote.app.ui.theme.tr("add_folder")) },
                                 leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
                                 onClick = {
                                     showMoreMenu = false
@@ -246,7 +251,7 @@ fun HomeScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text(if (preferences.darkMode) "ライトモードにする" else "ダークモードにする") },
+                                text = { Text(com.usefulnote.app.ui.theme.tr("dark_mode")) },
                                 leadingIcon = {
                                     Icon(
                                         if (preferences.darkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
@@ -259,7 +264,7 @@ fun HomeScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("全ノートをバックアップ保存 (ZIP)") },
+                                text = { Text(com.usefulnote.app.ui.theme.tr("backup")) },
                                 leadingIcon = { Icon(Icons.Default.Backup, contentDescription = null) },
                                 onClick = {
                                     showMoreMenu = false
@@ -267,7 +272,7 @@ fun HomeScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("バックアップから復元 (ZIP)") },
+                                text = { Text(com.usefulnote.app.ui.theme.tr("restore")) },
                                 leadingIcon = { Icon(Icons.Default.Restore, contentDescription = null) },
                                 onClick = {
                                     showMoreMenu = false

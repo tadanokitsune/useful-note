@@ -43,10 +43,13 @@ private val DarkColors = darkColorScheme(
 @Composable
 fun UsefulNoteTheme(
     darkTheme: Boolean = false,
+    appLanguage: com.usefulnote.app.model.AppLanguage = com.usefulnote.app.model.AppLanguage.SYSTEM,
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        content = content
-    )
+    androidx.compose.runtime.CompositionLocalProvider(LocalAppLanguage provides appLanguage) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) DarkColors else LightColors,
+            content = content
+        )
+    }
 }

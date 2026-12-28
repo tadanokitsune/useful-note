@@ -12,6 +12,7 @@ import type {
   StrokeLineStyle,
 } from '../types/models';
 import { argbToHex, ERASER_META, hexToArgb, PEN_META, STAB_PRESETS } from '../types/models';
+import { getTranslator } from '../i18n/translations';
 
 interface SettingsModalProps {
   initialTab: 'pen' | 'input';
@@ -64,6 +65,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSelectQuickSlot,
 }) => {
   const [tab, setTab] = useState<'pen' | 'input'>(initialTab);
+  const t = getTranslator(preferences.appLanguage);
   const currentPenType: PenType = activeTool === 'HIGHLIGHTER' ? 'HIGHLIGHTER' : penSettings.penType;
   const [stabEditPen, setStabEditPen] = useState<PenType>(currentPenType);
 
@@ -80,10 +82,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="tabs">
           <button className={`tab-btn ${tab === 'pen' ? 'active' : ''}`} onClick={() => setTab('pen')}>
-            ペン・色
+            {t('tab_pen_color')}
           </button>
           <button className={`tab-btn ${tab === 'input' ? 'active' : ''}`} onClick={() => setTab('input')}>
-            手ブレ補正・入力
+            {t('tab_input_stab')}
           </button>
         </div>
 
@@ -92,7 +94,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             activeTool === 'ERASER' ? (
               <>
                 <div className="form-row">
-                  <label>消しゴムの種類</label>
+                  <label>{t('eraser_type')}</label>
                   <div className="chip-row">
                     {(Object.keys(ERASER_META) as EraserMode[]).map((m) => (
                       <button
@@ -100,14 +102,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className={`chip ${eraserMode === m ? 'active' : ''}`}
                         onClick={() => onChangeEraserMode(m)}
                       >
-                        {ERASER_META[m].labelJa}
+                        {t(`eraser_${m}`)}
                       </button>
                     ))}
                   </div>
-                  <small className="muted">{ERASER_META[eraserMode].descJa}</small>
                 </div>
                 <div className="form-row">
-                  <label>消しゴムサイズ（ズーム連動）: {Math.round(eraserRadiusPt)} pt</label>
+                  <label>{t('eraser_size')}: {Math.round(eraserRadiusPt)} pt</label>
                   <input
                     type="range"
                     min={5}
@@ -120,7 +121,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             ) : (
               <>
                 <div className="form-row">
-                  <label>ペンの種類</label>
+                  <label>{t('pen_type')}</label>
                   <div className="chip-row">
                     {PEN_TYPES.map((pt) => (
                       <button
@@ -128,7 +129,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className={`chip ${currentPenType === pt ? 'active' : ''}`}
                         onClick={() => onSelectPenType(pt)}
                       >
-                        {PEN_META[pt].labelJa}
+                        {t(`pen_${pt}`)}
                       </button>
                     ))}
                   </div>
@@ -137,12 +138,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {barCfg && (
                   <div className="form-row">
                     <div className="row-between">
-                      <label>保存プリセット（太さ・色・線種）</label>
+                      <label>{t('saved_presets')}</label>
                       <button
                         className="btn-secondary small"
                         onClick={() => onSaveCurrentToSlot(barCfg.selectedWidthIndex ?? 1)}
                       >
-                        スロット{(barCfg.selectedWidthIndex ?? 1) + 1}に保存
+                        {t('save_to_slot')} {(barCfg.selectedWidthIndex ?? 1) + 1}
                       </button>
                     </div>
                     <div className="chip-row">
@@ -172,7 +173,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 {!isHl && (
                   <div className="form-row">
-                    <label>線の種類</label>
+                    <label>{t('line_style')}</label>
                     <div className="chip-row">
                       {(['SOLID', 'DASHED', 'DOTTED'] as StrokeLineStyle[]).map((st) => (
                         <button
@@ -180,7 +181,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           className={`chip ${penSettings.lineStyle === st ? 'active' : ''}`}
                           onClick={() => onChangePenSettings({ lineStyle: st })}
                         >
-                          {st === 'SOLID' ? '━━ 実線' : st === 'DASHED' ? '━ ━ 破線' : '・・・ 点線'}
+                          {st === 'SOLID' ? '━━' : st === 'DASHED' ? '━ ━' : '・・・'} {t(`line_${st}`)}
                         </button>
                       ))}
                     </div>
@@ -188,7 +189,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
 
                 <div className="form-row">
-                  <label>太さ: {curWidth.toFixed(1)} pt</label>
+                  <label>{t('thickness')}: {curWidth.toFixed(1)} pt</label>
                   <input
                     type="range"
                     min={meta.minW}
@@ -204,7 +205,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div className="form-row">
-                  <label>不透明度: {Math.round(curAlpha * 100)}%</label>
+                  <label>{t('opacity')}: {Math.round(curAlpha * 100)}%</label>
                   <input
                     type="range"
                     min={isHl ? 0.15 : 0.25}
@@ -222,8 +223,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {isHl && (
                   <label className="switch-row">
                     <span>
-                      <strong>蛍光マーカー直線ロック</strong>
-                      <small className="muted block">長押しなしでまっすぐ引けます</small>
+                      <strong>{t('highlighter_straight')}</strong>
                     </span>
                     <input
                       type="checkbox"
@@ -234,7 +234,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
 
                 <div className="form-row">
-                  <label>カラー</label>
+                  <label>{t('color')}</label>
                   <div className="row-gap">
                     <input
                       type="color"
@@ -254,13 +254,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           ) : (
             <>
               <div className="form-row">
-                <label>入力デバイス最適化</label>
+                <label>{t('input_mode')}</label>
                 <div className="chip-row">
                   {(
                     [
-                      ['AUTO', '自動判定'],
-                      ['FINGER', '指モード'],
-                      ['STYLUS', 'タッチペン'],
+                      ['AUTO', t('input_auto')],
+                      ['FINGER', t('input_finger')],
+                      ['STYLUS', t('input_stylus')],
                     ] as [InputMode, string][]
                   ).map(([m, label]) => (
                     <button
@@ -275,7 +275,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div className="form-row">
-                <label>ペンごとの手ブレ補正設定（個別保存）</label>
+                <label>{t('per_pen_stab')}</label>
                 <div className="chip-row">
                   {PEN_TYPES.map((pt) => {
                     const s = preferences.penStabilizations?.[pt] ?? preferences.stabilization;
@@ -285,7 +285,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className={`chip ${stabEditPen === pt ? 'active' : ''}`}
                         onClick={() => setStabEditPen(pt)}
                       >
-                        {PEN_META[pt].labelJa}({s.level})
+                        {t(`pen_${pt}`)} ({t(`stab_${s.level}`)})
                       </button>
                     );
                   })}
@@ -293,7 +293,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div className="form-row">
-                <label>{PEN_META[stabEditPen].labelJa} の手ブレ補正レベル</label>
+                <label>{t(`pen_${stabEditPen}`)} — {t('stab_level')}</label>
                 <div className="chip-row">
                   {(['OFF', 'LOW', 'MEDIUM', 'HIGH', 'MAX'] as const).map((lvl) => (
                     <button
@@ -301,7 +301,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className={`chip ${stab.level === lvl ? 'active' : ''}`}
                       onClick={() => onSetStabilizationForPen(stabEditPen, lvl)}
                     >
-                      {STAB_PRESETS[lvl].labelJa}
+                      {t(`stab_${lvl}`)}
                     </button>
                   ))}
                 </div>
@@ -309,8 +309,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <label className="switch-row">
                 <span>
-                  <strong>はね・抜き異常補正（{PEN_META[stabEditPen].labelJa}）</strong>
-                  <small className="muted block">指を離すときの長い「はね」を自動修正</small>
+                  <strong>{t('tail_flick')} ({t(`pen_${stabEditPen}`)})</strong>
                 </span>
                 <input
                   type="checkbox"
@@ -321,8 +320,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <label className="switch-row">
                 <span>
-                  <strong>図形・数式曲線 自動補正（長押し）</strong>
-                  <small className="muted block">直線・矢印・三角・四角・円・放物線・x³・sin・cos</small>
+                  <strong>{t('hold_to_snap')}</strong>
                 </span>
                 <input
                   type="checkbox"
@@ -333,8 +331,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <label className="switch-row">
                 <span>
-                  <strong>閉じた図形を自動で半透明塗りつぶし</strong>
-                  <small className="muted block">円・楕円・三角・四角を長押し補正時に自動塗りつぶし</small>
+                  <strong>{t('auto_fill_closed')}</strong>
                 </span>
                 <input
                   type="checkbox"
@@ -345,8 +342,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <label className="switch-row">
                 <span>
-                  <strong>ズームロック（横幅フィット固定）</strong>
-                  <small className="muted block">筆記中の左右ズレ・拡大縮小を防止し縦スクロールのみに制限</small>
+                  <strong>{t('zoom_lock')}</strong>
                 </span>
                 <input
                   type="checkbox"
@@ -356,7 +352,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </label>
 
               <div className="form-row">
-                <label>パームリジェクション時の「指1本」の役割</label>
+                <label>{t('finger_role_title')}</label>
                 <div className="chip-row">
                   {FINGER_ROLES.map((r) => (
                     <button
@@ -364,19 +360,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className={`chip ${preferences.fingerRole === r.id ? 'active' : ''}`}
                       onClick={() => onUpdatePreferences({ fingerRole: r.id })}
                     >
-                      {r.label}
+                      {t(`finger_${r.id}`)}
                     </button>
                   ))}
                 </div>
-                <small className="muted">
-                  {FINGER_ROLES.find((r) => r.id === preferences.fingerRole)?.desc}
-                </small>
               </div>
 
               <label className="switch-row">
                 <span>
-                  <strong>親指操作モード（下部ツールバー）</strong>
-                  <small className="muted block">ツールバーを画面下部に配置して片手で押しやすくします</small>
+                  <strong>{t('bottom_toolbar')}</strong>
                 </span>
                 <input
                   type="checkbox"
@@ -386,22 +378,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </label>
 
               <div className="form-row">
-                <label>ツールバーの並び順</label>
+                <label>{t('tool_order_title')}</label>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   {(preferences.toolOrder?.length
                     ? preferences.toolOrder
                     : (['PEN', 'HIGHLIGHTER', 'ERASER', 'LASSO', 'TEXT', 'TAPE', 'LASER', 'HAND'] as ActiveTool[])
                   ).map((tool, idx, arr) => {
-                    const labels: Record<ActiveTool, string> = {
-                      PEN: 'ペン',
-                      HIGHLIGHTER: 'マーカー',
-                      ERASER: '消しゴム',
-                      LASSO: '投げ縄',
-                      TEXT: 'テキスト',
-                      TAPE: '暗記テープ',
-                      LASER: 'レーザー',
-                      HAND: '移動',
-                    };
                     const move = (dir: -1 | 1) => {
                       const next = [...arr];
                       const target = idx + dir;
@@ -411,7 +393,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     };
                     return (
                       <div key={tool} className="row-between" style={{ padding: '4px 8px', background: 'var(--bg)', borderRadius: 8 }}>
-                        <span style={{ fontSize: 13, fontWeight: 600 }}>{labels[tool] || tool}</span>
+                        <span style={{ fontSize: 13, fontWeight: 600 }}>{t(`tool_${tool}`)}</span>
                         <div className="row-gap">
                           <button className="btn-secondary small" disabled={idx === 0} onClick={() => move(-1)}>
                             ▲
@@ -427,7 +409,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div className="form-row">
-                <label>表示・OCR 言語 / Language</label>
+                <label>{t('language')}</label>
                 <div className="chip-row">
                   {(
                     [
@@ -455,7 +437,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <label className="switch-row">
                 <span>
-                  <strong>ダークモード</strong>
+                  <strong>{t('dark_mode')}</strong>
                 </span>
                 <input
                   type="checkbox"
@@ -469,7 +451,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         <div className="modal-actions">
           <button className="btn-primary" onClick={onClose}>
-            閉じる
+            {t('close')}
           </button>
         </div>
       </div>

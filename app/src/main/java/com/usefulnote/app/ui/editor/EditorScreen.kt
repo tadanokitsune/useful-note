@@ -470,7 +470,7 @@ fun EditorScreen(
                     ActiveTool.LASER -> {
                         ToolChipButton(
                             icon = Icons.Default.Flare,
-                            label = "レーザー",
+                            label = com.usefulnote.app.ui.theme.tr("tool_LASER"),
                             selected = state.activeTool == ActiveTool.LASER,
                             onClick = { onSetActiveTool(ActiveTool.LASER) }
                         )
@@ -478,7 +478,7 @@ fun EditorScreen(
                     ActiveTool.HAND -> {
                         ToolChipButton(
                             icon = Icons.Default.PanTool,
-                            label = "移動",
+                            label = com.usefulnote.app.ui.theme.tr("tool_HAND"),
                             selected = state.activeTool == ActiveTool.HAND,
                             onClick = { onSetActiveTool(ActiveTool.HAND) }
                         )
@@ -495,7 +495,7 @@ fun EditorScreen(
                 },
                 modifier = Modifier.size(32.dp)
             ) {
-                Icon(Icons.Default.Brush, contentDescription = "ペン・色設定", modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Brush, contentDescription = com.usefulnote.app.ui.theme.tr("tab_pen_color"), modifier = Modifier.size(18.dp))
             }
 
             Surface(
@@ -513,7 +513,7 @@ fun EditorScreen(
                 ) {
                     Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(14.dp))
                     Text(
-                        text = "補正:${state.currentStabilization.level.labelJa}",
+                        text = "${com.usefulnote.app.ui.theme.tr("stabilizer_badge")}:${com.usefulnote.app.model.AppStrings.stabLabel(state.preferences.appLanguage, state.currentStabilization.level)}",
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
@@ -521,56 +521,56 @@ fun EditorScreen(
 
             ToolChipButton(
                 icon = Icons.Default.ZoomIn,
-                label = "拡大枠",
+                label = com.usefulnote.app.ui.theme.tr("zoom_box"),
                 selected = state.isZoomBoxVisible,
                 onClick = onToggleZoomBox
             )
 
             ToolChipButton(
                 icon = Icons.Default.GridOn,
-                label = "ガイド",
+                label = com.usefulnote.app.ui.theme.tr("guide"),
                 selected = state.writingGuideStyle != WritingGuideStyle.NONE,
                 onClick = onCycleWritingGuide
             )
 
             ToolChipButton(
                 icon = Icons.Default.Straighten,
-                label = "定規",
+                label = com.usefulnote.app.ui.theme.tr("ruler"),
                 selected = rulerVisible,
                 onClick = { rulerVisible = !rulerVisible }
             )
 
             ToolChipButton(
                 icon = Icons.Default.Timer,
-                label = "タイマー",
+                label = com.usefulnote.app.ui.theme.tr("timer"),
                 selected = showStudyTimer,
                 onClick = { showStudyTimer = !showStudyTimer }
             )
 
             ToolChipButton(
                 icon = Icons.Default.Search,
-                label = "検索・移動",
+                label = com.usefulnote.app.ui.theme.tr("ocr"),
                 selected = showNotebookSearch,
                 onClick = { showNotebookSearch = true }
             )
 
             ToolChipButton(
                 icon = Icons.Default.FitScreen,
-                label = "全体表示",
+                label = com.usefulnote.app.ui.theme.tr("fit_screen"),
                 selected = false,
                 onClick = { fitToScreenVersion++ }
             )
 
             ToolChipButton(
                 icon = Icons.Default.ZoomOutMap,
-                label = "余白拡張",
+                label = com.usefulnote.app.ui.theme.tr("margin_expand"),
                 selected = showMarginExpandDialog,
                 onClick = { showMarginExpandDialog = true }
             )
 
             ToolChipButton(
                 icon = Icons.Default.AutoAwesome,
-                label = "ステッカー",
+                label = com.usefulnote.app.ui.theme.tr("sticker"),
                 selected = showStickerSheet,
                 onClick = { showStickerSheet = true }
             )

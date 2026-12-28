@@ -139,17 +139,17 @@ fun GlobalSettingsDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("全体設定", style = MaterialTheme.typography.titleLarge)
+                    Text(com.usefulnote.app.ui.theme.tr("settings"), style = MaterialTheme.typography.titleLarge)
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "閉じる")
+                        Icon(Icons.Default.Close, contentDescription = com.usefulnote.app.ui.theme.tr("close"))
                     }
                 }
 
                 TabRow(selectedTabIndex = selectedTab) {
-                    Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("全般") })
-                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("ツール順") })
-                    Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("同期") })
-                    Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("更新") })
+                    Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(com.usefulnote.app.ui.theme.tr("tab_general")) })
+                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text(com.usefulnote.app.ui.theme.tr("tab_tool_order")) })
+                    Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(com.usefulnote.app.ui.theme.tr("tab_sync")) })
+                    Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text(com.usefulnote.app.ui.theme.tr("tab_update")) })
                 }
 
                 Column(

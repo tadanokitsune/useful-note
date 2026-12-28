@@ -111,8 +111,8 @@ fun PenSettingsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             TabRow(selectedTabIndex = selectedTab) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("ペン・色") })
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("手ブレ補正・入力") })
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(com.usefulnote.app.ui.theme.tr("tab_pen_color")) })
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text(com.usefulnote.app.ui.theme.tr("tab_input_stab")) })
             }
 
             if (selectedTab == 0) {
