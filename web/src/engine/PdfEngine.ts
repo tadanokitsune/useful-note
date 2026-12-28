@@ -11,12 +11,29 @@ type PdfDoc = pdfjsLib.PDFDocumentProxy;
 const docCache = new Map<string, Promise<PdfDoc>>();
 const pageBitmapCache = new Map<string, HTMLCanvasElement>();
 
+function resolvePdfJsAssetUrl(relPath: string): string {
+  const base =
+    typeof document !== 'undefined' && document.baseURI
+      ? document.baseURI
+      : typeof window !== 'undefined'
+      ? window.location.href
+      : './';
+  try {
+    return new URL(relPath, base).toString();
+  } catch {
+    return relPath;
+  }
+}
+
 function pdfDocParams(data: ArrayBuffer) {
   return {
     data,
-    cMapUrl: './pdfjs/cmaps/',
+    // Must be absolute URLs: pdf.js v4 fetches CMaps & standard fonts inside the Web Worker
+    // (hosted at ./assets/pdf.worker.min-*.mjs), where relative './pdfjs/...' would resolve to
+    // './assets/pdfjs/...' and 404, causing Japanese/CJK and standard PDF text to disappear.
+    cMapUrl: resolvePdfJsAssetUrl('./pdfjs/cmaps/'),
     cMapPacked: true,
-    standardFontDataUrl: './pdfjs/standard_fonts/',
+    standardFontDataUrl: resolvePdfJsAssetUrl('./pdfjs/standard_fonts/'),
     useSystemFonts: true,
   };
 }
