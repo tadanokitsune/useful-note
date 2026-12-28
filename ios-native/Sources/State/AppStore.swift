@@ -64,7 +64,7 @@ final class AppStore: ObservableObject {
             if updateManager.isSelfUpdateEnabled {
                 updateInfo = await updateManager.checkForUpdate()
             }
-            if preferences.autoSyncEnabled && cloudSync.hasSavedFolder {
+            if preferences.autoSyncEnabled && cloudSync.hasSavedTarget {
                 await syncCloudNow(silent: true)
             }
         }
@@ -145,7 +145,7 @@ final class AppStore: ObservableObject {
         isDualView = false
         isPresentation = false
         notebooks = repository.listNotebooks()
-        if preferences.autoSyncEnabled && cloudSync.hasSavedFolder {
+        if preferences.autoSyncEnabled && cloudSync.hasSavedTarget {
             Task { await syncCloudNow(silent: true) }
         }
     }
@@ -157,7 +157,7 @@ final class AppStore: ObservableObject {
         openTabs.removeAll { $0.notebookId == id }
         if currentNotebook?.id == id { currentNotebook = nil }
         notebooks = repository.listNotebooks()
-        if preferences.autoSyncEnabled && cloudSync.hasSavedFolder {
+        if preferences.autoSyncEnabled && cloudSync.hasSavedTarget {
             Task { await syncCloudNow(silent: true) }
         }
     }
@@ -365,6 +365,23 @@ final class AppStore: ObservableObject {
         } else {
             showBanner("同期フォルダの保存に失敗しました")
         }
+    }
+
+    func setCloudSyncFile(_ url: URL) {
+        if cloudSync.saveSingleFileBookmark(url) {
+            updatePreferences { $0.cloudSyncFolderName = url.lastPathComponent }
+            Task { await syncCloudNow(silent: false) }
+        } else {
+            showBanner("同期ファイルの保存に失敗しました")
+        }
+    }
+
+    func buildInitialSyncFileData() -> Data {
+        cloudSync.buildExportArchiveData(
+            repository: repository,
+            localFolders: preferences.customFolders,
+            localDeletedNotebooks: preferences.deletedNotebookIds
+        )
     }
 
     func syncCloudNow(silent: Bool = false) async {

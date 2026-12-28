@@ -3,6 +3,8 @@ import SwiftUI
 struct SettingsSheet: View {
     @ObservedObject var store: AppStore
     let onPickCloudFolder: () -> Void
+    var onPickCloudSyncFile: () -> Void = {}
+    var onCreateCloudSyncFile: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -57,10 +59,10 @@ struct SettingsSheet: View {
                 }
 
                 // 3. Cloud Sync
-                Section("クラウド同期（Android / Web互換）") {
+                Section("クラウド同期（Google Drive / iCloud Drive）") {
                     if let name = store.preferences.cloudSyncFolderName {
                         HStack {
-                            Text("連携フォルダ")
+                            Text(store.cloudSync.savedTargetKind == .singleFile ? "同期ファイル" : "連携フォルダ")
                             Spacer()
                             Text(name).foregroundStyle(.secondary)
                         }
@@ -75,9 +77,18 @@ struct SettingsSheet: View {
                             Task { await store.syncCloudNow(silent: false) }
                         }
                     }
-                    Button(store.cloudSync.hasSavedFolder ? "同期フォルダを変更" : "同期フォルダを選択（iCloud / Drive / OneDrive）") {
+                    Button("Google Driveに新規同期ファイルを作成") {
+                        onCreateCloudSyncFile()
+                    }
+                    Button("Google Driveの同期ファイルを選択") {
+                        onPickCloudSyncFile()
+                    }
+                    Button(store.cloudSync.hasSavedTarget ? "同期フォルダを変更（iCloud Drive等）" : "同期フォルダを選択（iCloud Drive等）") {
                         onPickCloudFolder()
                     }
+                    Text("※iPadOS の仕様上、Google Drive はフォルダ選択ができないため、Google Drive 同期時は上の「同期ファイル（UfulNoteSync.json）」をご利用ください。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 // 4. In-App Update (Sideload builds only; automatically hidden in AppStore builds)

@@ -21,6 +21,9 @@ struct HomeView: View {
     @State private var showCloudPopover = false
     @State private var showFileImporter = false
     @State private var showFolderPicker = false
+    @State private var showSyncFilePicker = false
+    @State private var showSyncFileCreator = false
+    @State private var exportSyncDoc = SyncJsonDocument(data: Data("{}".utf8))
 
     @State private var renameTarget: Notebook? = nil
     @State private var renameInput: String = ""
@@ -286,10 +289,22 @@ struct HomeView: View {
             )
         }
         .sheet(isPresented: $showSettingsSheet) {
-            SettingsSheet(store: store, onPickCloudFolder: {
-                showSettingsSheet = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showFolderPicker = true }
-            })
+            SettingsSheet(
+                store: store,
+                onPickCloudFolder: {
+                    showSettingsSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showFolderPicker = true }
+                },
+                onPickCloudSyncFile: {
+                    showSettingsSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showSyncFilePicker = true }
+                },
+                onCreateCloudSyncFile: {
+                    showSettingsSheet = false
+                    exportSyncDoc = SyncJsonDocument(data: store.buildInitialSyncFileData())
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showSyncFileCreator = true }
+                }
+            )
         }
         .sheet(isPresented: $showNewFolderAlert) {
             NavigationView {
@@ -385,6 +400,21 @@ struct HomeView: View {
                 store.setCloudSyncFolder(url)
             }
         }
+        .fileImporter(isPresented: $showSyncFilePicker, allowedContentTypes: [.json]) { res in
+            if case .success(let url) = res {
+                store.setCloudSyncFile(url)
+            }
+        }
+        .fileExporter(
+            isPresented: $showSyncFileCreator,
+            document: exportSyncDoc,
+            contentType: .json,
+            defaultFilename: "UfulNoteSync.json"
+        ) { res in
+            if case .success(let url) = res {
+                store.setCloudSyncFile(url)
+            }
+        }
     }
 
     private var cloudIconColor: Color {
@@ -408,42 +438,69 @@ struct HomeView: View {
                     .clipShape(Capsule())
             }
             if let fname = store.preferences.cloudSyncFolderName {
-                Text("フォルダ: \(fname)").font(.caption)
+                let kindLabel = store.cloudSync.savedTargetKind == .singleFile ? "同期ファイル" : "同期フォルダ"
+                Text("\(kindLabel): \(fname)").font(.caption)
                 if let summary = store.preferences.lastCloudSyncSummary {
                     Text(summary).font(.caption).foregroundStyle(.secondary)
                 }
             } else {
-                Text("iCloud Drive / Google Drive / OneDrive の同期フォルダを選ぶと Android・Web版と双方向同期できます。")
+                Text("iCloud Drive は「フォルダ同期」、Google Drive は iPad の仕様上「Google Drive用 同期ファイル」から選べます。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let err = store.cloudSyncError {
                 Text(err).font(.caption).foregroundStyle(.red)
             }
-            Button {
-                showCloudPopover = false
-                if store.cloudSync.hasSavedFolder {
-                    Task { await store.syncCloudNow(silent: false) }
-                } else {
-                    showFolderPicker = true
-                }
-            } label: {
-                Label(store.cloudSync.hasSavedFolder ? "今すぐ同期" : "同期フォルダを選択", systemImage: "arrow.triangle.2.circlepath")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            if store.cloudSync.hasSavedFolder {
+            if store.cloudSync.hasSavedTarget {
                 Button {
                     showCloudPopover = false
-                    showFolderPicker = true
+                    Task { await store.syncCloudNow(silent: false) }
                 } label: {
-                    Label("同期フォルダを変更", systemImage: "folder")
+                    Label("今すぐ同期", systemImage: "arrow.triangle.2.circlepath")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.borderedProminent)
             }
+            Button {
+                showCloudPopover = false
+                exportSyncDoc = SyncJsonDocument(data: store.buildInitialSyncFileData())
+                showSyncFileCreator = true
+            } label: {
+                Label("Google Driveに新規同期ファイル作成", systemImage: "doc.badge.plus")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            Button {
+                showCloudPopover = false
+                showSyncFilePicker = true
+            } label: {
+                Label("Google Driveの同期ファイルを選択", systemImage: "doc.text")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            Button {
+                showCloudPopover = false
+                showFolderPicker = true
+            } label: {
+                Label("フォルダを選択（iCloud Drive等）", systemImage: "folder")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
         }
         .padding()
-        .frame(width: 280)
+        .frame(width: 300)
+    }
+}
+
+private struct SyncJsonDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    var data: Data
+
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        data = configuration.file.regularFileContents ?? Data("{}".utf8)
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
     }
 }
 
