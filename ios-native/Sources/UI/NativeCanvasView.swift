@@ -1769,8 +1769,14 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                 ctx.restoreGState()
             }
 
-            if (isCur && isInteractiveMutation) || bounds.width <= 10 || bounds.height <= 10 {
-                if isCur {
+            let maxPageDim = max(1.0, max(CGFloat(p.widthPt), CGFloat(p.heightPt)))
+            let desiredScale = max(0.5, viewScale * screenScale)
+            let desiredPx = maxPageDim * desiredScale
+            let canUseNativeTile = desiredPx <= 3200.0
+            let useGestureFastTile = isActivelyGesturingViewport && pageTileCache[p.id] != nil
+
+            if (isCur && isInteractiveMutation) || bounds.width <= 10 || bounds.height <= 10 || (!canUseNativeTile && !useGestureFastTile) {
+                if isCur && isInteractiveMutation {
                     pageTileCache.removeValue(forKey: p.id)
                 }
                 let pdfPage = store.repository.loadPdfPage(notebookId: nb.id, page: p)
@@ -1786,20 +1792,25 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                     hiddenTextBoxId: isCur ? store.editingTextBox?.id : nil
                 )
             } else {
-                let maxPageDim = max(1.0, max(CGFloat(p.widthPt), CGFloat(p.heightPt)))
-                let targetRenderScale = min(max(0.5, viewScale * screenScale), 2400.0 / maxPageDim)
+                let targetRenderScale = min(desiredScale, 3200.0 / maxPageDim)
                 ctx.interpolationQuality = isActivelyGesturingViewport ? .low : .high
 
                 let tileImage: UIImage
-                if (activeStroke != nil || isActivelyGesturingViewport), var fastEntry = pageTileCache[p.id] {
+                if useGestureFastTile, var fastEntry = pageTileCache[p.id] {
                     fastEntry.lastUsed = nowTs
                     pageTileCache[p.id] = fastEntry
                     tileImage = fastEntry.image
+                } else if activeStroke != nil,
+                          var drawEntry = pageTileCache[p.id],
+                          abs(drawEntry.renderScale - targetRenderScale) / max(0.1, drawEntry.renderScale) <= 0.10 {
+                    drawEntry.lastUsed = nowTs
+                    pageTileCache[p.id] = drawEntry
+                    tileImage = drawEntry.image
                 } else {
                     let contentKey = pageContentKey(nbId: nb.id, nbUpdatedAt: nb.updatedAt, page: p, isCur: isCur, store: store)
                     if var entry = pageTileCache[p.id],
                        entry.contentKey == contentKey,
-                       (isPinchingViewport || abs(entry.renderScale - targetRenderScale) / max(0.1, entry.renderScale) <= 0.18) {
+                       (isPinchingViewport || abs(entry.renderScale - targetRenderScale) / max(0.1, entry.renderScale) <= 0.10) {
                         entry.lastUsed = nowTs
                         pageTileCache[p.id] = entry
                         tileImage = entry.image

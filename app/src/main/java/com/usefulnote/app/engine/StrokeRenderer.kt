@@ -108,6 +108,14 @@ object StrokeRenderer {
         // 3b. Default-layer pasted images (zIndex == 0, underneath handwriting ink)
         page.images.filter { it.zIndex == 0 }.forEach { drawSingleImage(it) }
 
+        // Viewport clip-rect culling (makes direct zoomed vector rendering ultra fast)
+        val clipRect = android.graphics.Rect()
+        val hasClip = canvas.getClipBounds(clipRect)
+        val cullLeft = clipRect.left - 24f
+        val cullTop = clipRect.top - 24f
+        val cullRight = clipRect.right + 24f
+        val cullBottom = clipRect.bottom + 24f
+
         // 4. Highlighters first (so black ink stays crisp on top)
         for (stroke in page.strokes) {
             if (stroke.penType != PenType.HIGHLIGHTER) continue
@@ -120,6 +128,10 @@ object StrokeRenderer {
                 drawStroke(canvas, stroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
                 canvas.restore()
             } else {
+                if (hasClip) {
+                    val b = stroke.bounds()
+                    if (b != null && (b.right < cullLeft || b.left > cullRight || b.bottom < cullTop || b.top > cullBottom)) continue
+                }
                 drawStroke(canvas, stroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
             }
         }
@@ -136,6 +148,10 @@ object StrokeRenderer {
                 drawStroke(canvas, stroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
                 canvas.restore()
             } else {
+                if (hasClip) {
+                    val b = stroke.bounds()
+                    if (b != null && (b.right < cullLeft || b.left > cullRight || b.bottom < cullTop || b.top > cullBottom)) continue
+                }
                 drawStroke(canvas, stroke, 0f, 0f, isDarkPaper = page.backgroundColor == PaperBackgroundColor.DARK)
             }
         }

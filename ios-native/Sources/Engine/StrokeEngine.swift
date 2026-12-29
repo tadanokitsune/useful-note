@@ -629,18 +629,18 @@ enum EraserEngine {
     }
 
     /// Detects a deliberate rapid back-and-forth scribble gesture ("スクラッチ消し")
-    /// Strict heuristic (>=5 sharp 135°+ reversals & high path-to-diagonal density) to avoid false triggers during normal writing.
+    /// Balanced heuristic: ignores normal handwriting while reliably catching 2+ back-and-forth scribbles.
     static func isScratchGesture(points: [StrokePoint]) -> Bool {
-        guard points.count >= 22 else { return false }
+        guard points.count >= 14 else { return false }
         var verts: [StrokePoint] = [points[0]]
         for i in 1..<points.count {
             let prev = verts[verts.count - 1]
             let cur = points[i]
-            if hypot(cur.x - prev.x, cur.y - prev.y) >= 5.0 {
+            if hypot(cur.x - prev.x, cur.y - prev.y) >= 3.5 {
                 verts.append(cur)
             }
         }
-        guard verts.count >= 8 else { return false }
+        guard verts.count >= 6 else { return false }
 
         var minX = verts[0].x, maxX = verts[0].x, minY = verts[0].y, maxY = verts[0].y
         var totalLen = 0.0
@@ -651,7 +651,9 @@ enum EraserEngine {
             totalLen += hypot(p.x - verts[i - 1].x, p.y - verts[i - 1].y)
         }
         let diag = hypot(maxX - minX, maxY - minY)
-        guard diag >= 16.0, diag <= 190.0, totalLen >= 95.0, totalLen / diag >= 3.8 else { return false }
+        guard diag >= 10.0, diag <= 260.0, totalLen >= 42.0 else { return false }
+        let density = totalLen / diag
+        guard density >= 2.4 else { return false }
 
         var reversals = 0
         var prevUx = 0.0, prevUy = 0.0
@@ -660,12 +662,12 @@ enum EraserEngine {
             let dx = verts[i].x - verts[i - 1].x
             let dy = verts[i].y - verts[i - 1].y
             let segLen = hypot(dx, dy)
-            if segLen < 6.5 { continue }
+            if segLen < 3.0 { continue }
             let ux = dx / segLen
             let uy = dy / segLen
             if hasPrev {
                 let dot = prevUx * ux + prevUy * uy
-                if dot < -0.70 {
+                if dot < -0.55 {
                     reversals += 1
                     prevUx = ux
                     prevUy = uy
@@ -676,7 +678,7 @@ enum EraserEngine {
                 hasPrev = true
             }
         }
-        return reversals >= 5
+        return reversals >= 4 || (reversals >= 3 && density >= 3.0)
     }
 }
 

@@ -795,14 +795,23 @@ class NoteCanvasView(context: Context) : View(context) {
 
             canvas.save()
             canvas.clipRect(0f, 0f, pData.widthPt, pData.heightPt)
-            val useTileCache = !(isCurrent && isInteractiveSelMutation) && width > 16 && height > 16
+            val maxDim = max(pData.widthPt, pData.heightPt).coerceAtLeast(1f)
+            val desiredScale = zoomScale.coerceAtLeast(0.5f)
+            val desiredPx = maxDim * desiredScale
+            val canUseNativeTile = desiredPx <= 2560f
+            val existingTile = pageTileCache[pData.id]
+            val useGestureFastTile = (isTwoFingerGesture || isMomentumActive) && existingTile != null
+            val useTileCache = !(isCurrent && isInteractiveSelMutation) && width > 16 && height > 16 && (canUseNativeTile || useGestureFastTile)
             if (useTileCache) {
-                val maxDim = max(pData.widthPt, pData.heightPt).coerceAtLeast(1f)
-                val targetScale = (zoomScale.coerceAtLeast(0.5f)).coerceAtMost(2048f / maxDim)
+                val targetScale = desiredScale.coerceAtMost(2560f / maxDim)
                 val curPdfBg = if (isCurrent) pdfBackground else null
-                val existing = pageTileCache[pData.id]
-                val fastReuse = (isDrawing || isTwoFingerGesture || isMomentumActive) && existing != null
-                val tileBmp: Bitmap = if (fastReuse && existing != null) {
+                val existing = existingTile
+                val tileBmp: Bitmap = if (useGestureFastTile && existing != null) {
+                    existing.lastUsedMs = android.os.SystemClock.uptimeMillis()
+                    existing.bitmap
+                } else if (isDrawing && existing != null &&
+                    kotlin.math.abs(existing.renderScale - targetScale) / existing.renderScale.coerceAtLeast(0.1f) <= 0.10f
+                ) {
                     existing.lastUsedMs = android.os.SystemClock.uptimeMillis()
                     existing.bitmap
                 } else {
@@ -813,14 +822,14 @@ class NoteCanvasView(context: Context) : View(context) {
                         guide = if (isCurrent) writingGuideStyle else WritingGuideStyle.NONE
                     )
                     if (existing != null && existing.contentKey == key &&
-                        kotlin.math.abs(existing.renderScale - targetScale) / existing.renderScale.coerceAtLeast(0.1f) <= 0.2f
+                        kotlin.math.abs(existing.renderScale - targetScale) / existing.renderScale.coerceAtLeast(0.1f) <= 0.10f
                     ) {
                         existing.lastUsedMs = android.os.SystemClock.uptimeMillis()
                         existing.bitmap
                     } else {
-                        val bw = (pData.widthPt * targetScale).toInt().coerceIn(32, 2048)
-                        val bh = (pData.heightPt * targetScale).toInt().coerceIn(32, 2048)
-                        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.RGB_565)
+                        val bw = (pData.widthPt * targetScale).toInt().coerceIn(32, 2560)
+                        val bh = (pData.heightPt * targetScale).toInt().coerceIn(32, 2560)
+                        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
                         val bCanvas = Canvas(bmp)
                         bCanvas.scale(bw / pData.widthPt.coerceAtLeast(1f), bh / pData.heightPt.coerceAtLeast(1f))
                         StrokeRenderer.renderPage(
@@ -854,7 +863,7 @@ class NoteCanvasView(context: Context) : View(context) {
                     activeStroke?.let { StrokeRenderer.drawStroke(canvas, it) }
                 }
             } else {
-                if (isCurrent) {
+                if (isCurrent && isInteractiveSelMutation) {
                     pageTileCache.remove(pData.id)?.bitmap?.recycle()
                 }
                 StrokeRenderer.renderPage(

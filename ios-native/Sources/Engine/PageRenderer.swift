@@ -49,11 +49,15 @@ enum PageRenderer {
             drawPastedImage(in: ctx, item: img, image: imageProvider(img.fileName))
         }
 
-        // 4. Strokes (Highlighters first with multiply blend, then pens)
+        // 4. Strokes (Highlighters first with multiply blend, then pens) with clip-rect culling
+        let clipRect = ctx.boundingBoxOfClipPath.insetBy(dx: -20, dy: -20)
+        let shouldCull = !clipRect.isNull && !clipRect.isInfinite && clipRect.width > 0 && clipRect.height > 0
         for st in page.strokes where st.penType == .HIGHLIGHTER {
+            if shouldCull && !st.bounds.cgRect.intersects(clipRect) { continue }
             drawStroke(in: ctx, stroke: st)
         }
         for st in page.strokes where st.penType != .HIGHLIGHTER {
+            if shouldCull && !st.bounds.cgRect.intersects(clipRect) { continue }
             drawStroke(in: ctx, stroke: st)
         }
         if let active = activeStroke {

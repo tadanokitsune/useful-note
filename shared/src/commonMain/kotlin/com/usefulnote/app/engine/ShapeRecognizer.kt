@@ -1002,19 +1002,19 @@ object ShapeRecognizer {
      * Japanese/English writing never false-triggers.
      */
     fun isScratchOutGesture(points: List<StrokePoint>): Boolean {
-        if (points.size < 22) return false
+        if (points.size < 14) return false
 
-        // Subsample points with minimum spacing of 5.0pt to ignore finger/stylus micro-jitter
+        // Subsample points with minimum spacing of 3.5pt to ignore finger/stylus micro-jitter
         val verts = mutableListOf<StrokePoint>()
         verts.add(points.first())
         for (i in 1 until points.size) {
             val prev = verts.last()
             val cur = points[i]
-            if (hypot(cur.x - prev.x, cur.y - prev.y) >= 5.0f) {
+            if (hypot(cur.x - prev.x, cur.y - prev.y) >= 3.5f) {
                 verts.add(cur)
             }
         }
-        if (verts.size < 8) return false
+        if (verts.size < 6) return false
 
         var minX = Float.POSITIVE_INFINITY
         var minY = Float.POSITIVE_INFINITY
@@ -1034,10 +1034,11 @@ object ShapeRecognizer {
         }
 
         val diag = hypot(maxX - minX, maxY - minY)
-        if (diag < 16f || diag > 190f || totalLen < 95f) return false
-        if (totalLen / diag < 3.8f) return false
+        if (diag < 10f || diag > 260f || totalLen < 42f) return false
+        val density = totalLen / diag
+        if (density < 2.4f) return false
 
-        // Count sharp direction reversals (angle > ~135 degrees, cos < -0.70)
+        // Count sharp direction reversals (angle > ~123 degrees, cos < -0.55)
         var reversals = 0
         var prevUx = 0f
         var prevUy = 0f
@@ -1046,12 +1047,12 @@ object ShapeRecognizer {
             val dx = verts[i].x - verts[i - 1].x
             val dy = verts[i].y - verts[i - 1].y
             val segLen = hypot(dx, dy)
-            if (segLen < 6.5f) continue
+            if (segLen < 3.0f) continue
             val ux = dx / segLen
             val uy = dy / segLen
             if (hasPrevDir) {
                 val dot = prevUx * ux + prevUy * uy
-                if (dot < -0.70f) {
+                if (dot < -0.55f) {
                     reversals++
                     prevUx = ux
                     prevUy = uy
@@ -1062,7 +1063,7 @@ object ShapeRecognizer {
                 hasPrevDir = true
             }
         }
-        return reversals >= 5
+        return reversals >= 4 || (reversals >= 3 && density >= 3.0f)
     }
 
     fun isClosedShape(kind: RecognizedShapeKind): Boolean = when (kind) {
