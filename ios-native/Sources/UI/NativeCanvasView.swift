@@ -805,7 +805,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                 let pts = store.shapeToolMode == .RECTANGLE
                     ? ShapeRecognizer.buildRectPoints(from: pt, to: pt)
                     : ShapeRecognizer.buildEllipsePoints(from: pt, to: pt)
-                activeStroke = Stroke(penType: .BALLPOINT, colorArgb: colorArgb, baseWidth: width, alpha: 1.0, points: pts, isShape: true, lineStyle: lineStyle, fillColorArgb: fill)
+                activeStroke = Stroke(penType: .BALLPOINT, colorArgb: colorArgb, baseWidth: width, alpha: 1.0, points: pts, isShape: true, fillColorArgb: fill, lineStyle: lineStyle)
             }
             lastRawPt = pt
             setNeedsDisplay()
