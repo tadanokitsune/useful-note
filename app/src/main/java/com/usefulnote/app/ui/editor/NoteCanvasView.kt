@@ -51,6 +51,10 @@ interface NoteCanvasCallbacks {
     fun onShapeSnappedFeedback(labelJa: String)
     fun onZoomTargetMoved(newRect: RectBounds)
     fun onTextBoxTap(pageX: Float, pageY: Float)
+    fun onTextBoxTapWithView(pageX: Float, pageY: Float, viewX: Float, viewY: Float) {
+        onTextBoxTap(pageX, pageY)
+    }
+    fun onEmptyAreaLongPress(viewX: Float, viewY: Float, pageX: Float, pageY: Float) {}
     fun onTextBoxSelected(textBox: com.usefulnote.app.model.TextBoxItem)
     fun onImageTapped(imageId: String) {}
     fun onHyperlinkTapped(linkTarget: String) {}
@@ -305,6 +309,39 @@ class NoteCanvasView(context: Context) : View(context) {
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             invalidate()
         }
+    }
+
+    // Empty-area long-press context menu (Paste / Insert Text / Insert Image)
+    private var emptyLongPressViewX = 0f
+    private var emptyLongPressViewY = 0f
+    private var emptyLongPressPageX = 0f
+    private var emptyLongPressPageY = 0f
+    private var emptyLongPressFired = false
+    private val emptyLongPressRunnable = Runnable {
+        if (!isTwoFingerGesture && !isDrawing && !isErasing && !isPdfTextSelecting) {
+            emptyLongPressFired = true
+            isDraggingLassoPolygon = false
+            isDraggingLassoRect = false
+            lassoPolygon.clear()
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            callbacks?.onEmptyAreaLongPress(
+                emptyLongPressViewX,
+                emptyLongPressViewY,
+                emptyLongPressPageX,
+                emptyLongPressPageY
+            )
+            invalidate()
+        }
+    }
+
+    private fun isPointOnEmptyCanvas(px: Float, py: Float): Boolean {
+        val hitText = page.textBoxes.any { it.tightTextBounds().expanded(8f).contains(px, py) }
+        if (hitText) return false
+        val hitImg = page.images.any { it.bounds().expanded(6f).contains(px, py) }
+        if (hitImg) return false
+        val hitTape = page.maskTapes.any { it.bounds().expanded(6f).contains(px, py) }
+        if (hitTape) return false
+        return true
     }
 
     // Post-snap shape vertex fine-tuning state
@@ -1495,8 +1532,30 @@ class NoteCanvasView(context: Context) : View(context) {
                     readOnlyDownX = event.x
                     readOnlyDownY = event.y
                     readOnlyDownTimeMs = event.eventTime
+                    emptyLongPressFired = false
+                    mainHandler.removeCallbacks(emptyLongPressRunnable)
+                    if (!isTwoFingerGesture && isPointOnEmptyCanvas(fpx, fpy)) {
+                        emptyLongPressViewX = event.x
+                        emptyLongPressViewY = event.y
+                        emptyLongPressPageX = fpx
+                        emptyLongPressPageY = fpy
+                        mainHandler.postDelayed(emptyLongPressRunnable, 520L)
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (hypot(event.x - readOnlyDownX, event.y - readOnlyDownY) > 14f) {
+                        mainHandler.removeCallbacks(emptyLongPressRunnable)
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    mainHandler.removeCallbacks(emptyLongPressRunnable)
                 }
                 MotionEvent.ACTION_UP -> {
+                    mainHandler.removeCallbacks(emptyLongPressRunnable)
+                    if (emptyLongPressFired) {
+                        emptyLongPressFired = false
+                        return true
+                    }
                     val dx = event.x - readOnlyDownX
                     val dy = event.y - readOnlyDownY
                     val dur = event.eventTime - readOnlyDownTimeMs
@@ -1643,7 +1702,7 @@ class NoteCanvasView(context: Context) : View(context) {
                         if (hitText != null) {
                             callbacks?.onTextBoxSelected(hitText)
                         } else {
-                            callbacks?.onTextBoxTap(px, py)
+                            callbacks?.onTextBoxTapWithView(px, py, pointerX, pointerY)
                         }
                     }
                     ActiveTool.TAPE -> {
@@ -1711,6 +1770,15 @@ class NoteCanvasView(context: Context) : View(context) {
                         } else {
                             callbacks?.onSelectionCleared()
                             lassoPolygon.clear()
+                            emptyLongPressFired = false
+                            mainHandler.removeCallbacks(emptyLongPressRunnable)
+                            if (isPointOnEmptyCanvas(px, py)) {
+                                emptyLongPressViewX = pointerX
+                                emptyLongPressViewY = pointerY
+                                emptyLongPressPageX = px
+                                emptyLongPressPageY = py
+                                mainHandler.postDelayed(emptyLongPressRunnable, 520L)
+                            }
                             if (lassoMode == LassoMode.RECTANGLE) {
                                 isDraggingLassoRect = true
                                 lassoRectStartX = px
@@ -1729,6 +1797,9 @@ class NoteCanvasView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (hypot(pointerX - emptyLongPressViewX, pointerY - emptyLongPressViewY) > 14f) {
+                    mainHandler.removeCallbacks(emptyLongPressRunnable)
+                }
                 if (isRotatingRuler) {
                     var deg = Math.toDegrees(
                         kotlin.math.atan2((py - rulerCenterY).toDouble(), (px - rulerCenterX).toDouble())
@@ -1892,6 +1963,11 @@ class NoteCanvasView(context: Context) : View(context) {
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 mainHandler.removeCallbacks(holdSnapRunnable)
+                mainHandler.removeCallbacks(emptyLongPressRunnable)
+                if (emptyLongPressFired) {
+                    emptyLongPressFired = false
+                    return true
+                }
                 if (isRotatingRuler || isDraggingRuler || isResizingZoomTargetWidth || isDraggingZoomTarget) {
                     isRotatingRuler = false
                     isDraggingRuler = false

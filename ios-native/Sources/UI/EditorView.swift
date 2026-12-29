@@ -16,6 +16,7 @@ struct EditorView: View {
     @State private var showPhotoPicker = false
     @State private var showSettingsSheet = false
     @State private var showLassoPopover = false
+    @State private var showTextPopover = false
     @State private var showPageTemplateSheet = false
     @State private var showClearPageConfirm = false
     @State private var showSaveStickerAlert = false
@@ -243,8 +244,9 @@ struct EditorView: View {
                         .zIndex(28)
                     }
 
-                    // Selected TextBox Nearby Option Bar (Edit / Link / Front / Back / Delete)
-                    if let selTbId = store.selectedTextBoxId,
+                    // Selected TextBox Nearby Option Bar (only when not inline-editing)
+                    if store.editingTextBox == nil,
+                       let selTbId = store.selectedTextBoxId,
                        let page = store.currentPage,
                        let tb = page.textBoxes.first(where: { $0.id == selTbId }),
                        !store.isPresentation {
@@ -254,38 +256,122 @@ struct EditorView: View {
                             let cx = min(max(barW * 0.5 + 12, vr.midX), max(barW * 0.5 + 12, geo.size.width - barW * 0.5 - 12))
                             let preferAbove = vr.minY > 64
                             let cy = preferAbove ? max(30, vr.minY - 26) : min(geo.size.height - 30, vr.maxY + 28)
-                            HStack(spacing: 10) {
+                            HStack(spacing: 12) {
                                 Button {
+                                    store.textSettings.fontFamily = tb.fontFamily
+                                    store.textSettings.fontSizePt = tb.fontSizePt
+                                    store.textSettings.colorArgb = tb.colorArgb
+                                    store.textSettings.isBold = tb.isBold
+                                    store.textSettings.isItalic = tb.isItalic
+                                    store.textSettings.isUnderline = tb.isUnderline
+                                    store.textSettings.textAlign = tb.textAlign
+                                    store.textSettings.listStyle = tb.listStyle
+                                    store.textSettings.isVertical = tb.isVertical
                                     store.editingTextBox = tb
-                                } label: { Label("編集", systemImage: "pencil") }
+                                } label: { Image(systemName: "pencil") }
+                                    .accessibilityLabel("編集")
                                 if let urlStr = tb.linkUrl, let url = URL(string: urlStr) {
                                     Button {
                                         UIApplication.shared.open(url)
-                                    } label: { Label("開く", systemImage: "link") }
+                                    } label: { Image(systemName: "link") }
+                                        .accessibilityLabel("リンクを開く")
                                 }
                                 Button {
                                     store.reorderTextBoxLayer(tb.id, action: .BRING_TO_FRONT)
                                 } label: { Image(systemName: "square.2.layers.3d.top.filled") }
+                                    .accessibilityLabel("最前面")
                                 Button {
                                     store.reorderTextBoxLayer(tb.id, action: .SEND_TO_BACK)
                                 } label: { Image(systemName: "square.2.layers.3d.bottom.filled") }
+                                    .accessibilityLabel("最背面")
                                 Button(role: .destructive) {
                                     store.deleteTextBox(tb.id)
                                 } label: { Image(systemName: "trash") }
+                                    .accessibilityLabel("削除")
                                 Button {
                                     store.selectedTextBoxId = nil
                                     store.selectedTextBoxViewRect = nil
                                 } label: { Image(systemName: "xmark") }
+                                    .accessibilityLabel("閉じる")
                             }
-                            .font(.caption.bold())
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                            .font(.system(size: 15, weight: .semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
                             .background(.ultraThinMaterial)
                             .clipShape(Capsule())
                             .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
                             .position(x: cx, y: cy)
                         }
                         .zIndex(27)
+                    }
+
+                    // Inline Direct TextBox Editor (directly inside the box on canvas!)
+                    if store.editingTextBox != nil && !store.isPresentation {
+                        GeometryReader { geo in
+                            Color.black.opacity(0.001)
+                                .contentShape(Rectangle())
+                                .onTapGesture { store.commitEditingTextBox() }
+                            let vr = store.selectedTextBoxViewRect ?? CGRect(x: geo.size.width * 0.5 - 130, y: geo.size.height * 0.3, width: 260, height: 96)
+                            let boxW = min(max(220, vr.width), geo.size.width - 28)
+                            let boxH = max(84, vr.height)
+                            let cx = min(max(boxW * 0.5 + 14, vr.midX), max(boxW * 0.5 + 14, geo.size.width - boxW * 0.5 - 14))
+                            let cy = min(max(boxH * 0.5 + 64, vr.midY), max(boxH * 0.5 + 64, geo.size.height - boxH * 0.5 - 24))
+                            inlineTextEditorCard(width: boxW, minHeight: boxH)
+                                .position(x: cx, y: cy)
+                        }
+                        .zIndex(28)
+                    }
+
+                    // Floating Text Formatting Bar (shown while Text tool is active or inline editing!)
+                    if (store.activeTool == .TEXT || store.editingTextBox != nil) && !store.isPresentation && !store.isReadOnly {
+                        VStack {
+                            floatingTextBar
+                                .padding(.top, 8)
+                            Spacer()
+                        }
+                        .frame(maxWidth: .infinity)
+                        .zIndex(29)
+                    }
+
+                    // Empty-Area Long-Press Context Menu (Paste / Text Input / Image)
+                    if let ctx = store.emptyLongPressMenu, !store.isPresentation && !store.isReadOnly {
+                        GeometryReader { geo in
+                            Color.black.opacity(0.001)
+                                .contentShape(Rectangle())
+                                .onTapGesture { store.emptyLongPressMenu = nil }
+                            let cx = min(max(130, ctx.viewPos.x), max(130, geo.size.width - 130))
+                            let cy = min(max(44, ctx.viewPos.y - 26), max(44, geo.size.height - 44))
+                            HStack(spacing: 10) {
+                                Button {
+                                    store.emptyLongPressMenu = nil
+                                    store.smartPasteFromClipboard()
+                                } label: {
+                                    Label("ペースト", systemImage: "doc.on.clipboard")
+                                }
+                                Divider().frame(height: 18)
+                                Button {
+                                    store.startInlineTextBox(at: ctx.pagePt, viewPos: ctx.viewPos)
+                                } label: {
+                                    Label("テキスト入力", systemImage: "textformat")
+                                }
+                                Divider().frame(height: 18)
+                                Button {
+                                    store.emptyLongPressMenu = nil
+                                    showPhotoPicker = true
+                                } label: {
+                                    Image(systemName: "photo")
+                                }
+                                .accessibilityLabel("画像貼付")
+                            }
+                            .font(.caption.bold())
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(.ultraThinMaterial)
+                            .clipShape(Capsule())
+                            .shadow(color: .black.opacity(0.24), radius: 10, y: 4)
+                            .position(x: cx, y: cy)
+                        }
+                        .zIndex(35)
                     }
 
                     // Presentation Mode Exit Pill
@@ -335,21 +421,6 @@ struct EditorView: View {
         }
         .sheet(isPresented: $showShareSheet) {
             ShareActivityView(items: shareItems)
-        }
-        .sheet(item: $store.editingTextBox) { tb in
-            TextBoxEditorSheet(item: tb) { saved in
-                store.mutateCurrentPage(pushUndo: true) { p in
-                    if let idx = p.textBoxes.firstIndex(where: { $0.id == saved.id }) {
-                        if saved.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            p.textBoxes.remove(at: idx)
-                        } else {
-                            p.textBoxes[idx] = saved
-                        }
-                    } else if !saved.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        p.textBoxes.append(saved)
-                    }
-                }
-            }
         }
         .sheet(isPresented: $showSettingsSheet) {
             SettingsSheet(store: store)
@@ -568,6 +639,12 @@ struct EditorView: View {
                             } else {
                                 store.activeTool = .LASSO
                             }
+                        } else if tool == .TEXT {
+                            if isSel {
+                                showTextPopover = true
+                            } else {
+                                store.activeTool = .TEXT
+                            }
                         } else {
                             store.activeTool = tool
                         }
@@ -598,11 +675,14 @@ struct EditorView: View {
                             ? $showPenPopover
                             : (tool == .ERASER
                                 ? $showEraserPopover
-                                : (tool == .LASSO ? $showLassoPopover : .constant(false)))
+                                : (tool == .LASSO
+                                    ? $showLassoPopover
+                                    : (tool == .TEXT ? $showTextPopover : .constant(false))))
                     ) {
                         if tool == .PEN { penSettingsPopover }
                         else if tool == .ERASER { eraserSettingsPopover }
-                        else { lassoSettingsPopover }
+                        else if tool == .LASSO { lassoSettingsPopover }
+                        else { textSettingsPopover }
                     }
 
                     // Mask tape reveal-all / hide-all pills
@@ -896,32 +976,258 @@ struct EditorView: View {
         .frame(width: 270)
     }
 
+    private func updateTextStyle(_ mutate: (inout TextStyleSettings) -> Void) {
+        mutate(&store.textSettings)
+        if var tb = store.editingTextBox {
+            tb.fontFamily = store.textSettings.fontFamily
+            tb.fontSizePt = store.textSettings.fontSizePt
+            tb.colorArgb = store.textSettings.colorArgb
+            tb.isBold = store.textSettings.isBold
+            tb.isItalic = store.textSettings.isItalic
+            tb.isUnderline = store.textSettings.isUnderline
+            tb.textAlign = store.textSettings.textAlign
+            tb.listStyle = store.textSettings.listStyle
+            tb.isVertical = store.textSettings.isVertical
+            store.editingTextBox = tb
+        }
+    }
+
+    private var textSettingsPopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("テキスト設定").font(.caption.bold()).foregroundStyle(.secondary)
+            Picker("フォント", selection: Binding(
+                get: { store.textSettings.fontFamily },
+                set: { v in updateTextStyle { $0.fontFamily = v } }
+            )) {
+                Text("ゴシック").tag("SYSTEM")
+                Text("明朝").tag("SERIF")
+                Text("丸文字").tag("ROUNDED")
+                Text("等幅").tag("MONOSPACE")
+            }
+            .pickerStyle(.segmented)
+
+            HStack {
+                Text("文字サイズ: \(Int(store.textSettings.fontSizePt)) pt").font(.caption.bold())
+                Spacer()
+            }
+            Slider(value: Binding(
+                get: { store.textSettings.fontSizePt },
+                set: { v in updateTextStyle { $0.fontSizePt = v } }
+            ), in: 10...48, step: 1)
+
+            HStack(spacing: 8) {
+                Button { updateTextStyle { $0.isBold.toggle() } } label: {
+                    Text("B").bold().frame(width: 32, height: 28)
+                }
+                .buttonStyle(.bordered)
+                .tint(store.textSettings.isBold ? .accentColor : .secondary)
+
+                Button { updateTextStyle { $0.isItalic.toggle() } } label: {
+                    Text("I").italic().frame(width: 32, height: 28)
+                }
+                .buttonStyle(.bordered)
+                .tint(store.textSettings.isItalic ? .accentColor : .secondary)
+
+                Button { updateTextStyle { $0.isUnderline.toggle() } } label: {
+                    Text("U").underline().frame(width: 32, height: 28)
+                }
+                .buttonStyle(.bordered)
+                .tint(store.textSettings.isUnderline ? .accentColor : .secondary)
+
+                Spacer()
+                Toggle("縦書き", isOn: Binding(
+                    get: { store.textSettings.isVertical },
+                    set: { v in updateTextStyle { $0.isVertical = v } }
+                ))
+                .labelsHidden()
+                Text("縦").font(.caption.bold())
+            }
+
+            Picker("箇条書き", selection: Binding(
+                get: { store.textSettings.listStyle },
+                set: { v in updateTextStyle { $0.listStyle = v } }
+            )) {
+                Text("なし").tag("NONE")
+                Text("• 点").tag("BULLET")
+                Text("1. 数字").tag("NUMBERED")
+                Text("☐ チェック").tag("CHECKLIST")
+            }
+            .pickerStyle(.segmented)
+
+            HStack(spacing: 8) {
+                ForEach([Int32.argb(0xFF1A1C20), .argb(0xFFDC2626), .argb(0xFF2563EB), .argb(0xFF15803D), .argb(0xFF7C3AED), .argb(0xFFD97706)], id: \.self) { c in
+                    Circle()
+                        .fill(c.swiftUIColor)
+                        .frame(width: 24, height: 24)
+                        .overlay(Circle().stroke(store.textSettings.colorArgb == c ? Color.accentColor : Color.clear, lineWidth: 2.5))
+                        .onTapGesture { updateTextStyle { $0.colorArgb = c } }
+                }
+            }
+        }
+        .padding()
+        .frame(width: 300)
+    }
+
+    private var floatingTextBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Menu {
+                    Button("ゴシック") { updateTextStyle { $0.fontFamily = "SYSTEM" } }
+                    Button("明朝") { updateTextStyle { $0.fontFamily = "SERIF" } }
+                    Button("丸文字") { updateTextStyle { $0.fontFamily = "ROUNDED" } }
+                    Button("等幅") { updateTextStyle { $0.fontFamily = "MONOSPACE" } }
+                } label: {
+                    Text(store.textSettings.fontFamily == "SERIF" ? "明朝" : (store.textSettings.fontFamily == "ROUNDED" ? "丸" : (store.textSettings.fontFamily == "MONOSPACE" ? "等幅" : "ゴシック")))
+                        .font(.caption.bold())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color(.secondarySystemBackground))
+                        .clipShape(Capsule())
+                }
+
+                Button { updateTextStyle { $0.fontSizePt = max(10, $0.fontSizePt - 2) } } label: {
+                    Image(systemName: "minus.circle")
+                }
+                Text("\(Int(store.textSettings.fontSizePt))").font(.caption.bold().monospacedDigit())
+                Button { updateTextStyle { $0.fontSizePt = min(48, $0.fontSizePt + 2) } } label: {
+                    Image(systemName: "plus.circle")
+                }
+
+                Divider().frame(height: 18)
+
+                Button { updateTextStyle { $0.isBold.toggle() } } label: {
+                    Text("B").font(.caption.bold())
+                        .padding(.horizontal, 6).padding(.vertical, 4)
+                        .background(store.textSettings.isBold ? Color.accentColor : Color.clear)
+                        .foregroundStyle(store.textSettings.isBold ? .white : .primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                Button { updateTextStyle { $0.isItalic.toggle() } } label: {
+                    Text("I").font(.caption.italic())
+                        .padding(.horizontal, 6).padding(.vertical, 4)
+                        .background(store.textSettings.isItalic ? Color.accentColor : Color.clear)
+                        .foregroundStyle(store.textSettings.isItalic ? .white : .primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                Button { updateTextStyle { $0.isUnderline.toggle() } } label: {
+                    Text("U").font(.caption).underline()
+                        .padding(.horizontal, 6).padding(.vertical, 4)
+                        .background(store.textSettings.isUnderline ? Color.accentColor : Color.clear)
+                        .foregroundStyle(store.textSettings.isUnderline ? .white : .primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+
+                Divider().frame(height: 18)
+
+                Button { updateTextStyle { $0.listStyle = $0.listStyle == "BULLET" ? "NONE" : "BULLET" } } label: {
+                    Image(systemName: "list.bullet")
+                        .padding(5)
+                        .background(store.textSettings.listStyle == "BULLET" ? Color.accentColor : Color.clear)
+                        .foregroundStyle(store.textSettings.listStyle == "BULLET" ? .white : .primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                Button { updateTextStyle { $0.listStyle = $0.listStyle == "NUMBERED" ? "NONE" : "NUMBERED" } } label: {
+                    Image(systemName: "list.number")
+                        .padding(5)
+                        .background(store.textSettings.listStyle == "NUMBERED" ? Color.accentColor : Color.clear)
+                        .foregroundStyle(store.textSettings.listStyle == "NUMBERED" ? .white : .primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                Button { updateTextStyle { $0.listStyle = $0.listStyle == "CHECKLIST" ? "NONE" : "CHECKLIST" } } label: {
+                    Image(systemName: "checklist")
+                        .padding(5)
+                        .background(store.textSettings.listStyle == "CHECKLIST" ? Color.accentColor : Color.clear)
+                        .foregroundStyle(store.textSettings.listStyle == "CHECKLIST" ? .white : .primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+
+                Divider().frame(height: 18)
+
+                ForEach([Int32.argb(0xFF1A1C20), .argb(0xFFDC2626), .argb(0xFF2563EB), .argb(0xFF15803D), .argb(0xFF7C3AED)], id: \.self) { c in
+                    Circle()
+                        .fill(c.swiftUIColor)
+                        .frame(width: 20, height: 20)
+                        .overlay(Circle().stroke(store.textSettings.colorArgb == c ? Color.accentColor : Color.white, lineWidth: 2))
+                        .onTapGesture { updateTextStyle { $0.colorArgb = c } }
+                }
+
+                if store.editingTextBox != nil {
+                    Button { store.commitEditingTextBox() } label: {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+            }
+            .font(.system(size: 14, weight: .semibold))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+        }
+        .frame(maxWidth: min(620, UIScreen.main.bounds.width - 24))
+        .background(.ultraThinMaterial)
+        .clipShape(Capsule())
+        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+    }
+
+    private func inlineTextEditorCard(width: CGFloat, minHeight: CGFloat) -> some View {
+        let tb = store.editingTextBox ?? TextBoxItem(text: "", x: 0, y: 0)
+        let design: Font.Design = tb.fontFamily == "SERIF" ? .serif : (tb.fontFamily == "ROUNDED" ? .rounded : (tb.fontFamily == "MONOSPACE" ? .monospaced : .default))
+        return VStack(spacing: 4) {
+            TextEditor(text: Binding(
+                get: { store.editingTextBox?.text ?? "" },
+                set: { newVal in
+                    guard var cur = store.editingTextBox else { return }
+                    cur.text = newVal
+                    store.editingTextBox = cur
+                }
+            ))
+            .font(.system(size: CGFloat(tb.fontSizePt), weight: tb.isBold ? .bold : .regular, design: design))
+            .italic(tb.isItalic)
+            .underline(tb.isUnderline)
+            .foregroundStyle(tb.colorArgb.swiftUIColor)
+            .scrollContentBackground(.hidden)
+            .padding(6)
+            .frame(width: width, height: max(minHeight, CGFloat(max(2, tb.text.components(separatedBy: "\n").count)) * CGFloat(tb.fontSizePt * 1.45) + 24))
+            .background(Color(.systemBackground).opacity(0.88))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(style: StrokeStyle(lineWidth: 1.8, dash: [5, 3]))
+                    .foregroundStyle(Color.accentColor)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
+        }
+    }
+
     // MARK: - Full Lasso Action Bar
 
     private var lassoActionBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                // High-Res Screenshot (including PDF background!)
+            HStack(spacing: 14) {
                 Button {
                     store.cropSelectionAndPasteAsImage()
-                } label: { Label("スクショ貼付", systemImage: "camera.viewfinder") }
+                } label: { Image(systemName: "camera.viewfinder") }
+                    .accessibilityLabel("スクショ貼付")
 
                 Button {
                     store.copyLassoScreenshotToClipboard()
-                } label: { Label("コピー", systemImage: "doc.on.clipboard") }
+                } label: { Image(systemName: "doc.on.clipboard") }
+                    .accessibilityLabel("コピー")
 
                 if store.selection.hasElements {
                     Button {
                         store.duplicateLassoSelection()
-                    } label: { Label("複製", systemImage: "plus.square.on.square") }
+                    } label: { Image(systemName: "plus.square.on.square") }
+                        .accessibilityLabel("複製")
 
                     Button {
                         store.scaleLassoSelectionByFactor(0.8)
-                    } label: { Text("0.8×") }
+                    } label: { Image(systemName: "minus.magnifyingglass") }
+                        .accessibilityLabel("縮小")
 
                     Button {
                         store.scaleLassoSelectionByFactor(1.25)
-                    } label: { Text("1.25×") }
+                    } label: { Image(systemName: "plus.magnifyingglass") }
+                        .accessibilityLabel("拡大")
 
                     Button {
                         let sel = store.selection
@@ -932,11 +1238,13 @@ struct EditorView: View {
                             for i in p.textBoxes.indices where sel.textBoxIds.contains(p.textBoxes[i].id) { p.textBoxes[i].groupId = gid }
                         }
                         store.showBanner("グループ化しました")
-                    } label: { Label("グループ", systemImage: "rectangle.3.group") }
+                    } label: { Image(systemName: "rectangle.3.group") }
+                        .accessibilityLabel("グループ化")
 
                     Button {
                         store.ungroupLassoSelection()
-                    } label: { Label("解除", systemImage: "rectangle.3.group.bubble.left") }
+                    } label: { Image(systemName: "rectangle.3.group.bubble.left") }
+                        .accessibilityLabel("グループ解除")
 
                     Button {
                         let sel = store.selection
@@ -945,7 +1253,8 @@ struct EditorView: View {
                             for i in p.strokes.indices where sel.strokeIds.contains(p.strokes[i].id) { p.strokes[i].colorArgb = newColor }
                         }
                         store.showBanner("選択中の色を変更しました")
-                    } label: { Label("色変更", systemImage: "paintpalette") }
+                    } label: { Image(systemName: "paintpalette") }
+                        .accessibilityLabel("色変更")
 
                     if !store.selection.strokeIds.isEmpty {
                         Menu {
@@ -955,8 +1264,9 @@ struct EditorView: View {
                                 }
                             }
                         } label: {
-                            Label("太さ", systemImage: "lineweight")
+                            Image(systemName: "lineweight")
                         }
+                        .accessibilityLabel("太さ")
                     }
 
                     Menu {
@@ -964,12 +1274,14 @@ struct EditorView: View {
                             Button(act.labelJa) { store.reorderLassoSelectionLayer(act) }
                         }
                     } label: {
-                        Label("順序", systemImage: "square.3.layers.3d")
+                        Image(systemName: "square.3.layers.3d")
                     }
+                    .accessibilityLabel("レイヤー順序")
 
                     Button {
                         store.recognizeLassoToText()
-                    } label: { Label("文字変換", systemImage: "text.viewfinder") }
+                    } label: { Image(systemName: "text.viewfinder") }
+                        .accessibilityLabel("文字変換")
 
                     if store.selection.imageIds.count == 1,
                        let imgId = store.selection.imageIds.first,
@@ -977,14 +1289,16 @@ struct EditorView: View {
                        let imgItem = page.images.first(where: { $0.id == imgId }) {
                         Button {
                             store.croppingImageItem = imgItem
-                        } label: { Label("トリミング", systemImage: "crop") }
+                        } label: { Image(systemName: "crop") }
+                            .accessibilityLabel("トリミング")
                     }
 
                     if !store.selection.strokeIds.isEmpty {
                         Button {
                             stickerNameInput = ""
                             showSaveStickerAlert = true
-                        } label: { Label("ステッカー", systemImage: "sparkles") }
+                        } label: { Image(systemName: "sparkles") }
+                            .accessibilityLabel("ステッカー登録")
                     }
 
                     Button(role: .destructive) {
@@ -995,16 +1309,18 @@ struct EditorView: View {
                             p.textBoxes.removeAll { sel.textBoxIds.contains($0.id) }
                         }
                         store.selection = LassoSelection()
-                    } label: { Label("削除", systemImage: "trash") }
+                    } label: { Image(systemName: "trash") }
+                        .accessibilityLabel("削除")
                 }
 
                 Button { store.selection = LassoSelection() } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("選択解除")
             }
-            .font(.caption.bold())
+            .font(.system(size: 15, weight: .semibold))
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
         }
-        .frame(maxWidth: min(680, UIScreen.main.bounds.width - 24))
+        .frame(maxWidth: min(560, UIScreen.main.bounds.width - 24))
         .background(.ultraThinMaterial)
         .clipShape(Capsule())
         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)

@@ -422,18 +422,48 @@ function drawPastedImage(
   ctx.restore();
 }
 
+function formatListText(raw: string, listStyle?: string): string {
+  if (!listStyle || listStyle === 'NONE') return raw;
+  return raw
+    .split('\n')
+    .map((line, idx) => {
+      const tr = line.trim();
+      if (!tr) return line;
+      if (listStyle === 'BULLET') return tr.startsWith('• ') || tr.startsWith('・') ? line : `• ${line}`;
+      if (listStyle === 'NUMBERED') {
+        const pref = `${idx + 1}. `;
+        return tr.startsWith(pref) ? line : `${pref}${line}`;
+      }
+      if (listStyle === 'CHECKLIST') return tr.startsWith('☐ ') || tr.startsWith('☑ ') ? line : `☐ ${line}`;
+      return line;
+    })
+    .join('\n');
+}
+
 function drawTextBox(ctx: CanvasRenderingContext2D, tb: TextBoxItem): void {
   if (!tb.text) return;
   ctx.save();
   const hasLink = Boolean(tb.linkUrl && tb.linkUrl.trim());
   ctx.fillStyle = hasLink ? '#2563eb' : argbToRgba(tb.colorArgb, 1);
-  ctx.font = `${tb.fontSizePt}px "Noto Sans JP", "Hiragino Sans", "Yu Gothic", "Meiryo", "Noto Sans SC", "Noto Sans TC", "Noto Sans KR", "PingFang SC", "Apple SD Gothic Neo", -apple-system, BlinkMacSystemFont, sans-serif`;
+  const weight = tb.isBold ? '700 ' : '';
+  const italic = tb.isItalic ? 'italic ' : '';
+  const family =
+    tb.fontFamily === 'SERIF'
+      ? '"Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif'
+      : tb.fontFamily === 'MONOSPACE'
+      ? 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+      : tb.fontFamily === 'ROUNDED'
+      ? '"Hiragino Maru Gothic ProN", "Yu Gothic", "Rounded Mplus 1c", sans-serif'
+      : '"Noto Sans JP", "Hiragino Sans", "Yu Gothic", "Meiryo", -apple-system, BlinkMacSystemFont, sans-serif';
+  ctx.font = `${italic}${weight}${tb.fontSizePt}px ${family}`;
   ctx.textBaseline = 'top';
+
+  const displayText = formatListText(tb.text, tb.listStyle);
 
   if (tb.isVertical) {
     const colStep = tb.fontSizePt * 1.35;
     const charStep = tb.fontSizePt * 1.08;
-    const lines = tb.text.split('\n');
+    const lines = displayText.split('\n');
     lines.forEach((line, colIdx) => {
       const cx = tb.x - colIdx * colStep;
       for (let i = 0; i < line.length; i++) {
@@ -441,18 +471,23 @@ function drawTextBox(ctx: CanvasRenderingContext2D, tb: TextBoxItem): void {
       }
     });
   } else {
-    const lines = tb.text.split('\n');
+    const lines = displayText.split('\n');
     const lineH = tb.fontSizePt * 1.35;
+    const boxW = tb.maxWidthPt ?? 220;
+    const align = tb.textAlign ?? 'LEFT';
+    ctx.textAlign = align === 'CENTER' ? 'center' : align === 'RIGHT' ? 'right' : 'left';
+    const baseX = align === 'CENTER' ? tb.x + boxW * 0.5 : align === 'RIGHT' ? tb.x + boxW : tb.x;
     lines.forEach((line, idx) => {
       const ly = tb.y + idx * lineH;
-      ctx.fillText(line, tb.x, ly);
-      if (hasLink) {
+      ctx.fillText(line, baseX, ly);
+      if (hasLink || tb.isUnderline) {
         const w = ctx.measureText(line).width;
-        ctx.strokeStyle = '#2563eb';
+        const startX = align === 'CENTER' ? baseX - w * 0.5 : align === 'RIGHT' ? baseX - w : baseX;
+        ctx.strokeStyle = hasLink ? '#2563eb' : argbToRgba(tb.colorArgb, 1);
         ctx.lineWidth = Math.max(0.8, tb.fontSizePt * 0.06);
         ctx.beginPath();
-        ctx.moveTo(tb.x, ly + tb.fontSizePt + 1.5);
-        ctx.lineTo(tb.x + w, ly + tb.fontSizePt + 1.5);
+        ctx.moveTo(startX, ly + tb.fontSizePt + 1.5);
+        ctx.lineTo(startX + w, ly + tb.fontSizePt + 1.5);
         ctx.stroke();
       }
     });

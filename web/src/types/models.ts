@@ -85,6 +85,12 @@ export interface TextBoxItem {
   fontSizePt: number;
   colorArgb: number;
   maxWidthPt?: number;
+  fontFamily?: 'SYSTEM' | 'SERIF' | 'ROUNDED' | 'MONOSPACE';
+  isBold?: boolean;
+  isItalic?: boolean;
+  isUnderline?: boolean;
+  textAlign?: 'LEFT' | 'CENTER' | 'RIGHT';
+  listStyle?: 'NONE' | 'BULLET' | 'NUMBERED' | 'CHECKLIST';
   isVertical?: boolean;
   linkUrl?: string | null;
   groupId?: string | null;

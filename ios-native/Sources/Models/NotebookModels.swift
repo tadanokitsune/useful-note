@@ -467,6 +467,11 @@ struct TextBoxItem: Codable, Identifiable, Equatable {
     var fontSizePt: Double = 16
     var colorArgb: Int32 = .argb(0xFF1A1C20)
     var isBold: Bool = false
+    var isItalic: Bool = false
+    var isUnderline: Bool = false
+    var fontFamily: String = "SYSTEM"
+    var textAlign: String = "LEFT"
+    var listStyle: String = "NONE"
     var isVertical: Bool = false
     var linkUrl: String? = nil
     var groupId: String? = nil
@@ -482,6 +487,11 @@ struct TextBoxItem: Codable, Identifiable, Equatable {
         fontSizePt: Double = 16,
         colorArgb: Int32 = .argb(0xFF1A1C20),
         isBold: Bool = false,
+        isItalic: Bool = false,
+        isUnderline: Bool = false,
+        fontFamily: String = "SYSTEM",
+        textAlign: String = "LEFT",
+        listStyle: String = "NONE",
         isVertical: Bool = false,
         linkUrl: String? = nil,
         groupId: String? = nil,
@@ -489,7 +499,10 @@ struct TextBoxItem: Codable, Identifiable, Equatable {
     ) {
         self.id = id; self.text = text; self.x = x; self.y = y
         self.width = width; self.height = height; self.fontSizePt = fontSizePt
-        self.colorArgb = colorArgb; self.isBold = isBold; self.isVertical = isVertical
+        self.colorArgb = colorArgb; self.isBold = isBold
+        self.isItalic = isItalic; self.isUnderline = isUnderline
+        self.fontFamily = fontFamily; self.textAlign = textAlign; self.listStyle = listStyle
+        self.isVertical = isVertical
         self.linkUrl = linkUrl; self.groupId = groupId; self.zIndex = zIndex
     }
 
@@ -504,6 +517,11 @@ struct TextBoxItem: Codable, Identifiable, Equatable {
         fontSizePt = try c.decodeIfPresent(Double.self, forKey: .fontSizePt) ?? 16
         colorArgb = try c.decodeIfPresent(Int32.self, forKey: .colorArgb) ?? .argb(0xFF1A1C20)
         isBold = try c.decodeIfPresent(Bool.self, forKey: .isBold) ?? false
+        isItalic = try c.decodeIfPresent(Bool.self, forKey: .isItalic) ?? false
+        isUnderline = try c.decodeIfPresent(Bool.self, forKey: .isUnderline) ?? false
+        fontFamily = try c.decodeIfPresent(String.self, forKey: .fontFamily) ?? "SYSTEM"
+        textAlign = try c.decodeIfPresent(String.self, forKey: .textAlign) ?? "LEFT"
+        listStyle = try c.decodeIfPresent(String.self, forKey: .listStyle) ?? "NONE"
         isVertical = try c.decodeIfPresent(Bool.self, forKey: .isVertical) ?? false
         linkUrl = try c.decodeIfPresent(String.self, forKey: .linkUrl)
         groupId = try c.decodeIfPresent(String.self, forKey: .groupId)

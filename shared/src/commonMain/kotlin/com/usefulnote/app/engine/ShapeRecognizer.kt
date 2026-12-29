@@ -14,6 +14,7 @@ import kotlin.math.sqrt
 
 enum class RecognizedShapeKind(val labelJa: String) {
     LINE("直線"),
+    POLYLINE("折れ線"),
     ARROW("矢印"),
     QUADRATIC("放物線 (x²)"),
     CUBIC("3次曲線 (x³)"),
@@ -40,7 +41,7 @@ data class RecognizedShape(
 )
 
 /**
- * Recognizes geometric lines, mathematical curves (parabola x², cubic x³, sin, cos),
+ * Recognizes geometric lines, polylines (折れ線), mathematical curves (parabola x², cubic x³, sin, cos),
  * smooth Bezier arcs, circles/ellipses, and rectangles when the user draws a stroke
  * and holds their finger/stylus still for ~450ms.
  */
@@ -98,8 +99,11 @@ object ShapeRecognizer {
                 )
             }
 
-            // 3. Try mathematical function curves (sin, cos, cubic x³, parabola x²) when stroke is mostly x-monotonic
+            // 2. Try mathematical function curves (sin, cos, cubic x³, parabola x²) when stroke is mostly x-monotonic
             tryRecognizeMathFunction(rawPoints, baseWidth)?.let { return it }
+
+            // 3. Check open sharp-cornered polyline (折れ線: L, V, Z, zigzag, multi-segment lines)
+            tryRecognizePolyline(rawPoints, pathLen, baseWidth)?.let { return it }
 
             // 4. Fallback: smooth single-arch Quadratic Bezier curve (e.g. vertical or arbitrary arcs)
             val midPt = rawPoints[maxDevIdx]
@@ -122,8 +126,110 @@ object ShapeRecognizer {
             )
         }
 
-        // Try math function even if start and end happen to be vertically close
-        return tryRecognizeMathFunction(rawPoints, baseWidth)
+        // Try math function first, then polyline even if start and end happen to be close
+        tryRecognizeMathFunction(rawPoints, baseWidth)?.let { return it }
+        return tryRecognizePolyline(rawPoints, pathLen, baseWidth)
+    }
+
+    private fun tryRecognizePolyline(
+        rawPoints: List<StrokePoint>,
+        pathLen: Float,
+        baseWidth: Float
+    ): RecognizedShape? {
+        if (rawPoints.size < 6 || pathLen < 36f) return null
+        val eps = max(8f, pathLen * 0.045f)
+        val simplified = rdpSimplify(rawPoints, eps)
+        if (simplified.size !in 3..7) return null
+
+        // Every segment must have meaningful length
+        for (i in 0 until simplified.size - 1) {
+            val len = hypot(simplified[i + 1].x - simplified[i].x, simplified[i + 1].y - simplified[i].y)
+            if (len < 16f) return null
+        }
+
+        // Check sharp bends at interior vertices (distinguishes intentional polyline corners from smooth curves)
+        var sharpCornerCount = 0
+        for (i in 1 until simplified.size - 1) {
+            val ax = simplified[i].x - simplified[i - 1].x
+            val ay = simplified[i].y - simplified[i - 1].y
+            val bx = simplified[i + 1].x - simplified[i].x
+            val by = simplified[i + 1].y - simplified[i].y
+            val la = hypot(ax, ay).coerceAtLeast(1f)
+            val lb = hypot(bx, by).coerceAtLeast(1f)
+            val dot = ((ax * bx + ay * by) / (la * lb)).coerceIn(-1f, 1f)
+            val turnDeg = kotlin.math.acos(dot.toDouble()) * 180.0 / PI
+            if (turnDeg < 24.0 || turnDeg > 165.0) return null
+            if (turnDeg >= 32.0) sharpCornerCount++
+        }
+        if (sharpCornerCount == 0) return null
+
+        // Measure average perpendicular deviation of raw points from simplified polyline segments
+        var errSum = 0f
+        for (p in rawPoints) {
+            var bestD = Float.POSITIVE_INFINITY
+            for (i in 0 until simplified.size - 1) {
+                val d = pointToSegmentDist(p.x, p.y, simplified[i].x, simplified[i].y, simplified[i + 1].x, simplified[i + 1].y)
+                if (d < bestD) bestD = d
+            }
+            errSum += bestD
+        }
+        val meanErr = errSum / rawPoints.size
+        if (meanErr > max(4.8f, pathLen * 0.022f)) return null
+
+        // Build crisp polyline points
+        val verts = simplified.map { it.x to it.y }
+        val pts = generatePolylinePoints(verts, baseWidth)
+        return RecognizedShape(
+            kind = RecognizedShapeKind.POLYLINE,
+            points = pts,
+            startX = verts.first().first,
+            startY = verts.first().second,
+            baseWidth = baseWidth,
+            originalEndX = verts.last().first,
+            originalEndY = verts.last().second,
+            basePoints = pts
+        )
+    }
+
+    private fun generatePolylinePoints(vertices: List<Pair<Float, Float>>, baseWidth: Float): List<StrokePoint> {
+        if (vertices.size < 2) return emptyList()
+        val out = ArrayList<StrokePoint>()
+        for (i in 0 until vertices.size - 1) {
+            val seg = generateLinePoints(vertices[i].first, vertices[i].second, vertices[i + 1].first, vertices[i + 1].second, baseWidth)
+            out.addAll(if (i == 0) seg else seg.drop(1))
+        }
+        return out
+    }
+
+    private fun pointToSegmentDist(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
+        val dx = bx - ax
+        val dy = by - ay
+        val lenSq = dx * dx + dy * dy
+        if (lenSq < 1e-4f) return hypot(px - ax, py - ay)
+        val t = (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0f, 1f)
+        return hypot(px - (ax + t * dx), py - (ay + t * dy))
+    }
+
+    private fun rdpSimplify(pts: List<StrokePoint>, eps: Float): List<StrokePoint> {
+        if (pts.size <= 2) return pts
+        var maxD = 0f
+        var idx = 0
+        val a = pts.first()
+        val b = pts.last()
+        for (i in 1 until pts.size - 1) {
+            val d = pointToSegmentDist(pts[i].x, pts[i].y, a.x, a.y, b.x, b.y)
+            if (d > maxD) {
+                maxD = d
+                idx = i
+            }
+        }
+        return if (maxD > eps) {
+            val left = rdpSimplify(pts.subList(0, idx + 1), eps)
+            val right = rdpSimplify(pts.subList(idx, pts.size), eps)
+            left.dropLast(1) + right
+        } else {
+            listOf(a, b)
+        }
     }
 
     /**
@@ -983,6 +1089,9 @@ object ShapeRecognizer {
                     points.last().x to points.last().y
                 )
             }
+            RecognizedShapeKind.POLYLINE -> {
+                rdpSimplify(points, 1.5f).map { it.x to it.y }
+            }
             RecognizedShapeKind.RECTANGLE, RecognizedShapeKind.CIRCLE, RecognizedShapeKind.ELLIPSE -> {
                 var minX = Float.POSITIVE_INFINITY
                 var minY = Float.POSITIVE_INFINITY
@@ -1049,6 +1158,12 @@ object ShapeRecognizer {
                 updated[draggedIdx] = newX to newY
                 val pts = generateLinePoints(updated[0].first, updated[0].second, updated[1].first, updated[1].second, baseWidth)
                 updated to pts
+            }
+            RecognizedShapeKind.POLYLINE -> {
+                if (vertices.size < 2) return vertices to emptyList()
+                val updated = vertices.toMutableList()
+                updated[draggedIdx] = newX to newY
+                updated to generatePolylinePoints(updated, baseWidth)
             }
             RecognizedShapeKind.ARROW -> {
                 val updated = vertices.toMutableList()

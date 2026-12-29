@@ -200,6 +200,9 @@ fun EditorScreen(
     onClearCurrentPage: () -> Unit = {},
     onAddTextBox: (String, Float, Float, Float, Int, Boolean, String?) -> Unit,
     onUpdateTextBox: (String, String, Float, Int, Boolean, String?) -> Unit = { _, _, _, _, _, _ -> },
+    onSaveTextBoxItem: (com.usefulnote.app.model.TextBoxItem) -> Unit = { item ->
+        onAddTextBox(item.text, item.x, item.y, item.fontSizePt, item.colorArgb, item.isVertical, item.linkUrl)
+    },
     onDeleteTextBox: (String) -> Unit = {},
     onOpenHyperlink: (String) -> Unit = {},
     onGroupSelection: () -> Unit = {},
@@ -268,8 +271,18 @@ fun EditorScreen(
     var showStickerSheet by remember { mutableStateOf(false) }
     var showSaveStickerDialog by remember { mutableStateOf(false) }
     var showLayerMenu by remember { mutableStateOf(false) }
-    var pendingTextTap by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var editingTextBox by remember { mutableStateOf<com.usefulnote.app.model.TextBoxItem?>(null) }
+    var inlineEditorViewPos by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    var emptyLongPressMenu by remember { mutableStateOf<Triple<Float, Float, Pair<Float, Float>>?>(null) }
+    var showTextPopover by remember { mutableStateOf(false) }
+    var textFontFamily by remember { mutableStateOf("SANS") }
+    var textFontSize by remember { mutableFloatStateOf(16f) }
+    var textColor by remember { mutableIntStateOf(state.penSettings.colorArgb) }
+    var textIsBold by remember { mutableStateOf(false) }
+    var textIsItalic by remember { mutableStateOf(false) }
+    var textIsUnderline by remember { mutableStateOf(false) }
+    var textIsVertical by remember { mutableStateOf(false) }
+    var textListStyle by remember { mutableStateOf("NONE") }
     var lassoViewRect by remember { mutableStateOf<RectBounds?>(null) }
     var showNotebookSearch by remember { mutableStateOf(false) }
     var rulerVisible by remember { mutableStateOf(false) }
@@ -285,6 +298,34 @@ fun EditorScreen(
     var exportInitialFormat by remember { mutableStateOf(ExportFormat.PDF) }
     var exportSelectedPageIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var showPasteMenu by remember { mutableStateOf(false) }
+
+    fun commitInlineTextBox() {
+        val current = editingTextBox ?: return
+        editingTextBox = null
+        inlineEditorViewPos = null
+        if (current.text.isNotBlank() || page.textBoxes.any { it.id == current.id }) {
+            onSaveTextBoxItem(current)
+        }
+    }
+
+    fun startNewInlineTextBox(pageX: Float, pageY: Float, viewX: Float?, viewY: Float?) {
+        commitInlineTextBox()
+        editingTextBox = com.usefulnote.app.model.TextBoxItem(
+            text = "",
+            x = pageX,
+            y = pageY,
+            width = 220f,
+            fontSizePt = textFontSize,
+            colorArgb = textColor,
+            isVertical = textIsVertical,
+            fontFamily = textFontFamily,
+            isBold = textIsBold,
+            isItalic = textIsItalic,
+            isUnderline = textIsUnderline,
+            listStyle = textListStyle
+        )
+        inlineEditorViewPos = if (viewX != null && viewY != null) viewX to viewY else null
+    }
 
     LaunchedEffect(state.statusBanner) {
         if (state.statusBanner != null) {
@@ -324,7 +365,13 @@ fun EditorScreen(
             override fun onShapeSnappedFeedback(labelJa: String) = onShapeSnappedFeedback("${labelJa}に補正しました")
             override fun onZoomTargetMoved(newRect: RectBounds) = onZoomTargetMoved(newRect)
             override fun onTextBoxTap(pageX: Float, pageY: Float) {
-                pendingTextTap = pageX to pageY
+                startNewInlineTextBox(pageX, pageY, null, null)
+            }
+            override fun onTextBoxTapWithView(pageX: Float, pageY: Float, viewX: Float, viewY: Float) {
+                startNewInlineTextBox(pageX, pageY, viewX, viewY)
+            }
+            override fun onEmptyAreaLongPress(viewX: Float, viewY: Float, pageX: Float, pageY: Float) {
+                emptyLongPressMenu = Triple(viewX, viewY, pageX to pageY)
             }
             override fun onTextBoxSelected(textBox: com.usefulnote.app.model.TextBoxItem) {
                 if (state.lassoSelection.textBoxIds == setOf(textBox.id) &&
@@ -332,6 +379,7 @@ fun EditorScreen(
                     state.lassoSelection.imageIds.isEmpty()
                 ) {
                     editingTextBox = textBox
+                    inlineEditorViewPos = lassoViewRect?.let { it.left to it.top }
                 } else {
                     onSelectTextBoxById(textBox.id)
                 }
@@ -481,12 +529,124 @@ fun EditorScreen(
                         }
                     }
                     ActiveTool.TEXT -> {
-                        ToolChipButton(
-                            icon = Icons.Default.TextFields,
-                            label = "テキスト",
-                            selected = state.activeTool == ActiveTool.TEXT,
-                            onClick = { onSetActiveTool(ActiveTool.TEXT) }
-                        )
+                        Box {
+                            ToolChipButton(
+                                icon = Icons.Default.TextFields,
+                                label = "テキスト",
+                                selected = state.activeTool == ActiveTool.TEXT,
+                                onClick = {
+                                    if (state.activeTool == ActiveTool.TEXT) {
+                                        showTextPopover = !showTextPopover
+                                    } else {
+                                        onSetActiveTool(ActiveTool.TEXT)
+                                    }
+                                }
+                            )
+                            DropdownMenu(
+                                expanded = showTextPopover,
+                                onDismissRequest = { showTextPopover = false }
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .width(264.dp)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text("テキスト設定", style = MaterialTheme.typography.titleSmall)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf("SANS" to "ゴシック", "SERIF" to "明朝", "MONO" to "等幅", "ROUNDED" to "丸").forEach { (key, lbl) ->
+                                            FilterChip(
+                                                selected = textFontFamily == key,
+                                                onClick = {
+                                                    textFontFamily = key
+                                                    editingTextBox = editingTextBox?.copy(fontFamily = key)
+                                                },
+                                                label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                    }
+                                    Column {
+                                        Text("サイズ: ${textFontSize.roundToInt()} pt", style = MaterialTheme.typography.labelMedium)
+                                        Slider(
+                                            value = textFontSize,
+                                            onValueChange = { sz ->
+                                                textFontSize = sz
+                                                editingTextBox = editingTextBox?.copy(fontSizePt = sz)
+                                            },
+                                            valueRange = 8f..40f
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        FilterChip(
+                                            selected = textIsBold,
+                                            onClick = {
+                                                textIsBold = !textIsBold
+                                                editingTextBox = editingTextBox?.copy(isBold = textIsBold)
+                                            },
+                                            label = { Text("B", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
+                                        )
+                                        FilterChip(
+                                            selected = textIsItalic,
+                                            onClick = {
+                                                textIsItalic = !textIsItalic
+                                                editingTextBox = editingTextBox?.copy(isItalic = textIsItalic)
+                                            },
+                                            label = { Text("I", fontStyle = androidx.compose.ui.text.font.FontStyle.Italic) }
+                                        )
+                                        FilterChip(
+                                            selected = textIsUnderline,
+                                            onClick = {
+                                                textIsUnderline = !textIsUnderline
+                                                editingTextBox = editingTextBox?.copy(isUnderline = textIsUnderline)
+                                            },
+                                            label = { Text("U", textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline) }
+                                        )
+                                        FilterChip(
+                                            selected = textIsVertical,
+                                            onClick = {
+                                                textIsVertical = !textIsVertical
+                                                editingTextBox = editingTextBox?.copy(isVertical = textIsVertical)
+                                            },
+                                            label = { Text("縦", style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf("NONE" to "なし", "BULLET" to "• 点", "NUMBERED" to "1. 数字", "CHECKLIST" to "☐").forEach { (key, lbl) ->
+                                            FilterChip(
+                                                selected = textListStyle == key,
+                                                onClick = {
+                                                    textListStyle = key
+                                                    editingTextBox = editingTextBox?.copy(listStyle = key)
+                                                },
+                                                label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        DefaultPalettes.penColors.take(8).forEach { argb ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(26.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(argb))
+                                                    .border(
+                                                        width = if (textColor == argb) 2.5.dp else 1.dp,
+                                                        color = if (textColor == argb) MaterialTheme.colorScheme.primary else Color(0x44000000),
+                                                        shape = CircleShape
+                                                    )
+                                                    .clickable {
+                                                        textColor = argb
+                                                        editingTextBox = editingTextBox?.copy(colorArgb = argb)
+                                                    }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     ActiveTool.TAPE -> {
                         ToolChipButton(
@@ -1375,6 +1535,369 @@ fun EditorScreen(
                     )
                 }
 
+                // Floating Text Formatting Bar (mirrors FloatingPenBar while Text tool or inline TextBox editing is active)
+                val showFloatingTextBar = !isPresentationMode && !isReadOnlyMode &&
+                    (state.activeTool == ActiveTool.TEXT || editingTextBox != null)
+                if (showFloatingTextBar) {
+                    val activeFont = editingTextBox?.fontFamily ?: textFontFamily
+                    val activeSize = editingTextBox?.fontSizePt ?: textFontSize
+                    val activeColor = editingTextBox?.colorArgb ?: textColor
+                    val activeBold = editingTextBox?.isBold ?: textIsBold
+                    val activeItalic = editingTextBox?.isItalic ?: textIsItalic
+                    val activeUnderline = editingTextBox?.isUnderline ?: textIsUnderline
+                    val activeList = editingTextBox?.listStyle ?: textListStyle
+                    val fontLabels = mapOf("SANS" to "ゴシック", "SERIF" to "明朝", "MONO" to "等幅", "ROUNDED" to "丸")
+                    val fontOrder = listOf("SANS", "SERIF", "MONO", "ROUNDED")
+
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        tonalElevation = 6.dp,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 8.dp, start = 8.dp, end = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.clickable {
+                                    val nextFont = fontOrder[(fontOrder.indexOf(activeFont) + 1) % fontOrder.size]
+                                    textFontFamily = nextFont
+                                    editingTextBox = editingTextBox?.copy(fontFamily = nextFont)
+                                }
+                            ) {
+                                Text(
+                                    text = fontLabels[activeFont] ?: "ゴシック",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val nextSz = (activeSize - 2f).coerceIn(8f, 40f)
+                                    textFontSize = nextSz
+                                    editingTextBox = editingTextBox?.copy(fontSizePt = nextSz)
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) { Text("−", style = MaterialTheme.typography.titleSmall) }
+                            Text("${activeSize.roundToInt()}", style = MaterialTheme.typography.labelMedium)
+                            IconButton(
+                                onClick = {
+                                    val nextSz = (activeSize + 2f).coerceIn(8f, 40f)
+                                    textFontSize = nextSz
+                                    editingTextBox = editingTextBox?.copy(fontSizePt = nextSz)
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) { Text("＋", style = MaterialTheme.typography.titleSmall) }
+
+                            // B / I / U
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (activeBold) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                modifier = Modifier.clickable {
+                                    val v = !activeBold
+                                    textIsBold = v
+                                    editingTextBox = editingTextBox?.copy(isBold = v)
+                                }
+                            ) {
+                                Text(
+                                    "B",
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (activeItalic) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                modifier = Modifier.clickable {
+                                    val v = !activeItalic
+                                    textIsItalic = v
+                                    editingTextBox = editingTextBox?.copy(isItalic = v)
+                                }
+                            ) {
+                                Text(
+                                    "I",
+                                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (activeUnderline) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                modifier = Modifier.clickable {
+                                    val v = !activeUnderline
+                                    textIsUnderline = v
+                                    editingTextBox = editingTextBox?.copy(isUnderline = v)
+                                }
+                            ) {
+                                Text(
+                                    "U",
+                                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+
+                            // Bullet / Numbered / Checklist
+                            listOf("BULLET" to "•", "NUMBERED" to "1.", "CHECKLIST" to "☐").forEach { (styleKey, iconTxt) ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (activeList == styleKey) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                    modifier = Modifier.clickable {
+                                        val next = if (activeList == styleKey) "NONE" else styleKey
+                                        textListStyle = next
+                                        editingTextBox = editingTextBox?.copy(listStyle = next)
+                                    }
+                                ) {
+                                    Text(
+                                        iconTxt,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            // Color swatches
+                            DefaultPalettes.penColors.take(5).forEach { argb ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(argb))
+                                        .border(
+                                            width = if (activeColor == argb) 2.dp else 1.dp,
+                                            color = if (activeColor == argb) MaterialTheme.colorScheme.primary else Color(0x44000000),
+                                            shape = CircleShape
+                                        )
+                                        .clickable {
+                                            textColor = argb
+                                            editingTextBox = editingTextBox?.copy(colorArgb = argb)
+                                        }
+                                )
+                            }
+
+                            if (editingTextBox != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable { commitInlineTextBox() }
+                                ) {
+                                    Text(
+                                        "完了",
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Inline Direct TextBox Editor overlaid right on the canvas
+                editingTextBox?.let { activeTb ->
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    val editorWpx = with(density) { 260.dp.toPx() }
+                    val topOffsetPx = with(density) { 56.dp.toPx() }
+                    val rawX = inlineEditorViewPos?.first ?: (canvasContainerSize.width * 0.5f - editorWpx * 0.5f)
+                    val rawY = inlineEditorViewPos?.second ?: (canvasContainerSize.height * 0.25f)
+                    val clampedX = rawX.coerceIn(16f, (canvasContainerSize.width - editorWpx - 16f).coerceAtLeast(16f))
+                    val clampedY = rawY.coerceIn(topOffsetPx, (canvasContainerSize.height * 0.52f).coerceAtLeast(topOffsetPx))
+                    val composeFont = when (activeTb.fontFamily) {
+                        "SERIF" -> androidx.compose.ui.text.font.FontFamily.Serif
+                        "MONO" -> androidx.compose.ui.text.font.FontFamily.Monospace
+                        "ROUNDED" -> androidx.compose.ui.text.font.FontFamily.Cursive
+                        else -> androidx.compose.ui.text.font.FontFamily.SansSerif
+                    }
+                    // Dismiss / commit scrim when tapping outside the inline editor
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(
+                                indication = null,
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                            ) { commitInlineTextBox() }
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .offset { androidx.compose.ui.unit.IntOffset(clampedX.toInt(), clampedY.toInt()) }
+                            .width(260.dp)
+                            .border(
+                                width = 1.5.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = activeTb.text,
+                                onValueChange = { newVal ->
+                                    val trimmedNew = newVal.trim()
+                                    val isPastedUrl = Regex("""^https?://[^\s]+$""", RegexOption.IGNORE_CASE).matches(trimmedNew)
+                                    if (isPastedUrl && activeTb.text.isNotBlank() &&
+                                        !Regex("""^https?://[^\s]+$""", RegexOption.IGNORE_CASE).matches(activeTb.text.trim())
+                                    ) {
+                                        editingTextBox = activeTb.copy(linkUrl = trimmedNew)
+                                    } else {
+                                        editingTextBox = activeTb.copy(text = newVal)
+                                    }
+                                },
+                                textStyle = androidx.compose.ui.text.TextStyle(
+                                    color = Color(activeTb.colorArgb),
+                                    fontSize = androidx.compose.ui.unit.TextUnit(
+                                        activeTb.fontSizePt.coerceIn(11f, 34f),
+                                        androidx.compose.ui.unit.TextUnitType.Sp
+                                    ),
+                                    fontFamily = composeFont,
+                                    fontWeight = if (activeTb.isBold) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
+                                    fontStyle = if (activeTb.isItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
+                                    textDecoration = if (activeTb.isUnderline) androidx.compose.ui.text.style.TextDecoration.Underline else androidx.compose.ui.text.style.TextDecoration.None
+                                ),
+                                decorationBox = { innerTextField ->
+                                    if (activeTb.text.isEmpty()) {
+                                        Text(
+                                            text = when (activeTb.listStyle) {
+                                                "BULLET" -> "• 箇条書きを入力..."
+                                                "NUMBERED" -> "1. 番号付きリストを入力..."
+                                                "CHECKLIST" -> "☐ チェックリストを入力..."
+                                                else -> "テキストを入力..."
+                                            },
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
+                                    innerTextField()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val badge = buildString {
+                                    if (activeTb.isVertical) append("縦書き ")
+                                    when (activeTb.listStyle) {
+                                        "BULLET" -> append("• 箇条書き")
+                                        "NUMBERED" -> append("1. 番号")
+                                        "CHECKLIST" -> append("☐ チェック")
+                                    }
+                                }.trim()
+                                Text(
+                                    text = badge.ifEmpty { "枠外タップで確定" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    if (page.textBoxes.any { it.id == activeTb.id }) {
+                                        IconButton(
+                                            onClick = {
+                                                onDeleteTextBox(activeTb.id)
+                                                editingTextBox = null
+                                                inlineEditorViewPos = null
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "削除",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { commitInlineTextBox() },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "確定",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Empty-Area Long-Press Context Menu Pill (Paste / Insert Text / Insert Image)
+                emptyLongPressMenu?.let { (vx, vy, pagePt) ->
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    val pillW = with(density) { 240.dp.toPx() }
+                    val pillH = with(density) { 44.dp.toPx() }
+                    val cx = (vx - pillW * 0.5f).coerceIn(12f, (canvasContainerSize.width - pillW - 12f).coerceAtLeast(12f))
+                    val cy = (vy - pillH - 18f).coerceIn(12f, (canvasContainerSize.height - pillH - 12f).coerceAtLeast(12f))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(
+                                indication = null,
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                            ) { emptyLongPressMenu = null }
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        tonalElevation = 8.dp,
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.offset { androidx.compose.ui.unit.IntOffset(cx.toInt(), cy.toInt()) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    emptyLongPressMenu = null
+                                    onSmartPaste()
+                                }
+                            ) {
+                                Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("ペースト", style = MaterialTheme.typography.labelMedium)
+                            }
+                            TextButton(
+                                onClick = {
+                                    emptyLongPressMenu = null
+                                    onSetActiveTool(ActiveTool.TEXT)
+                                    startNewInlineTextBox(pagePt.first, pagePt.second, vx, vy)
+                                }
+                            ) {
+                                Icon(Icons.Default.TextFields, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("テキスト入力", style = MaterialTheme.typography.labelMedium)
+                            }
+                            IconButton(
+                                onClick = {
+                                    emptyLongPressMenu = null
+                                    onPickImageFromGallery()
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Default.AddPhotoAlternate, contentDescription = "画像貼付", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+
                 // Floating Status Banner
                 androidx.compose.animation.AnimatedVisibility(
                     visible = state.statusBanner != null,
@@ -1436,67 +1959,54 @@ fun EditorScreen(
                             ) {
                                 val selTb = page.textBoxes.firstOrNull { it.id == state.lassoSelection.textBoxIds.first() }
                                 if (selTb != null) {
-                                    TextButton(onClick = { editingTextBox = selTb }) {
-                                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(3.dp))
-                                        Text("編集", style = MaterialTheme.typography.labelMedium)
+                                    IconButton(onClick = { editingTextBox = selTb }, modifier = Modifier.size(36.dp)) {
+                                        Icon(Icons.Default.Edit, contentDescription = "編集", modifier = Modifier.size(18.dp))
                                     }
                                     selTb.resolvedLinkTarget()?.let { link ->
-                                        TextButton(onClick = { onOpenHyperlink(link) }) {
-                                            Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(3.dp))
-                                            Text("開く", style = MaterialTheme.typography.labelMedium)
+                                        IconButton(onClick = { onOpenHyperlink(link) }, modifier = Modifier.size(36.dp)) {
+                                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "リンクを開く", modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }
                             }
                             IconButton(
                                 onClick = { onQuickScaleSelection(0.85f) },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(34.dp)
                             ) {
                                 Text("−", style = MaterialTheme.typography.titleMedium)
                             }
                             IconButton(
                                 onClick = { onQuickScaleSelection(1.18f) },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(34.dp)
                             ) {
                                 Text("＋", style = MaterialTheme.typography.titleMedium)
                             }
-                            TextButton(
+                            IconButton(
                                 onClick = {
                                     exportInitialScope = ExportScope.LASSO_SELECTION
                                     exportInitialFormat = ExportFormat.PNG
                                     showExportDialog = true
-                                }
+                                },
+                                modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Default.Screenshot, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text("スクショ", style = MaterialTheme.typography.labelMedium)
+                                Icon(Icons.Default.Screenshot, contentDescription = "スクショ", modifier = Modifier.size(18.dp))
                             }
-                            TextButton(onClick = onCropAndPasteSelection) {
-                                Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text("貼付", style = MaterialTheme.typography.labelMedium)
+                            IconButton(onClick = onCropAndPasteSelection, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.ContentPaste, contentDescription = "スクショ貼付", modifier = Modifier.size(18.dp))
                             }
-                            TextButton(
+                            IconButton(
                                 onClick = onRecognizeLassoToText,
-                                enabled = !state.isRecognizingText
+                                enabled = !state.isRecognizingText,
+                                modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Default.TextFields, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text(
-                                    if (state.isRecognizingText) "認識中" else "テキスト化",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
+                                Icon(Icons.Default.TextFields, contentDescription = "テキスト化", modifier = Modifier.size(18.dp))
                             }
                             if (state.lassoSelection.imageIds.size == 1 &&
                                 state.lassoSelection.strokeIds.isEmpty() &&
                                 state.lassoSelection.textBoxIds.isEmpty()
                             ) {
-                                TextButton(onClick = { showImageCropDialog = true }) {
-                                    Icon(Icons.Default.Crop, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("トリミング", style = MaterialTheme.typography.labelMedium)
+                                IconButton(onClick = { showImageCropDialog = true }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.Crop, contentDescription = "トリミング", modifier = Modifier.size(18.dp))
                                 }
                             }
                             val selectedTotalCount = state.lassoSelection.strokeIds.size +
@@ -1506,18 +2016,14 @@ fun EditorScreen(
                                 page.images.any { it.id in state.lassoSelection.imageIds && it.groupId != null } ||
                                 page.textBoxes.any { it.id in state.lassoSelection.textBoxIds && it.groupId != null }
                             if (selectedTotalCount >= 2) {
-                                TextButton(onClick = onGroupSelection) {
-                                    Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("グループ化", style = MaterialTheme.typography.labelMedium)
+                                IconButton(onClick = onGroupSelection, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.Link, contentDescription = "グループ化", modifier = Modifier.size(18.dp))
                                 }
                             }
                             if (state.lassoSelection.imageIds.isNotEmpty() || state.lassoSelection.textBoxIds.isNotEmpty()) {
                                 Box {
-                                    TextButton(onClick = { showLayerMenu = true }) {
-                                        Icon(Icons.Default.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(3.dp))
-                                        Text("順序", style = MaterialTheme.typography.labelMedium)
+                                    IconButton(onClick = { showLayerMenu = true }, modifier = Modifier.size(36.dp)) {
+                                        Icon(Icons.Default.Layers, contentDescription = "レイヤー順序", modifier = Modifier.size(18.dp))
                                     }
                                     DropdownMenu(
                                         expanded = showLayerMenu,
@@ -1536,47 +2042,40 @@ fun EditorScreen(
                                 }
                             }
                             if (state.lassoSelection.strokeIds.isNotEmpty() || state.lassoSelection.textBoxIds.isNotEmpty()) {
-                                TextButton(onClick = { showSaveStickerDialog = true }) {
-                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("ステッカー登録", style = MaterialTheme.typography.labelMedium)
+                                IconButton(onClick = { showSaveStickerDialog = true }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = "ステッカー登録", modifier = Modifier.size(18.dp))
                                 }
                             }
                             if (hasGroupedInSelection) {
-                                TextButton(onClick = onUngroupSelection) {
-                                    Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("解除", style = MaterialTheme.typography.labelMedium)
+                                IconButton(onClick = onUngroupSelection, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.LinkOff, contentDescription = "グループ解除", modifier = Modifier.size(18.dp))
                                 }
                             }
                             if (state.lassoSelection.textBoxIds.isNotEmpty()) {
-                                TextButton(onClick = onSmartPaste) {
-                                    Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("URL貼付", style = MaterialTheme.typography.labelMedium)
+                                IconButton(onClick = onSmartPaste, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.Link, contentDescription = "URL貼付", modifier = Modifier.size(18.dp))
                                 }
                             }
                             if (state.lassoSelection.strokeIds.isNotEmpty() || state.lassoSelection.textBoxIds.isNotEmpty()) {
-                                TextButton(onClick = { showRecolorDialog = true }) {
-                                    Icon(Icons.Default.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("色・太さ", style = MaterialTheme.typography.labelMedium)
+                                IconButton(onClick = { showRecolorDialog = true }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.Palette, contentDescription = "色・太さ", modifier = Modifier.size(18.dp))
                                 }
                             }
                             if (state.lassoSelection.hasElements) {
-                                TextButton(onClick = onDuplicateSelection) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("複製", style = MaterialTheme.typography.labelMedium)
+                                IconButton(onClick = onDuplicateSelection, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "複製", modifier = Modifier.size(18.dp))
                                 }
-                                TextButton(onClick = onDeleteSelection) {
-                                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("削除", style = MaterialTheme.typography.labelMedium)
+                                IconButton(onClick = onDeleteSelection, modifier = Modifier.size(36.dp)) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "削除",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
-                            IconButton(onClick = onSelectionCleared, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "選択解除", modifier = Modifier.size(16.dp))
+                            IconButton(onClick = onSelectionCleared, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "選択解除", modifier = Modifier.size(17.dp))
                             }
                         }
                     }
@@ -1944,85 +2443,6 @@ fun EditorScreen(
         )
     }
 
-    pendingTextTap?.let { (tx, ty) ->
-        var textInput by remember { mutableStateOf("") }
-        var fontSize by remember { mutableFloatStateOf(14f) }
-        var textColor by remember { mutableIntStateOf(state.penSettings.colorArgb) }
-        var isVertical by remember { mutableStateOf(false) }
-        var linkInput by remember { mutableStateOf("") }
-
-        AlertDialog(
-            onDismissRequest = { pendingTextTap = null },
-            title = { Text("テキストを追加") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = textInput,
-                        onValueChange = { textInput = it },
-                        label = { Text("本文") },
-                        minLines = 2,
-                        maxLines = 5,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = !isVertical,
-                            onClick = { isVertical = false },
-                            label = { Text("横書き") }
-                        )
-                        FilterChip(
-                            selected = isVertical,
-                            onClick = { isVertical = true },
-                            label = { Text("縦書き") }
-                        )
-                    }
-                    OutlinedTextField(
-                        value = linkInput,
-                        onValueChange = { linkInput = it },
-                        label = { Text("リンク（任意）") },
-                        placeholder = { Text("https://... または page:3") },
-                        leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text("文字サイズ: ${fontSize.roundToInt()} pt", style = MaterialTheme.typography.labelMedium)
-                    Slider(value = fontSize, onValueChange = { fontSize = it }, valueRange = 8f..36f)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        DefaultPalettes.penColors.take(8).forEach { argb ->
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(argb))
-                                    .border(
-                                        width = if (textColor == argb) 2.5.dp else 1.dp,
-                                        color = if (textColor == argb) MaterialTheme.colorScheme.primary else Color(0x44000000),
-                                        shape = CircleShape
-                                    )
-                                    .clickable { textColor = argb }
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onAddTextBox(textInput, tx, ty, fontSize, textColor, isVertical, linkInput.trim().takeIf { it.isNotEmpty() })
-                        pendingTextTap = null
-                    },
-                    enabled = textInput.isNotBlank()
-                ) { Text("配置") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingTextTap = null }) { Text("キャンセル") }
-            }
-        )
-    }
-
     if (showBookmarkDialog) {
         var bookmarkLabel by remember(page.id, page.bookmarkTitle) { mutableStateOf(page.bookmarkTitle) }
         AlertDialog(
@@ -2060,135 +2480,6 @@ fun EditorScreen(
                         }) { Text("解除", color = MaterialTheme.colorScheme.error) }
                     }
                     TextButton(onClick = { showBookmarkDialog = false }) { Text("閉じる") }
-                }
-            }
-        )
-    }
-
-    editingTextBox?.let { target ->
-        var textInput by remember(target.id) { mutableStateOf(target.text) }
-        var fontSize by remember(target.id) { mutableFloatStateOf(target.fontSizePt) }
-        var textColor by remember(target.id) { mutableIntStateOf(target.colorArgb) }
-        var isVertical by remember(target.id) { mutableStateOf(target.isVertical) }
-        var linkInput by remember(target.id) { mutableStateOf(target.linkUrl ?: "") }
-        val activeLink = linkInput.trim().takeIf { it.isNotEmpty() } ?: target.resolvedLinkTarget()
-
-        AlertDialog(
-            onDismissRequest = { editingTextBox = null },
-            title = { Text("テキストを編集") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (activeLink != null) {
-                        OutlinedButton(
-                            onClick = {
-                                onOpenHyperlink(activeLink)
-                                editingTextBox = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            val label = if (activeLink.startsWith("page:", ignoreCase = true)) {
-                                "P.${activeLink.substringAfter(':').trim()} へ移動"
-                            } else {
-                                "リンクを開く: $activeLink"
-                            }
-                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    OutlinedTextField(
-                        value = textInput,
-                        onValueChange = { newVal ->
-                            val trimmedNew = newVal.trim()
-                            val isPastedUrl = Regex("""^https?://[^\s]+$""", RegexOption.IGNORE_CASE).matches(trimmedNew)
-                            if (isPastedUrl && textInput.isNotBlank() && !Regex("""^https?://[^\s]+$""", RegexOption.IGNORE_CASE).matches(textInput.trim())) {
-                                // Smart paste: keep existing text and attach pasted URL as hyperlink!
-                                linkInput = trimmedNew
-                            } else {
-                                textInput = newVal
-                            }
-                        },
-                        label = { Text("本文") },
-                        minLines = 2,
-                        maxLines = 5,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = !isVertical,
-                            onClick = { isVertical = false },
-                            label = { Text("横書き") }
-                        )
-                        FilterChip(
-                            selected = isVertical,
-                            onClick = { isVertical = true },
-                            label = { Text("縦書き") }
-                        )
-                    }
-                    OutlinedTextField(
-                        value = linkInput,
-                        onValueChange = { linkInput = it },
-                        label = { Text("リンク（任意）") },
-                        placeholder = { Text("https://... または page:3") },
-                        leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text("文字サイズ: ${fontSize.roundToInt()} pt", style = MaterialTheme.typography.labelMedium)
-                    Slider(value = fontSize, onValueChange = { fontSize = it }, valueRange = 8f..36f)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        DefaultPalettes.penColors.take(8).forEach { argb ->
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(argb))
-                                    .border(
-                                        width = if (textColor == argb) 2.5.dp else 1.dp,
-                                        color = if (textColor == argb) MaterialTheme.colorScheme.primary else Color(0x44000000),
-                                        shape = CircleShape
-                                    )
-                                    .clickable { textColor = argb }
-                            )
-                        }
-                    }
-                    Text("レイヤー順序", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        com.usefulnote.app.model.LayerOrderAction.entries.forEach { act ->
-                            FilterChip(
-                                selected = false,
-                                onClick = {
-                                    onReorderTextBoxLayer(target.id, act)
-                                    editingTextBox = null
-                                },
-                                label = { Text(act.labelJa, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onUpdateTextBox(target.id, textInput, fontSize, textColor, isVertical, linkInput.trim().takeIf { it.isNotEmpty() })
-                        editingTextBox = null
-                    },
-                    enabled = textInput.isNotBlank()
-                ) { Text("保存") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = {
-                        onDeleteTextBox(target.id)
-                        editingTextBox = null
-                    }) { Text("削除", color = MaterialTheme.colorScheme.error) }
-                    TextButton(onClick = { editingTextBox = null }) { Text("キャンセル") }
                 }
             }
         )

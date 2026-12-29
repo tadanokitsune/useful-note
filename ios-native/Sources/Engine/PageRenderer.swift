@@ -329,27 +329,69 @@ enum PageRenderer {
         ctx.restoreGState()
     }
 
+    private static func formatListText(_ raw: String, listStyle: String) -> String {
+        guard listStyle != "NONE" else { return raw }
+        let lines = raw.components(separatedBy: "\n")
+        return lines.enumerated().map { idx, line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { return line }
+            switch listStyle {
+            case "BULLET":
+                return trimmed.hasPrefix("• ") || trimmed.hasPrefix("・") ? line : "• \(line)"
+            case "NUMBERED":
+                let prefix = "\(idx + 1). "
+                return trimmed.hasPrefix(prefix) ? line : "\(prefix)\(line)"
+            case "CHECKLIST":
+                return trimmed.hasPrefix("☐ ") || trimmed.hasPrefix("☑ ") ? line : "☐ \(line)"
+            default:
+                return line
+            }
+        }.joined(separator: "\n")
+    }
+
     static func drawTextBox(in ctx: CGContext, item: TextBoxItem) {
         UIGraphicsPushContext(ctx)
-        let font = item.isBold
-            ? UIFont.boldSystemFont(ofSize: CGFloat(item.fontSizePt))
-            : UIFont.systemFont(ofSize: CGFloat(item.fontSizePt))
+        let sz = CGFloat(item.fontSizePt)
+        let weight: UIFont.Weight = item.isBold ? .bold : .regular
+        let design: UIFontDescriptor.SystemDesign
+        switch item.fontFamily {
+        case "SERIF": design = .serif
+        case "ROUNDED": design = .rounded
+        case "MONOSPACE": design = .monospaced
+        default: design = .default
+        }
+        let baseFont = UIFont.systemFont(ofSize: sz, weight: weight)
+        var desc = baseFont.fontDescriptor.withDesign(design) ?? baseFont.fontDescriptor
+        var traits = desc.symbolicTraits
+        if item.isBold { traits.insert(.traitBold) }
+        if item.isItalic { traits.insert(.traitItalic) }
+        if let styled = desc.withSymbolicTraits(traits) { desc = styled }
+        let font = UIFont(descriptor: desc, size: sz)
+
         let color = item.linkUrl != nil ? UIColor.systemBlue : item.colorArgb.uiColor
+        let para = NSMutableParagraphStyle()
+        switch item.textAlign {
+        case "CENTER": para.alignment = .center
+        case "RIGHT": para.alignment = .right
+        default: para.alignment = .left
+        }
         var attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: color,
+            .paragraphStyle: para
         ]
-        if item.linkUrl != nil {
+        if item.linkUrl != nil || item.isUnderline {
             attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
         }
 
+        let displayText = formatListText(item.text, listStyle: item.listStyle)
+
         if item.isVertical {
-            // Vertical Japanese layout (top-to-bottom, columns right-to-left)
             let charStep = CGFloat(item.fontSizePt * 1.15)
             let colStep = CGFloat(item.fontSizePt * 1.45)
             var colX = CGFloat(item.x + item.width) - colStep
             var curY = CGFloat(item.y)
-            for ch in item.text {
+            for ch in displayText {
                 if ch == "\n" {
                     colX -= colStep
                     curY = CGFloat(item.y)
@@ -364,7 +406,7 @@ enum PageRenderer {
                 }
             }
         } else {
-            (item.text as NSString).draw(in: item.bounds.cgRect, withAttributes: attrs)
+            (displayText as NSString).draw(in: item.bounds.cgRect, withAttributes: attrs)
         }
         UIGraphicsPopContext()
     }

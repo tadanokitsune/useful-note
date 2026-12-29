@@ -200,14 +200,48 @@ export default function App() {
   const [exportIncludeAnnotations, setExportIncludeAnnotations] = useState(true);
   const [exportAsZip, setExportAsZip] = useState(false);
   const [showStickerModal, setShowStickerModal] = useState(false);
+  const [showTextPopover, setShowTextPopover] = useState(false);
+  const [textStyle, setTextStyle] = useState<{
+    fontFamily: 'SYSTEM' | 'SERIF' | 'MONOSPACE' | 'ROUNDED';
+    fontSizePt: number;
+    colorArgb: number;
+    isBold: boolean;
+    isItalic: boolean;
+    isUnderline: boolean;
+    isVertical: boolean;
+    listStyle: 'NONE' | 'BULLET' | 'NUMBERED' | 'CHECKLIST';
+  }>({
+    fontFamily: 'SYSTEM',
+    fontSizePt: 16,
+    colorArgb: 0xff1a1c20 | 0,
+    isBold: false,
+    isItalic: false,
+    isUnderline: false,
+    isVertical: false,
+    listStyle: 'NONE',
+  });
   const [editingText, setEditingText] = useState<{
     existing?: TextBoxItem;
     x: number;
     y: number;
+    viewX?: number;
+    viewY?: number;
     text: string;
     fontSizePt: number;
+    colorArgb: number;
+    fontFamily: 'SYSTEM' | 'SERIF' | 'MONOSPACE' | 'ROUNDED';
+    isBold: boolean;
+    isItalic: boolean;
+    isUnderline: boolean;
     isVertical: boolean;
+    listStyle: 'NONE' | 'BULLET' | 'NUMBERED' | 'CHECKLIST';
     linkUrl: string;
+  } | null>(null);
+  const [emptyLongPressMenu, setEmptyLongPressMenu] = useState<{
+    viewX: number;
+    viewY: number;
+    pageX: number;
+    pageY: number;
   } | null>(null);
   const [lassoSelection, setLassoSelection] = useState<LassoSelectionDto | null>(null);
   const [lassoViewRect, setLassoViewRect] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
@@ -1343,6 +1377,73 @@ export default function App() {
     }
   };
 
+  const applyTextStylePatch = (patch: Partial<typeof textStyle>) => {
+    setTextStyle((prev) => ({ ...prev, ...patch }));
+    setEditingText((prev) => (prev ? { ...prev, ...patch } : prev));
+  };
+
+  const commitInlineText = () => {
+    if (!editingText) return;
+    const target = editingText;
+    setEditingText(null);
+    const trimmed = target.text.trim();
+    if (!trimmed) {
+      if (target.existing) {
+        const delId = target.existing.id;
+        mutatePage(currentPageIdx, (pg) => ({
+          ...pg,
+          textBoxes: pg.textBoxes.filter((tb) => tb.id !== delId),
+        }));
+      }
+      return;
+    }
+    if (target.existing) {
+      const id = target.existing.id;
+      mutatePage(currentPageIdx, (pg) => ({
+        ...pg,
+        textBoxes: pg.textBoxes.map((tb) =>
+          tb.id === id
+            ? {
+                ...tb,
+                text: trimmed,
+                fontSizePt: target.fontSizePt,
+                colorArgb: target.colorArgb,
+                fontFamily: target.fontFamily,
+                isBold: target.isBold,
+                isItalic: target.isItalic,
+                isUnderline: target.isUnderline,
+                isVertical: target.isVertical,
+                listStyle: target.listStyle,
+                linkUrl: target.linkUrl.trim() || null,
+              }
+            : tb
+        ),
+      }));
+    } else {
+      mutatePage(currentPageIdx, (pg) => ({
+        ...pg,
+        textBoxes: [
+          ...pg.textBoxes,
+          {
+            id: uid(),
+            text: trimmed,
+            x: target.x,
+            y: target.y,
+            fontSizePt: target.fontSizePt,
+            colorArgb: target.colorArgb,
+            fontFamily: target.fontFamily,
+            isBold: target.isBold,
+            isItalic: target.isItalic,
+            isUnderline: target.isUnderline,
+            isVertical: target.isVertical,
+            listStyle: target.listStyle,
+            linkUrl: target.linkUrl.trim() || null,
+          },
+        ],
+      }));
+    }
+  };
+
   // === Smart Paste (Auto-link selected text or create URL card) ===
   const handleSmartPaste = async () => {
     if (!currentPage) return;
@@ -2417,16 +2518,137 @@ export default function App() {
                     }
                     if (tool === 'TEXT') {
                       return (
-                        <button
-                          key="TEXT"
-                          className={`tool-btn ${activeTool === 'TEXT' ? 'active' : ''}`}
-                          onClick={() => setActiveTool('TEXT')}
-                        >
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                            <path d="M2.5 4v3h5v12h3V7h5V4h-13zm19 5h-9v3h3v7h3v-7h3V9z" />
-                          </svg>
-                          {activeTool === 'TEXT' && <span>{t('tool_TEXT')}</span>}
-                        </button>
+                        <div key="TEXT" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+                          <button
+                            className={`tool-btn ${activeTool === 'TEXT' ? 'active' : ''}`}
+                            onClick={() => {
+                              if (activeTool === 'TEXT') {
+                                setShowTextPopover((v) => !v);
+                              } else {
+                                setActiveTool('TEXT');
+                                setShowTextPopover(false);
+                              }
+                            }}
+                          >
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                              <path d="M2.5 4v3h5v12h3V7h5V4h-13zm19 5h-9v3h3v7h3v-7h3V9z" />
+                            </svg>
+                            {activeTool === 'TEXT' && <span>{t('tool_TEXT')}</span>}
+                          </button>
+                          {showTextPopover && activeTool === 'TEXT' && (
+                            <div
+                              style={{
+                                position: 'absolute',
+                                top: 'calc(100% + 6px)',
+                                left: 0,
+                                zIndex: 90,
+                                minWidth: 256,
+                                padding: 12,
+                                borderRadius: 12,
+                                background: 'var(--panel-bg, #ffffff)',
+                                border: '1px solid var(--border, #e2e8f0)',
+                                boxShadow: '0 8px 24px rgba(15,23,42,0.16)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 10,
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.75 }}>テキスト設定</div>
+                              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                                {([
+                                  ['SYSTEM', 'ゴシック'],
+                                  ['SERIF', '明朝'],
+                                  ['MONOSPACE', '等幅'],
+                                  ['ROUNDED', '丸'],
+                                ] as const).map(([key, lbl]) => (
+                                  <button
+                                    key={key}
+                                    className={`chip-btn ${textStyle.fontFamily === key ? 'active' : ''}`}
+                                    style={{ fontSize: 11, padding: '3px 8px' }}
+                                    onClick={() => applyTextStylePatch({ fontFamily: key })}
+                                  >
+                                    {lbl}
+                                  </button>
+                                ))}
+                              </div>
+                              <div>
+                                <div style={{ fontSize: 11, marginBottom: 4 }}>サイズ: {textStyle.fontSizePt} pt</div>
+                                <input
+                                  type="range"
+                                  min={8}
+                                  max={40}
+                                  value={textStyle.fontSizePt}
+                                  onChange={(e) => applyTextStylePatch({ fontSizePt: parseInt(e.target.value, 10) })}
+                                  style={{ width: '100%' }}
+                                />
+                              </div>
+                              <div style={{ display: 'flex', gap: 4 }}>
+                                <button
+                                  className={`chip-btn ${textStyle.isBold ? 'active' : ''}`}
+                                  style={{ fontWeight: 700, padding: '3px 9px' }}
+                                  onClick={() => applyTextStylePatch({ isBold: !textStyle.isBold })}
+                                >
+                                  B
+                                </button>
+                                <button
+                                  className={`chip-btn ${textStyle.isItalic ? 'active' : ''}`}
+                                  style={{ fontStyle: 'italic', padding: '3px 9px' }}
+                                  onClick={() => applyTextStylePatch({ isItalic: !textStyle.isItalic })}
+                                >
+                                  I
+                                </button>
+                                <button
+                                  className={`chip-btn ${textStyle.isUnderline ? 'active' : ''}`}
+                                  style={{ textDecoration: 'underline', padding: '3px 9px' }}
+                                  onClick={() => applyTextStylePatch({ isUnderline: !textStyle.isUnderline })}
+                                >
+                                  U
+                                </button>
+                                <button
+                                  className={`chip-btn ${textStyle.isVertical ? 'active' : ''}`}
+                                  style={{ fontSize: 11, padding: '3px 8px' }}
+                                  onClick={() => applyTextStylePatch({ isVertical: !textStyle.isVertical })}
+                                >
+                                  縦書き
+                                </button>
+                              </div>
+                              <div style={{ display: 'flex', gap: 4 }}>
+                                {([
+                                  ['NONE', 'なし'],
+                                  ['BULLET', '• 点'],
+                                  ['NUMBERED', '1. 数字'],
+                                  ['CHECKLIST', '☐'],
+                                ] as const).map(([key, lbl]) => (
+                                  <button
+                                    key={key}
+                                    className={`chip-btn ${textStyle.listStyle === key ? 'active' : ''}`}
+                                    style={{ fontSize: 11, padding: '3px 7px' }}
+                                    onClick={() => applyTextStylePatch({ listStyle: key })}
+                                  >
+                                    {lbl}
+                                  </button>
+                                ))}
+                              </div>
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                {[0xff1a1c20 | 0, 0xff1d4ed8 | 0, 0xffdc2626 | 0, 0xff15803d | 0, 0xff7c3aed | 0, 0xffea580c | 0].map((argb) => (
+                                  <button
+                                    key={argb}
+                                    style={{
+                                      width: 22,
+                                      height: 22,
+                                      borderRadius: '50%',
+                                      background: argbToHex(argb),
+                                      border: textStyle.colorArgb === argb ? '2.5px solid #2563eb' : '1px solid rgba(0,0,0,0.25)',
+                                      cursor: 'pointer',
+                                    }}
+                                    onClick={() => applyTextStylePatch({ colorArgb: argb })}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       );
                     }
                     if (tool === 'TAPE') {
@@ -2773,7 +2995,7 @@ export default function App() {
                   onSelectionScaledXY={handleSelectionScaledXY}
                   onSelectionRotated={handleSelectionRotated}
                   onSelectionCleared={() => setLassoSelection(null)}
-                  onTextTap={(x, y, existing) => {
+                  onTextTap={(x, y, existing, viewX, viewY) => {
                     if (existing) {
                       const alreadySelected =
                         lassoSelection &&
@@ -2802,11 +3024,22 @@ export default function App() {
                       existing,
                       x: existing ? existing.x : x,
                       y: existing ? existing.y : y,
+                      viewX,
+                      viewY,
                       text: existing ? existing.text : '',
-                      fontSizePt: existing ? existing.fontSizePt : 16,
-                      isVertical: existing?.isVertical ?? false,
+                      fontSizePt: existing ? existing.fontSizePt : textStyle.fontSizePt,
+                      colorArgb: existing ? existing.colorArgb : textStyle.colorArgb,
+                      fontFamily: existing?.fontFamily ?? textStyle.fontFamily,
+                      isBold: existing?.isBold ?? textStyle.isBold,
+                      isItalic: existing?.isItalic ?? textStyle.isItalic,
+                      isUnderline: existing?.isUnderline ?? textStyle.isUnderline,
+                      isVertical: existing?.isVertical ?? textStyle.isVertical,
+                      listStyle: existing?.listStyle ?? textStyle.listStyle,
                       linkUrl: existing?.linkUrl ?? '',
                     });
+                  }}
+                  onEmptyAreaLongPress={(viewX, viewY, pageX, pageY) => {
+                    setEmptyLongPressMenu({ viewX, viewY, pageX, pageY });
                   }}
                   onHyperlinkTap={(url) => {
                     if (url.toLowerCase().startsWith('page:')) {
@@ -2929,6 +3162,315 @@ export default function App() {
                   />
                 )}
 
+                {/* Floating Text Formatting Bar (mirrors FloatingPenBar while Text tool or inline TextBox editing is active) */}
+                {!isPresentation && !isReadOnly && (activeTool === 'TEXT' || editingText != null) && (() => {
+                  const activeFont = editingText?.fontFamily ?? textStyle.fontFamily;
+                  const activeSize = editingText?.fontSizePt ?? textStyle.fontSizePt;
+                  const activeColor = editingText?.colorArgb ?? textStyle.colorArgb;
+                  const activeBold = editingText?.isBold ?? textStyle.isBold;
+                  const activeItalic = editingText?.isItalic ?? textStyle.isItalic;
+                  const activeUnderline = editingText?.isUnderline ?? textStyle.isUnderline;
+                  const activeList = editingText?.listStyle ?? textStyle.listStyle;
+                  const fontOrder: Array<'SYSTEM' | 'SERIF' | 'MONOSPACE' | 'ROUNDED'> = ['SYSTEM', 'SERIF', 'MONOSPACE', 'ROUNDED'];
+                  const fontLabels: Record<string, string> = { SYSTEM: 'ゴシック', SERIF: '明朝', MONOSPACE: '等幅', ROUNDED: '丸' };
+                  return (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: 10,
+                        left: '50%',
+                        transform: 'translateX(-50%)',
+                        zIndex: 45,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '4px 8px',
+                        borderRadius: 22,
+                        background: 'var(--panel-bg, rgba(255,255,255,0.96))',
+                        border: '1px solid var(--border, #e2e8f0)',
+                        boxShadow: '0 4px 16px rgba(15,23,42,0.14)',
+                        maxWidth: 'calc(100% - 20px)',
+                        overflowX: 'auto',
+                      }}
+                      onMouseDown={(e) => e.preventDefault()}
+                    >
+                      <button
+                        className="chip-btn"
+                        style={{ fontSize: 11, padding: '3px 8px', whiteSpace: 'nowrap' }}
+                        title="フォント切替"
+                        onClick={() => {
+                          const next = fontOrder[(fontOrder.indexOf(activeFont) + 1) % fontOrder.length];
+                          applyTextStylePatch({ fontFamily: next });
+                        }}
+                      >
+                        {fontLabels[activeFont] ?? 'ゴシック'}
+                      </button>
+                      <button
+                        className="icon-btn"
+                        title="文字を小さく"
+                        onClick={() => applyTextStylePatch({ fontSizePt: Math.max(8, activeSize - 2) })}
+                      >
+                        −
+                      </button>
+                      <span style={{ fontSize: 12, minWidth: 22, textAlign: 'center', fontWeight: 600 }}>{activeSize}</span>
+                      <button
+                        className="icon-btn"
+                        title="文字を大きく"
+                        onClick={() => applyTextStylePatch({ fontSizePt: Math.min(48, activeSize + 2) })}
+                      >
+                        ＋
+                      </button>
+                      <button
+                        className={`chip-btn ${activeBold ? 'active' : ''}`}
+                        style={{ fontWeight: 700, padding: '2px 7px' }}
+                        title="太字"
+                        onClick={() => applyTextStylePatch({ isBold: !activeBold })}
+                      >
+                        B
+                      </button>
+                      <button
+                        className={`chip-btn ${activeItalic ? 'active' : ''}`}
+                        style={{ fontStyle: 'italic', padding: '2px 7px' }}
+                        title="斜体"
+                        onClick={() => applyTextStylePatch({ isItalic: !activeItalic })}
+                      >
+                        I
+                      </button>
+                      <button
+                        className={`chip-btn ${activeUnderline ? 'active' : ''}`}
+                        style={{ textDecoration: 'underline', padding: '2px 7px' }}
+                        title="下線"
+                        onClick={() => applyTextStylePatch({ isUnderline: !activeUnderline })}
+                      >
+                        U
+                      </button>
+                      {([
+                        ['BULLET', '•'],
+                        ['NUMBERED', '1.'],
+                        ['CHECKLIST', '☐'],
+                      ] as const).map(([key, iconTxt]) => (
+                        <button
+                          key={key}
+                          className={`chip-btn ${activeList === key ? 'active' : ''}`}
+                          style={{ padding: '2px 7px', fontSize: 12 }}
+                          title="箇条書き"
+                          onClick={() => applyTextStylePatch({ listStyle: activeList === key ? 'NONE' : key })}
+                        >
+                          {iconTxt}
+                        </button>
+                      ))}
+                      {[0xff1a1c20 | 0, 0xff1d4ed8 | 0, 0xffdc2626 | 0, 0xff15803d | 0, 0xff7c3aed | 0].map((argb) => (
+                        <button
+                          key={argb}
+                          style={{
+                            width: 18,
+                            height: 18,
+                            minWidth: 18,
+                            borderRadius: '50%',
+                            background: argbToHex(argb),
+                            border: activeColor === argb ? '2px solid #2563eb' : '1px solid rgba(0,0,0,0.25)',
+                            cursor: 'pointer',
+                          }}
+                          onClick={() => applyTextStylePatch({ colorArgb: argb })}
+                        />
+                      ))}
+                      {editingText && (
+                        <button
+                          className="btn-primary small"
+                          style={{ padding: '3px 10px', fontSize: 11, whiteSpace: 'nowrap' }}
+                          onClick={commitInlineText}
+                        >
+                          完了
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Inline Direct TextBox Editor overlaid right on the canvas */}
+                {editingText && (() => {
+                  const cssFont =
+                    editingText.fontFamily === 'SERIF'
+                      ? 'Georgia, "Noto Serif JP", serif'
+                      : editingText.fontFamily === 'MONOSPACE'
+                        ? 'ui-monospace, SFMono-Regular, Menlo, monospace'
+                        : editingText.fontFamily === 'ROUNDED'
+                          ? '"Hiragino Maru Gothic ProN", "M PLUS Rounded 1c", sans-serif'
+                          : 'system-ui, -apple-system, sans-serif';
+                  const leftPx = Math.max(16, Math.min(window.innerWidth - 280, editingText.viewX ?? 120));
+                  const topPx = Math.max(58, Math.min(window.innerHeight - 240, editingText.viewY ?? 140));
+                  return (
+                    <>
+                      <div
+                        style={{ position: 'absolute', inset: 0, zIndex: 40 }}
+                        onClick={commitInlineText}
+                      />
+                      <div
+                        style={{
+                          position: 'absolute',
+                          left: leftPx,
+                          top: topPx,
+                          width: 260,
+                          zIndex: 42,
+                          background: 'rgba(255, 255, 255, 0.94)',
+                          border: '1.5px dashed #2563eb',
+                          borderRadius: 10,
+                          padding: '8px 10px',
+                          boxShadow: '0 6px 20px rgba(15,23,42,0.16)',
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <textarea
+                          autoFocus
+                          rows={3}
+                          value={editingText.text}
+                          placeholder={
+                            editingText.listStyle === 'BULLET'
+                              ? '• 箇条書きを入力...'
+                              : editingText.listStyle === 'NUMBERED'
+                                ? '1. 番号付きリストを入力...'
+                                : editingText.listStyle === 'CHECKLIST'
+                                  ? '☐ チェックリストを入力...'
+                                  : 'テキストを入力...'
+                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const trimmed = val.trim();
+                            const isUrl = /^https?:\/\/\S+$/i.test(trimmed);
+                            if (isUrl && editingText.text.trim() && !/^https?:\/\/\S+$/i.test(editingText.text.trim())) {
+                              setEditingText({ ...editingText, linkUrl: trimmed });
+                            } else {
+                              setEditingText({ ...editingText, text: val });
+                            }
+                          }}
+                          style={{
+                            width: '100%',
+                            border: 'none',
+                            outline: 'none',
+                            resize: 'both',
+                            background: 'transparent',
+                            fontFamily: cssFont,
+                            fontSize: Math.max(11, Math.min(34, editingText.fontSizePt)),
+                            fontWeight: editingText.isBold ? 700 : 400,
+                            fontStyle: editingText.isItalic ? 'italic' : 'normal',
+                            textDecoration: editingText.isUnderline ? 'underline' : 'none',
+                            color: argbToHex(editingText.colorArgb),
+                            lineHeight: 1.4,
+                          }}
+                        />
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                          <span style={{ fontSize: 10, color: '#64748b' }}>
+                            {editingText.isVertical ? '縦書き ' : ''}
+                            {editingText.listStyle === 'BULLET'
+                              ? '• 箇条書き'
+                              : editingText.listStyle === 'NUMBERED'
+                                ? '1. 番号'
+                                : editingText.listStyle === 'CHECKLIST'
+                                  ? '☐ チェック'
+                                  : '枠外クリックで確定'}
+                          </span>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            {editingText.existing && (
+                              <button
+                                className="icon-btn"
+                                title="削除"
+                                style={{ color: '#dc2626' }}
+                                onClick={() => {
+                                  const id = editingText.existing!.id;
+                                  mutatePage(currentPageIdx, (pg) => ({
+                                    ...pg,
+                                    textBoxes: pg.textBoxes.filter((tb) => tb.id !== id),
+                                  }));
+                                  setEditingText(null);
+                                }}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                            <button className="btn-primary small" style={{ padding: '2px 8px', fontSize: 11 }} onClick={commitInlineText}>
+                              確定
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
+
+                {/* Empty-Area Long-Press Context Pill (Paste / Insert Text / Insert Image) */}
+                {emptyLongPressMenu && (
+                  <>
+                    <div
+                      style={{ position: 'absolute', inset: 0, zIndex: 46 }}
+                      onClick={() => setEmptyLongPressMenu(null)}
+                    />
+                    <div
+                      style={{
+                        position: 'absolute',
+                        left: Math.max(12, Math.min(window.innerWidth - 260, emptyLongPressMenu.viewX - 115)),
+                        top: Math.max(12, emptyLongPressMenu.viewY - 52),
+                        zIndex: 48,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '5px 10px',
+                        borderRadius: 22,
+                        background: 'var(--panel-bg, #ffffff)',
+                        border: '1px solid var(--border, #e2e8f0)',
+                        boxShadow: '0 8px 24px rgba(15,23,42,0.18)',
+                      }}
+                    >
+                      <button
+                        className="chip-btn"
+                        style={{ fontSize: 12, padding: '4px 10px' }}
+                        onClick={() => {
+                          setEmptyLongPressMenu(null);
+                          handleSmartPaste();
+                        }}
+                      >
+                        ペースト
+                      </button>
+                      <button
+                        className="chip-btn"
+                        style={{ fontSize: 12, padding: '4px 10px' }}
+                        onClick={() => {
+                          const m = emptyLongPressMenu;
+                          setEmptyLongPressMenu(null);
+                          setActiveTool('TEXT');
+                          setEditingText({
+                            x: m.pageX,
+                            y: m.pageY,
+                            viewX: m.viewX,
+                            viewY: m.viewY,
+                            text: '',
+                            fontSizePt: textStyle.fontSizePt,
+                            colorArgb: textStyle.colorArgb,
+                            fontFamily: textStyle.fontFamily,
+                            isBold: textStyle.isBold,
+                            isItalic: textStyle.isItalic,
+                            isUnderline: textStyle.isUnderline,
+                            isVertical: textStyle.isVertical,
+                            listStyle: textStyle.listStyle,
+                            linkUrl: '',
+                          });
+                        }}
+                      >
+                        テキスト入力
+                      </button>
+                      <button
+                        className="icon-btn"
+                        title="画像貼付"
+                        onClick={() => {
+                          setEmptyLongPressMenu(null);
+                          imgInputRef.current?.click();
+                        }}
+                      >
+                        <ImageIcon size={16} />
+                      </button>
+                    </div>
+                  </>
+                )}
+
                 {/* Lasso Selection Action Bar (positioned right near selection bounds!) */}
                 {lassoSelection && (
                   <div
@@ -2958,24 +3500,34 @@ export default function App() {
                         return (
                           <>
                             <button
-                              className="btn-primary small"
+                              className="icon-btn"
+                              title="編集"
                               onClick={() =>
                                 setEditingText({
                                   existing: selTb,
                                   x: selTb.x,
                                   y: selTb.y,
+                                  viewX: lassoViewRect?.left,
+                                  viewY: lassoViewRect?.top,
                                   text: selTb.text,
                                   fontSizePt: selTb.fontSizePt,
+                                  colorArgb: selTb.colorArgb,
+                                  fontFamily: selTb.fontFamily ?? textStyle.fontFamily,
+                                  isBold: selTb.isBold ?? false,
+                                  isItalic: selTb.isItalic ?? false,
+                                  isUnderline: selTb.isUnderline ?? false,
                                   isVertical: selTb.isVertical ?? false,
+                                  listStyle: selTb.listStyle ?? 'NONE',
                                   linkUrl: selTb.linkUrl ?? '',
                                 })
                               }
                             >
-                              <Type size={13} /> 編集
+                              <Edit3 size={15} />
                             </button>
                             {selTb.linkUrl && (
                               <button
-                                className="btn-secondary small"
+                                className="icon-btn"
+                                title="リンクを開く"
                                 onClick={() =>
                                   window.open(
                                     selTb.linkUrl!.startsWith('http') ? selTb.linkUrl! : `https://${selTb.linkUrl!}`,
@@ -2984,26 +3536,26 @@ export default function App() {
                                   )
                                 }
                               >
-                                <Link2 size={13} /> 開く
+                                <Link2 size={15} />
                               </button>
                             )}
                           </>
                         );
                       })()}
-                    <button className="btn-secondary small" onClick={handleLassoScreenshot}>
-                      <Camera size={13} /> {t('screenshot')}
+                    <button className="icon-btn" onClick={handleLassoScreenshot} title={t('screenshot')}>
+                      <Camera size={15} />
                     </button>
-                    <button className="btn-secondary small" onClick={handleOcrLassoSelection}>
-                      <ScanText size={13} /> {t('ocr_to_text')}
+                    <button className="icon-btn" onClick={handleOcrLassoSelection} title={t('ocr_to_text')}>
+                      <ScanText size={15} />
                     </button>
-                    <button className="btn-secondary small" onClick={handleDuplicateSelection}>
-                      <Copy size={13} /> {t('duplicate')}
+                    <button className="icon-btn" onClick={handleDuplicateSelection} title={t('duplicate')}>
+                      <Copy size={15} />
                     </button>
-                    <button className="btn-secondary small" onClick={() => handleRestyleSelectionWidth(-0.6)} title={t('thinner')}>
-                      {t('thinner')}
+                    <button className="icon-btn" onClick={() => handleRestyleSelectionWidth(-0.6)} title={t('thinner')}>
+                      <span style={{ fontWeight: 700, fontSize: 15 }}>−</span>
                     </button>
-                    <button className="btn-secondary small" onClick={() => handleRestyleSelectionWidth(0.6)} title={t('thicker')}>
-                      {t('thicker')}
+                    <button className="icon-btn" onClick={() => handleRestyleSelectionWidth(0.6)} title={t('thicker')}>
+                      <span style={{ fontWeight: 700, fontSize: 15 }}>＋</span>
                     </button>
                     <input
                       type="color"
@@ -3011,25 +3563,26 @@ export default function App() {
                       onChange={(e) => handleRecolorSelection(hexToArgb(e.target.value))}
                       style={{ width: 24, height: 24, border: 'none', cursor: 'pointer', background: 'transparent' }}
                     />
-                    <button className="btn-secondary small" onClick={() => handleGroupSelection(false)}>
-                      <Group size={13} />
+                    <button className="icon-btn" onClick={() => handleGroupSelection(false)} title="グループ化">
+                      <Group size={15} />
                     </button>
-                    <button className="btn-secondary small" onClick={() => handleGroupSelection(true)}>
-                      <Ungroup size={13} />
+                    <button className="icon-btn" onClick={() => handleGroupSelection(true)} title="グループ解除">
+                      <Ungroup size={15} />
                     </button>
                     {(lassoSelection.imageIds.length > 0 || lassoSelection.textBoxIds.length > 0) && (
                       <>
-                        <button className="btn-secondary small" onClick={() => handleReorderLayer(true)} title={t('front')}>
-                          <Layers size={12} /> {t('front')}
+                        <button className="icon-btn" onClick={() => handleReorderLayer(true)} title={t('front')}>
+                          <Layers size={15} />
                         </button>
-                        <button className="btn-secondary small" onClick={() => handleReorderLayer(false)} title={t('back_layer')}>
-                          {t('back_layer')}
+                        <button className="icon-btn" onClick={() => handleReorderLayer(false)} title={t('back_layer')}>
+                          <Layers size={13} style={{ opacity: 0.55 }} />
                         </button>
                       </>
                     )}
                     {lassoSelection.imageIds.length === 1 && (
                       <button
-                        className="btn-secondary small"
+                        className="icon-btn"
+                        title={t('crop')}
                         onClick={async () => {
                           const imgId = lassoSelection.imageIds[0];
                           const imgObj = currentPage.images.find((i) => i.id === imgId);
@@ -3038,17 +3591,17 @@ export default function App() {
                           if (typeof data === 'string') setCropTarget({ imageId: imgId, src: data });
                         }}
                       >
-                        <Crop size={13} /> {t('crop')}
+                        <Crop size={15} />
                       </button>
                     )}
-                    <button className="btn-secondary small" onClick={handleSaveSelectionAsSticker}>
-                      <Sticker size={13} /> {t('sticker')}
+                    <button className="icon-btn" onClick={handleSaveSelectionAsSticker} title={t('sticker')}>
+                      <Sticker size={15} />
                     </button>
-                    <button className="btn-danger" style={{ padding: '4px 10px', fontSize: 12 }} onClick={handleDeleteSelection}>
-                      {t('delete')}
+                    <button className="icon-btn" style={{ color: '#ef4444' }} onClick={handleDeleteSelection} title={t('delete')}>
+                      <Trash2 size={15} />
                     </button>
-                    <button className="icon-btn" onClick={() => setLassoSelection(null)}>
-                      <X size={14} />
+                    <button className="icon-btn" onClick={() => setLassoSelection(null)} title="選択解除">
+                      <X size={15} />
                     </button>
                   </div>
                 )}
@@ -3602,120 +4155,6 @@ export default function App() {
           onSaveCurrentToSlot={handleSaveCurrentToSlot}
           onSelectQuickSlot={handleSelectQuickSlot}
         />
-      )}
-
-      {/* Text Box Editor Modal (Horizontal / Vertical + Hyperlink) */}
-      {editingText && (
-        <div className="modal-backdrop" onClick={() => setEditingText(null)}>
-          <div className="modal-card small" onClick={(e) => e.stopPropagation()}>
-            <h3>{editingText.existing ? t('text_edit') : t('text_add')}</h3>
-            <div className="modal-body">
-              <div className="form-row">
-                <label>{t('text_content')}</label>
-                <textarea
-                  rows={4}
-                  value={editingText.text}
-                  onChange={(e) => setEditingText({ ...editingText, text: e.target.value })}
-                  autoFocus
-                />
-              </div>
-              <div className="form-row">
-                <label>{t('font_size')}: {editingText.fontSizePt} pt</label>
-                <input
-                  type="range"
-                  min={8}
-                  max={48}
-                  value={editingText.fontSizePt}
-                  onChange={(e) => setEditingText({ ...editingText, fontSizePt: parseInt(e.target.value, 10) })}
-                />
-              </div>
-              <label className="switch-row">
-                <span>{t('vertical_text')}</span>
-                <input
-                  type="checkbox"
-                  checked={editingText.isVertical}
-                  onChange={(e) => setEditingText({ ...editingText, isVertical: e.target.checked })}
-                />
-              </label>
-              <div className="form-row">
-                <label>{t('hyperlink')}</label>
-                <input
-                  type="text"
-                  placeholder="https://... / page:2"
-                  value={editingText.linkUrl}
-                  onChange={(e) => setEditingText({ ...editingText, linkUrl: e.target.value })}
-                />
-              </div>
-            </div>
-            <div className="modal-actions">
-              {editingText.existing && (
-                <button
-                  className="btn-danger"
-                  onClick={() => {
-                    const id = editingText.existing!.id;
-                    mutatePage(currentPageIdx, (pg) => ({
-                      ...pg,
-                      textBoxes: pg.textBoxes.filter((tb) => tb.id !== id),
-                    }));
-                    setEditingText(null);
-                  }}
-                >
-                  {t('delete')}
-                </button>
-              )}
-              <button className="btn-secondary" onClick={() => setEditingText(null)}>
-                {t('cancel')}
-              </button>
-              <button
-                className="btn-primary"
-                onClick={() => {
-                  const trimmed = editingText.text.trim();
-                  if (!trimmed) {
-                    setEditingText(null);
-                    return;
-                  }
-                  if (editingText.existing) {
-                    const id = editingText.existing.id;
-                    mutatePage(currentPageIdx, (pg) => ({
-                      ...pg,
-                      textBoxes: pg.textBoxes.map((tb) =>
-                        tb.id === id
-                          ? {
-                              ...tb,
-                              text: trimmed,
-                              fontSizePt: editingText.fontSizePt,
-                              isVertical: editingText.isVertical,
-                              linkUrl: editingText.linkUrl.trim() || null,
-                            }
-                          : tb
-                      ),
-                    }));
-                  } else {
-                    mutatePage(currentPageIdx, (pg) => ({
-                      ...pg,
-                      textBoxes: [
-                        ...pg.textBoxes,
-                        {
-                          id: uid(),
-                          text: trimmed,
-                          x: editingText.x,
-                          y: editingText.y,
-                          fontSizePt: editingText.fontSizePt,
-                          colorArgb: penSettings.colorArgb,
-                          isVertical: editingText.isVertical,
-                          linkUrl: editingText.linkUrl.trim() || null,
-                        },
-                      ],
-                    }));
-                  }
-                  setEditingText(null);
-                }}
-              >
-                {t('save')}
-              </button>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* Export Modal */}

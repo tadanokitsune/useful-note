@@ -299,6 +299,7 @@ class MainActivity : ComponentActivity() {
                         onUpdateTextBox = { id, txt, sz, col, vert, link ->
                             viewModel.updateTextBox(id, txt, sz, col, vert, link)
                         },
+                        onSaveTextBoxItem = { item -> viewModel.saveTextBoxItem(item) },
                         onDeleteTextBox = { id -> viewModel.deleteTextBox(id) },
                         onOpenHyperlink = { link ->
                             val trimmed = link.trim()

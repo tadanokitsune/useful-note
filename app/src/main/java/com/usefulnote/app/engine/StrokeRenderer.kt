@@ -288,14 +288,49 @@ object StrokeRenderer {
                 }
             }
         } else {
+            val baseTypeface = when (tb.fontFamily) {
+                "SERIF" -> android.graphics.Typeface.SERIF
+                "MONOSPACE", "MONO" -> android.graphics.Typeface.MONOSPACE
+                else -> android.graphics.Typeface.SANS_SERIF
+            }
+            val tfStyle = when {
+                tb.isBold && tb.isItalic -> android.graphics.Typeface.BOLD_ITALIC
+                tb.isBold -> android.graphics.Typeface.BOLD
+                tb.isItalic -> android.graphics.Typeface.ITALIC
+                else -> android.graphics.Typeface.NORMAL
+            }
             val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = displayColor
                 textSize = tb.fontSizePt
-                isUnderlineText = hasLink
+                typeface = android.graphics.Typeface.create(baseTypeface, tfStyle)
+                isUnderlineText = hasLink || tb.isUnderline
+            }
+            val displayText = if (tb.listStyle != "NONE") {
+                tb.text.split("\n").mapIndexed { idx, line ->
+                    val tr = line.trim()
+                    if (tr.isEmpty()) line
+                    else when (tb.listStyle) {
+                        "BULLET" -> if (tr.startsWith("• ") || tr.startsWith("・")) line else "• $line"
+                        "NUMBERED" -> {
+                            val pref = "${idx + 1}. "
+                            if (tr.startsWith(pref)) line else "$pref$line"
+                        }
+                        "CHECKLIST" -> if (tr.startsWith("☐ ") || tr.startsWith("☑ ")) line else "☐ $line"
+                        else -> line
+                    }
+                }.joinToString("\n")
+            } else {
+                tb.text
+            }
+            val alignment = when (tb.textAlign) {
+                "CENTER" -> android.text.Layout.Alignment.ALIGN_CENTER
+                "RIGHT" -> android.text.Layout.Alignment.ALIGN_OPPOSITE
+                else -> android.text.Layout.Alignment.ALIGN_NORMAL
             }
             val layoutWidth = tb.width.toInt().coerceAtLeast(32)
             val layout = android.text.StaticLayout.Builder
-                .obtain(tb.text, 0, tb.text.length, textPaint, layoutWidth)
+                .obtain(displayText, 0, displayText.length, textPaint, layoutWidth)
+                .setAlignment(alignment)
                 .setLineSpacing(0f, 1.25f)
                 .build()
             layout.draw(canvas)

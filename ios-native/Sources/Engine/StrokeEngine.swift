@@ -108,7 +108,7 @@ final class StrokeStabilizer {
 // MARK: - Shape & Math Curve Recognizer (Lines, Circles, Rects, Triangles, sin/cos/x²/x³)
 
 struct RecognizedShape {
-    enum Kind { case line, circle, ellipse, triangle, rectangle, mathCurve }
+    enum Kind { case line, polyline, circle, ellipse, triangle, rectangle, mathCurve }
     let kind: Kind
     let labelJa: String
     let isClosed: Bool
@@ -247,6 +247,53 @@ enum ShapeRecognizer {
             }
         }
 
+        // 4. Open sharp-cornered polyline (折れ線: L, V, Z, zigzag, multi-segment lines)
+        if !isClosed && totalLen > 36 {
+            let eps = max(8.0, totalLen * 0.045)
+            let simplified = rdpSimplifyOpen(points: points, eps: eps)
+            if simplified.count >= 3 && simplified.count <= 7 {
+                var valid = true
+                var sharpCount = 0
+                for i in 0..<(simplified.count - 1) {
+                    if hypot(simplified[i + 1].x - simplified[i].x, simplified[i + 1].y - simplified[i].y) < 16 {
+                        valid = false; break
+                    }
+                }
+                if valid {
+                    for i in 1..<(simplified.count - 1) {
+                        let ax = simplified[i].x - simplified[i - 1].x
+                        let ay = simplified[i].y - simplified[i - 1].y
+                        let bx = simplified[i + 1].x - simplified[i].x
+                        let by = simplified[i + 1].y - simplified[i].y
+                        let la = max(1, hypot(ax, ay))
+                        let lb = max(1, hypot(bx, by))
+                        let dot = max(-1.0, min(1.0, Double((ax * bx + ay * by) / (la * lb))))
+                        let turnDeg = acos(dot) * 180.0 / .pi
+                        if turnDeg < 24.0 || turnDeg > 165.0 { valid = false; break }
+                        if turnDeg >= 32.0 { sharpCount += 1 }
+                    }
+                }
+                if valid && sharpCount > 0 {
+                    var errSum = 0.0
+                    for p in points {
+                        var best = Double.greatestFiniteMagnitude
+                        for i in 0..<(simplified.count - 1) {
+                            let d = pointToSegDist(px: p.x, py: p.y, ax: Double(simplified[i].x), ay: Double(simplified[i].y), bx: Double(simplified[i + 1].x), by: Double(simplified[i + 1].y))
+                            if d < best { best = d }
+                        }
+                        errSum += best
+                    }
+                    if errSum / Double(points.count) <= max(5.0, totalLen * 0.022) {
+                        var verts = simplified
+                        verts[0] = snapEndpoint(verts[0], existingStrokes: existingStrokes)
+                        verts[verts.count - 1] = snapEndpoint(verts[verts.count - 1], existingStrokes: existingStrokes)
+                        let pts = samplePolyline(corners: verts, width: baseW)
+                        return RecognizedShape(kind: .polyline, labelJa: "折れ線", isClosed: false, points: pts, vertices: verts)
+                    }
+                }
+            }
+        }
+
         return nil
     }
 
@@ -255,6 +302,9 @@ enum ShapeRecognizer {
         case .line:
             guard vertices.count >= 2 else { return shape.points }
             return sampleLine(from: vertices[0], to: vertices[1], width: baseWidth, steps: 24)
+        case .polyline:
+            guard vertices.count >= 2 else { return shape.points }
+            return samplePolyline(corners: vertices, width: baseWidth)
         case .triangle, .rectangle:
             return samplePolygon(corners: vertices, width: baseWidth)
         case .circle, .ellipse:
@@ -310,6 +360,43 @@ enum ShapeRecognizer {
             pts.append(contentsOf: i == 0 ? seg : Array(seg.dropFirst()))
         }
         return pts
+    }
+
+    private static func samplePolyline(corners: [CGPoint], width: Double) -> [StrokePoint] {
+        guard corners.count >= 2 else { return [] }
+        var pts: [StrokePoint] = []
+        for i in 0..<(corners.count - 1) {
+            let seg = sampleLine(from: corners[i], to: corners[i + 1], width: width, steps: 12)
+            pts.append(contentsOf: i == 0 ? seg : Array(seg.dropFirst()))
+        }
+        return pts
+    }
+
+    private static func pointToSegDist(px: Double, py: Double, ax: Double, ay: Double, bx: Double, by: Double) -> Double {
+        let dx = bx - ax, dy = by - ay
+        let lenSq = dx * dx + dy * dy
+        if lenSq < 1e-6 { return hypot(px - ax, py - ay) }
+        let t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / lenSq))
+        return hypot(px - (ax + t * dx), py - (ay + t * dy))
+    }
+
+    private static func rdpSimplifyOpen(points: [StrokePoint], eps: Double) -> [CGPoint] {
+        func dp(_ pts: [StrokePoint]) -> [StrokePoint] {
+            guard pts.count > 2 else { return pts }
+            let a = pts.first!, b = pts.last!
+            var maxDist = 0.0, idx = 0
+            for i in 1..<(pts.count - 1) {
+                let d = pointToSegDist(px: pts[i].x, py: pts[i].y, ax: a.x, ay: a.y, bx: b.x, by: b.y)
+                if d > maxDist { maxDist = d; idx = i }
+            }
+            if maxDist > eps {
+                let left = dp(Array(pts[0...idx]))
+                let right = dp(Array(pts[idx..<pts.count]))
+                return Array(left.dropLast()) + right
+            }
+            return [a, b]
+        }
+        return dp(points).map { CGPoint(x: $0.x, y: $0.y) }
     }
 
     private static func detectPolygonCorners(points: [StrokePoint], eps: Double) -> [CGPoint] {

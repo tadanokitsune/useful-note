@@ -2309,6 +2309,33 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         showBanner("テキストを更新しました")
     }
 
+    fun saveTextBoxItem(item: com.usefulnote.app.model.TextBoxItem) {
+        val trimmed = item.text.trim()
+        val page = _uiState.value.currentPage ?: return
+        val exists = page.textBoxes.any { it.id == item.id }
+        if (trimmed.isEmpty()) {
+            if (exists) deleteTextBox(item.id)
+            return
+        }
+        val cleanLink = item.linkUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val normalized = item.copy(
+            text = trimmed,
+            x = item.x.coerceIn(12f, (page.widthPt - 60f).coerceAtLeast(12f)),
+            y = item.y.coerceIn(12f, (page.heightPt - 32f).coerceAtLeast(12f)),
+            width = item.width.coerceIn(100f, (page.widthPt - 24f).coerceAtLeast(100f)),
+            linkUrl = cleanLink
+        )
+        if (exists) {
+            mutateCurrentPage("テキスト編集") { p ->
+                p.copy(textBoxes = p.textBoxes.map { if (it.id == normalized.id) normalized else it })
+            }
+        } else {
+            mutateCurrentPage("テキスト追加") { p ->
+                p.copy(textBoxes = p.textBoxes + normalized)
+            }
+        }
+    }
+
     fun deleteTextBox(id: String) {
         mutateCurrentPage("テキスト削除") { page ->
             page.copy(textBoxes = page.textBoxes.filterNot { it.id == id })

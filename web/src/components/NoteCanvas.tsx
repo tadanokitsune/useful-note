@@ -60,7 +60,8 @@ interface NoteCanvasProps {
   onSelectionScaledXY?: (pivotX: number, pivotY: number, scaleX: number, scaleY: number, preserveStrokeWidth: boolean) => void;
   onSelectionRotated?: (pivotX: number, pivotY: number, angleDeg: number) => void;
   onSelectionCleared: () => void;
-  onTextTap: (x: number, y: number, existing?: TextBoxItem) => void;
+  onTextTap: (x: number, y: number, existing?: TextBoxItem, viewX?: number, viewY?: number) => void;
+  onEmptyAreaLongPress?: (viewX: number, viewY: number, pageX: number, pageY: number) => void;
   onHyperlinkTap: (url: string) => void;
   onMaskTapeCreated: (rect: RectBounds) => void;
   onMaskTapeToggle: (id: string) => void;
@@ -128,6 +129,9 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     momentumVy: 0,
     momentumRafId: null as number | null,
     lastMomentumTs: 0,
+    emptyLongPressTimer: null as number | null,
+    emptyLongPressStart: { x: 0, y: 0 },
+    emptyLongPressFired: false,
 
     // Drawing & Hold-to-Snap
     isDrawing: false,
@@ -988,6 +992,23 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         st.panMoved = false;
         st.panLastX = cssX;
         st.panLastY = cssY;
+        if (st.emptyLongPressTimer !== null) window.clearTimeout(st.emptyLongPressTimer);
+        st.emptyLongPressFired = false;
+        st.emptyLongPressStart = { x: cssX, y: cssY };
+        const hitAny =
+          p.page.textBoxes.some((tb) => px >= tb.x - 8 && px <= tb.x + 200 && py >= tb.y - 8 && py <= tb.y + tb.fontSizePt * 2.5) ||
+          p.page.images.some((im) => px >= im.x && px <= im.x + im.width && py >= im.y && py <= im.y + im.height) ||
+          p.page.maskTapes.some((mt) => px >= mt.x && px <= mt.x + mt.width && py >= mt.y && py <= mt.y + mt.height);
+        if (!hitAny && p.onEmptyAreaLongPress) {
+          st.emptyLongPressTimer = window.setTimeout(() => {
+            st.emptyLongPressTimer = null;
+            if (!st.panMoved && !st.isMultiTouch) {
+              st.emptyLongPressFired = true;
+              st.isSinglePanning = false;
+              propsRef.current.onEmptyAreaLongPress?.(cssX, cssY, px, py);
+            }
+          }, 500);
+        }
         return;
       }
 
@@ -1217,6 +1238,26 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         }
         if (!handled) {
           p.onSelectionCleared();
+          if (st.emptyLongPressTimer !== null) window.clearTimeout(st.emptyLongPressTimer);
+          st.emptyLongPressFired = false;
+          st.emptyLongPressStart = { x: cssX, y: cssY };
+          const hitAny =
+            p.page.textBoxes.some((tb) => px >= tb.x - 8 && px <= tb.x + 200 && py >= tb.y - 8 && py <= tb.y + tb.fontSizePt * 2.5) ||
+            p.page.images.some((im) => px >= im.x && px <= im.x + im.width && py >= im.y && py <= im.y + im.height) ||
+            p.page.maskTapes.some((mt) => px >= mt.x && px <= mt.x + mt.width && py >= mt.y && py <= mt.y + mt.height);
+          if (!hitAny && p.onEmptyAreaLongPress) {
+            st.emptyLongPressTimer = window.setTimeout(() => {
+              st.emptyLongPressTimer = null;
+              if (!st.isMultiTouch) {
+                st.emptyLongPressFired = true;
+                st.isDraggingLassoPoly = false;
+                st.isDraggingLassoRect = false;
+                st.lassoPoly = [];
+                propsRef.current.onEmptyAreaLongPress?.(cssX, cssY, px, py);
+                redraw();
+              }
+            }, 500);
+          }
           if (p.lassoMode === 'RECTANGLE') {
             st.isDraggingLassoRect = true;
             st.lassoRectStart = { x: px, y: py };
@@ -1231,7 +1272,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         const hitTb = [...p.page.textBoxes].reverse().find(
           (tb) => px >= tb.x - 8 && px <= tb.x + 200 && py >= tb.y - 8 && py <= tb.y + tb.fontSizePt * 2.5
         );
-        p.onTextTap(px, py, hitTb);
+        p.onTextTap(px, py, hitTb, cssX, cssY);
       } else if (p.activeTool === 'TAPE') {
         const hitTape = [...p.page.maskTapes].reverse().find(
           (t) => px >= t.x - 4 && px <= t.x + t.width + 4 && py >= t.y - 4 && py <= t.y + t.height + 4
@@ -1268,6 +1309,11 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
 
       if (st.activePointers.has(e.pointerId)) {
         st.activePointers.set(e.pointerId, { x: cssX, y: cssY, type: e.pointerType });
+      }
+
+      if (st.emptyLongPressTimer !== null && Math.hypot(cssX - st.emptyLongPressStart.x, cssY - st.emptyLongPressStart.y) > 10) {
+        window.clearTimeout(st.emptyLongPressTimer);
+        st.emptyLongPressTimer = null;
       }
 
       if (st.isMultiTouch && st.activePointers.size >= 2) {
@@ -1533,6 +1579,16 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       const p = propsRef.current;
       const st = stateRef.current;
 
+      if (st.emptyLongPressTimer !== null) {
+        window.clearTimeout(st.emptyLongPressTimer);
+        st.emptyLongPressTimer = null;
+      }
+      if (st.emptyLongPressFired) {
+        st.emptyLongPressFired = false;
+        st.activePointers.delete(e.pointerId);
+        return;
+      }
+
       if (e.pointerId === st.activeStylusId) {
         st.activeStylusId = -1;
         st.lastStylusUpMs = performance.now();
@@ -1572,7 +1628,9 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       if (wasSingleTap) {
         const rect = canvasRef.current?.getBoundingClientRect();
         if (rect) {
-          const [px, py] = viewToPage(e.clientX - rect.left, e.clientY - rect.top);
+          const tapViewX = e.clientX - rect.left;
+          const tapViewY = e.clientY - rect.top;
+          const [px, py] = viewToPage(tapViewX, tapViewY);
           if (p.lassoSelection) {
             const sb = p.lassoSelection.bounds || p.lassoSelection.regionBounds;
             const hitSel = sb && px >= sb.left - 10 && px <= sb.right + 10 && py >= sb.top - 10 && py <= sb.bottom + 10;
@@ -1586,7 +1644,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
             (tb) => px >= tb.x - 8 && px <= tb.x + 200 && py >= tb.y - 8 && py <= tb.y + tb.fontSizePt * 2.5
           );
           if (hitTb) {
-            p.onTextTap(px, py, hitTb);
+            p.onTextTap(px, py, hitTb, tapViewX, tapViewY);
             redraw();
             return;
           }

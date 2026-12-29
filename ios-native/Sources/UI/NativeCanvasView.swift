@@ -127,6 +127,13 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         threeFingerTap.delegate = self
         addGestureRecognizer(threeFingerTap)
 
+        // Long-press on empty area -> Paste / Text Input / Image / Sticker menu
+        let emptyLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleEmptyLongPress(_:)))
+        emptyLongPress.minimumPressDuration = 0.52
+        emptyLongPress.allowableMovement = 10
+        emptyLongPress.delegate = self
+        addGestureRecognizer(emptyLongPress)
+
         // Apple Pencil hover tracking (for Apple Pencil Pro Squeeze palette position)
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(handlePencilHover(_:)))
         addGestureRecognizer(hover)
@@ -140,6 +147,20 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     private var lastHoverViewPoint: CGPoint?
     private var cachedStaticImage: UIImage?
     private var cachedStaticKey: String = ""
+
+    @objc private func handleEmptyLongPress(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began, !readOnlyOverride, let store = store, let page = activePage else { return }
+        if activeStroke != nil || isErasing || isMovingSelection || isDraggingTextBox || !lassoPath.isEmpty { return }
+        let vLoc = g.location(in: self)
+        let pt = viewToPage(vLoc)
+        let hitTb = page.textBoxes.contains { $0.bounds.cgRect.insetBy(dx: -8, dy: -8).contains(pt) }
+        let hitImg = page.images.contains { $0.bounds.cgRect.insetBy(dx: -8, dy: -8).contains(pt) }
+        if hitTb || hitImg { return }
+        Task { @MainActor [weak self] in
+            self?.store?.emptyLongPressMenu = EmptyLongPressContext(viewPos: vLoc, pagePt: pt)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+    }
 
     @objc private func handleTwoFingerTapUndo(_ g: UITapGestureRecognizer) {
         guard g.state == .ended else { return }
@@ -755,8 +776,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                 updateSelectedTextBoxViewRect(for: existing)
                 setNeedsDisplay()
             } else {
-                let newTb = TextBoxItem(text: "", x: Double(pt.x), y: Double(pt.y), colorArgb: store.penSettings.colorArgb)
-                store.editingTextBox = newTb
+                store.startInlineTextBox(at: pt, viewPos: viewLoc)
                 activeTouch = nil
             }
 

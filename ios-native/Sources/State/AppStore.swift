@@ -59,6 +59,8 @@ final class AppStore: ObservableObject {
     @Published var selectedTextBoxId: String? = nil
     @Published var selectedTextBoxViewRect: CGRect? = nil
     @Published var editingTextBox: TextBoxItem? = nil
+    @Published var textSettings: TextStyleSettings = TextStyleSettings()
+    @Published var emptyLongPressMenu: EmptyLongPressContext? = nil
     @Published var croppingImageItem: PastedImage? = nil
     @Published var pdfTextSelection: PdfGestureSelection? = nil
     @Published var dictionaryLookupWord: String? = nil
@@ -1286,4 +1288,65 @@ final class AppStore: ObservableObject {
             }
         }
     }
+
+    func commitEditingTextBox() {
+        guard let tb = editingTextBox else { return }
+        editingTextBox = nil
+        let trimmed = tb.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        mutateCurrentPage(pushUndo: true) { p in
+            if let idx = p.textBoxes.firstIndex(where: { $0.id == tb.id }) {
+                if trimmed.isEmpty {
+                    p.textBoxes.remove(at: idx)
+                } else {
+                    p.textBoxes[idx] = tb
+                }
+            } else if !trimmed.isEmpty {
+                p.textBoxes.append(tb)
+            }
+        }
+        selectedTextBoxId = nil
+        selectedTextBoxViewRect = nil
+    }
+
+    func startInlineTextBox(at pagePt: CGPoint, viewPos: CGPoint) {
+        commitEditingTextBox()
+        let newTb = TextBoxItem(
+            text: "",
+            x: Double(pagePt.x),
+            y: Double(pagePt.y),
+            width: 240,
+            height: 76,
+            fontSizePt: textSettings.fontSizePt,
+            colorArgb: textSettings.colorArgb,
+            isBold: textSettings.isBold,
+            isItalic: textSettings.isItalic,
+            isUnderline: textSettings.isUnderline,
+            fontFamily: textSettings.fontFamily,
+            textAlign: textSettings.textAlign,
+            listStyle: textSettings.listStyle,
+            isVertical: textSettings.isVertical
+        )
+        selectedTextBoxId = newTb.id
+        selectedTextBoxViewRect = CGRect(x: viewPos.x, y: viewPos.y, width: 250, height: 84)
+        editingTextBox = newTb
+        emptyLongPressMenu = nil
+    }
 }
+
+struct TextStyleSettings: Equatable {
+    var fontFamily: String = "SYSTEM"
+    var fontSizePt: Double = 16
+    var colorArgb: Int32 = .argb(0xFF1A1C20)
+    var isBold: Bool = false
+    var isItalic: Bool = false
+    var isUnderline: Bool = false
+    var textAlign: String = "LEFT"
+    var listStyle: String = "NONE"
+    var isVertical: Bool = false
+}
+
+struct EmptyLongPressContext: Equatable {
+    var viewPos: CGPoint
+    var pagePt: CGPoint
+}
+
