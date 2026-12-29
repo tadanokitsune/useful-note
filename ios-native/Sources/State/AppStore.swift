@@ -166,24 +166,49 @@ final class AppStore: ObservableObject {
         template: PaperTemplate,
         bg: PaperBackgroundColor,
         folder: String,
-        cover: CoverTemplate?
+        cover: CoverTemplate?,
+        customCoverImage: UIImage? = nil
     ) {
         let w = orientation == .LANDSCAPE ? max(size.widthPt, size.heightPt) : min(size.widthPt, size.heightPt)
         let h = orientation == .LANDSCAPE ? min(size.widthPt, size.heightPt) : max(size.widthPt, size.heightPt)
         let page = PageData(widthPt: Double(w), heightPt: Double(h), template: template, backgroundColor: bg)
+        let newId = UUID().uuidString
+        var coverImgFile: String? = nil
+        if let customImg = customCoverImage {
+            coverImgFile = repository.saveImage(customImg, notebookId: newId)
+        }
         let nb = Notebook(
+            id: newId,
             title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "無題のノート" : title,
             defaultPaperSize: size,
             defaultOrientation: orientation,
             defaultTemplate: template,
             defaultBackgroundColor: bg,
             folderName: folder,
-            coverTemplate: cover?.rawValue,
+            coverTemplate: coverImgFile == nil ? cover?.rawValue : nil,
+            coverImageFileName: coverImgFile,
             pages: [page]
         )
         repository.saveNotebook(nb)
         notebooks = repository.listNotebooks()
         openNotebook(nb, pageIndex: 0)
+    }
+
+    func setNotebookCover(notebookId: String, template: CoverTemplate?, customImage: UIImage?) {
+        guard var nb = notebooks.first(where: { $0.id == notebookId }) else { return }
+        if let img = customImage, let saved = repository.saveImage(img, notebookId: notebookId) {
+            nb.coverImageFileName = saved
+            nb.coverTemplate = nil
+        } else {
+            nb.coverImageFileName = nil
+            nb.coverTemplate = template?.rawValue
+        }
+        nb.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+        repository.saveNotebook(nb)
+        if currentNotebook?.id == notebookId {
+            currentNotebook = nb
+        }
+        notebooks = repository.listNotebooks()
     }
 
     func openNotebook(_ nb: Notebook, pageIndex: Int = 0) {

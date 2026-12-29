@@ -476,6 +476,7 @@ data class Notebook(
     val folderName: String = "",
     val isPinned: Boolean = false,
     val coverTemplate: String? = null,
+    val coverImageFileName: String? = null,
     val pages: List<PageData> = listOf(PageData())
 )
 

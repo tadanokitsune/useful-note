@@ -516,6 +516,7 @@ class CloudSyncManager(
                 folderName = primary.folderName.ifBlank { secondary.folderName },
                 isPinned = local.isPinned || remote.isPinned,
                 coverTemplate = primary.coverTemplate ?: secondary.coverTemplate,
+                coverImageFileName = primary.coverImageFileName ?: secondary.coverImageFileName,
                 pages = mergedPages,
                 updatedAt = mergedTimestamp
             )

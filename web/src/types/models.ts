@@ -176,6 +176,7 @@ export interface Notebook {
   folderName: string;
   isPinned: boolean;
   coverTemplate?: CoverTemplate | null;
+  coverImageFileName?: string | null;
   pages: PageData[];
 }
 

@@ -467,6 +467,7 @@ struct EditorView: View {
                         .zIndex(30)
                     }
                 }
+                .clipped()
 
                 if !hideEditorChrome && store.preferences.bottomToolbarMode {
                     editorToolbar
@@ -681,15 +682,10 @@ struct EditorView: View {
         .overlay(Divider(), alignment: .bottom)
     }
 
-    // MARK: - Movable Floating Undo / Redo Bar (below toolbar)
+    // MARK: - Movable Floating Undo / Redo Bar (below toolbar, no 6-dot grip icon)
 
     private var floatingUndoRedoBar: some View {
         HStack(spacing: 4) {
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
-
             Button {
                 store.undo()
             } label: {
@@ -722,10 +718,11 @@ struct EditorView: View {
         .gesture(
             DragGesture()
                 .onChanged { v in
-                    undoBarOffset = CGSize(
-                        width: undoBarDragBase.width + v.translation.width,
-                        height: undoBarDragBase.height + v.translation.height
-                    )
+                    let screenW = UIScreen.main.bounds.width
+                    let screenH = UIScreen.main.bounds.height
+                    let nx = min(0, max(-(screenW - 110), undoBarDragBase.width + v.translation.width))
+                    let ny = min(max(160, screenH - 220), max(0, undoBarDragBase.height + v.translation.height))
+                    undoBarOffset = CGSize(width: nx, height: ny)
                 }
                 .onEnded { _ in
                     undoBarDragBase = undoBarOffset
@@ -828,10 +825,13 @@ struct EditorView: View {
         .gesture(
             DragGesture()
                 .onChanged { v in
-                    shapeBarOffset = CGSize(
-                        width: shapeBarDragBase.width + v.translation.width,
-                        height: shapeBarDragBase.height + v.translation.height
-                    )
+                    let screenW = UIScreen.main.bounds.width
+                    let screenH = UIScreen.main.bounds.height
+                    let maxW = max(120, screenW * 0.44)
+                    let maxH = max(160, screenH - 220)
+                    let nx = min(maxW, max(-maxW, shapeBarDragBase.width + v.translation.width))
+                    let ny = min(maxH, max(0, shapeBarDragBase.height + v.translation.height))
+                    shapeBarOffset = CGSize(width: nx, height: ny)
                 }
                 .onEnded { _ in
                     shapeBarDragBase = shapeBarOffset
@@ -1460,9 +1460,12 @@ struct EditorView: View {
                 .gesture(
                     DragGesture(minimumDistance: 2)
                         .onChanged { val in
+                            let screen = UIScreen.main.bounds
+                            let maxH = max(0, screen.height - 200)
+                            let maxX = max(120, screen.width * 0.45)
                             textBarOffset = CGSize(
-                                width: textBarDragBase.width + val.translation.width,
-                                height: textBarDragBase.height + val.translation.height
+                                width: min(max(textBarDragBase.width + val.translation.width, -maxX), maxX),
+                                height: min(max(textBarDragBase.height + val.translation.height, 0), maxH)
                             )
                         }
                         .onEnded { _ in

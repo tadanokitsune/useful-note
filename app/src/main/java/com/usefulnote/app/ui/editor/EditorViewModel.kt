@@ -184,14 +184,49 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         template: PaperTemplate,
         bgColor: PaperBackgroundColor,
         folderName: String = "",
-        coverTemplate: String? = null
+        coverTemplate: String? = null,
+        coverImageUri: Uri? = null
     ) {
         viewModelScope.launch {
-            val nb = repository.createNotebook(title, size, orientation, template, bgColor, folderName, coverTemplate)
+            val coverBmp = coverImageUri?.let { decodeCoverUri(it) }
+            val nb = repository.createNotebook(title, size, orientation, template, bgColor, folderName, coverTemplate, coverBmp)
             val list = repository.listNotebooks()
             _uiState.update { it.copy(notebooks = list) }
             openNotebook(nb)
         }
+    }
+
+    fun setNotebookCover(id: String, coverTemplate: String?, coverImageUri: Uri? = null) {
+        viewModelScope.launch {
+            val coverBmp = coverImageUri?.let { decodeCoverUri(it) }
+            val updated = repository.setNotebookCover(id, coverTemplate, coverBmp)
+            if (updated != null && _uiState.value.currentNotebook?.id == id) {
+                _uiState.update { it.copy(currentNotebook = updated) }
+            }
+            refreshNotebooks()
+            showBanner("表紙を更新しました")
+        }
+    }
+
+    private suspend fun decodeCoverUri(uri: Uri): Bitmap? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            val app = getApplication<Application>()
+            app.contentResolver.openInputStream(uri)?.use { stream ->
+                val raw = android.graphics.BitmapFactory.decodeStream(stream) ?: return@use null
+                val maxSide = 1200
+                if (raw.width > maxSide || raw.height > maxSide) {
+                    val scale = maxSide.toFloat() / maxOf(raw.width, raw.height).toFloat()
+                    val scaled = Bitmap.createScaledBitmap(
+                        raw,
+                        (raw.width * scale).toInt().coerceAtLeast(1),
+                        (raw.height * scale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                    if (scaled !== raw) raw.recycle()
+                    scaled
+                } else raw
+            }
+        }.getOrNull()
     }
 
     fun importPdf(uri: Uri) {

@@ -25,9 +25,16 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -112,7 +119,8 @@ fun HomeScreen(
     imageProvider: (String, String) -> Bitmap?,
     pdfThumbnailLoader: suspend (String, String, Int) -> Bitmap?,
     onOpenNotebook: (Notebook, Int) -> Unit,
-    onCreateNotebook: (String, PaperSize, PaperOrientation, PaperTemplate, PaperBackgroundColor, String, String?) -> Unit,
+    onCreateNotebook: (String, PaperSize, PaperOrientation, PaperTemplate, PaperBackgroundColor, String, String?, android.net.Uri?) -> Unit,
+    onSetNotebookCover: (String, String?, android.net.Uri?) -> Unit = { _, _, _ -> },
     onImportPdfClick: () -> Unit,
     onRenameNotebook: (String, String) -> Unit,
     onTogglePinNotebook: (String) -> Unit,
@@ -147,6 +155,7 @@ fun HomeScreen(
     var deleteFolderTarget by remember { mutableStateOf<String?>(null) }
     var renameTarget by remember { mutableStateOf<Notebook?>(null) }
     var folderTarget by remember { mutableStateOf<Notebook?>(null) }
+    var coverTarget by remember { mutableStateOf<Notebook?>(null) }
     var deleteTarget by remember { mutableStateOf<Notebook?>(null) }
     var showMoreMenu by remember { mutableStateOf(false) }
 
@@ -746,6 +755,7 @@ fun HomeScreen(
                                 pdfThumbnailLoader = pdfThumbnailLoader,
                                 onClick = { onOpenNotebook(nb, matchInfo?.first ?: 0) },
                                 onTogglePin = { onTogglePinNotebook(nb.id) },
+                                onChangeCover = { coverTarget = nb },
                                 onSetFolder = { folderTarget = nb },
                                 onDuplicate = { onDuplicateNotebook(nb.id) },
                                 onRename = { renameTarget = nb },
@@ -799,9 +809,88 @@ fun HomeScreen(
             defaultTemplate = preferences.defaultPaperTemplate,
             defaultBgColor = preferences.defaultPaperBg,
             onDismiss = { showNewDialog = false },
-            onCreate = { title, size, ori, tmpl, bg, folder, cover ->
+            onCreate = { title, size, ori, tmpl, bg, folder, cover, coverUri ->
                 showNewDialog = false
-                onCreateNotebook(title, size, ori, tmpl, bg, folder, cover)
+                onCreateNotebook(title, size, ori, tmpl, bg, folder, cover, coverUri)
+            }
+        )
+    }
+
+    coverTarget?.let { target ->
+        val coverImagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+            contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+        ) { uri ->
+            if (uri != null) {
+                onSetNotebookCover(target.id, null, uri)
+                coverTarget = null
+            }
+        }
+        @OptIn(ExperimentalLayoutApi::class)
+        AlertDialog(
+            onDismissRequest = { coverTarget = null },
+            title = { Text("表紙を変更") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    androidx.compose.material3.Button(
+                        onClick = { coverImagePicker.launch("image/*") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("自分の画像を表紙にする")
+                    }
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            onSetNotebookCover(target.id, null, null)
+                            coverTarget = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("表紙なし（1ページ目を表示）")
+                    }
+                    Text("テンプレート表紙", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        com.usefulnote.app.model.CoverTemplate.entries.forEach { tmpl ->
+                            val isSel = target.coverImageFileName == null && target.coverTemplate == tmpl.name
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .width(72.dp)
+                                    .clickable {
+                                        onSetNotebookCover(target.id, tmpl.name, null)
+                                        coverTarget = null
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(0.76f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(
+                                            width = if (isSel) 2.5.dp else 1.dp,
+                                            color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                ) {
+                                    NotebookCoverPreview(cover = tmpl, title = "", modifier = Modifier.fillMaxSize())
+                                }
+                                Text(tmpl.labelJa, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { coverTarget = null }) { Text("閉じる") }
             }
         )
     }
@@ -1043,6 +1132,7 @@ private fun NotebookCard(
     pdfThumbnailLoader: suspend (String, String, Int) -> Bitmap?,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
+    onChangeCover: () -> Unit,
     onSetFolder: () -> Unit,
     onDuplicate: () -> Unit,
     onRename: () -> Unit,
@@ -1051,6 +1141,19 @@ private fun NotebookCard(
     var menuExpanded by remember { mutableStateOf(false) }
     val dateStr = remember(notebook.updatedAt) {
         SimpleDateFormat("MM/dd HH:mm", Locale.JAPAN).format(Date(notebook.updatedAt))
+    }
+    val firstPage = notebook.pages.firstOrNull()
+    val pageRatio = remember(firstPage?.widthPt, firstPage?.heightPt, notebook.defaultOrientation) {
+        if (firstPage != null && firstPage.widthPt > 1f && firstPage.heightPt > 1f) {
+            (firstPage.widthPt / firstPage.heightPt).coerceIn(0.58f, 1.55f)
+        } else if (notebook.defaultOrientation == PaperOrientation.LANDSCAPE) {
+            1.41f
+        } else {
+            0.72f
+        }
+    }
+    val customCoverBmp = remember(notebook.id, notebook.coverImageFileName) {
+        notebook.coverImageFileName?.takeIf { it.isNotBlank() }?.let { imageProvider(notebook.id, it) }
     }
 
     Card(
@@ -1064,95 +1167,108 @@ private fun NotebookCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(0.78f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                    .aspectRatio(0.78f),
+                contentAlignment = Alignment.BottomCenter
             ) {
-                val cover = com.usefulnote.app.model.CoverTemplate.fromNameOrNull(notebook.coverTemplate)
-                val firstPage = notebook.pages.firstOrNull()
-                if (cover != null) {
-                    NotebookCoverPreview(
-                        cover = cover,
-                        title = notebook.title,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else if (firstPage != null) {
-                    PageStrokeThumbnail(
-                        notebookId = notebook.id,
-                        page = firstPage,
-                        imageProvider = imageProvider,
-                        pdfThumbnailLoader = pdfThumbnailLoader,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    PaperMiniPreview(
-                        template = notebook.defaultTemplate,
-                        bgColor = notebook.defaultBackgroundColor,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                if (cover == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(pageRatio, matchHeightConstraintsFirst = pageRatio < 0.78f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                ) {
+                    val cover = com.usefulnote.app.model.CoverTemplate.fromNameOrNull(notebook.coverTemplate)
+                    if (customCoverBmp != null) {
+                        Image(
+                            bitmap = customCoverBmp.asImageBitmap(),
+                            contentDescription = notebook.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (cover != null) {
+                        NotebookCoverPreview(
+                            cover = cover,
+                            title = notebook.title,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (firstPage != null) {
+                        PageStrokeThumbnail(
+                            notebookId = notebook.id,
+                            page = firstPage,
+                            imageProvider = imageProvider,
+                            pdfThumbnailLoader = pdfThumbnailLoader,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        PaperMiniPreview(
+                            template = notebook.defaultTemplate,
+                            bgColor = notebook.defaultBackgroundColor,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    if (customCoverBmp == null && cover == null) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (notebook.isPdfNotebook) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(6.dp)
+                        ) {
+                            Text(
+                                text = if (notebook.isPdfNotebook) "PDF" else notebook.defaultPaperSize.labelJa,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(28.dp)
+                            .clickable { onTogglePin() }
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Icon(
+                                imageVector = if (notebook.isPinned) Icons.Default.Star else Icons.Outlined.StarOutline,
+                                contentDescription = com.usefulnote.app.ui.theme.tr("pin"),
+                                tint = if (notebook.isPinned) Color(0xFFF59E0B) else Color(0xFF475569),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (notebook.folderName.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(6.dp)
+                        ) {
+                            Text(
+                                text = "📁 ${notebook.folderName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (notebook.isPdfNotebook) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                         modifier = Modifier
-                            .align(Alignment.TopStart)
+                            .align(Alignment.BottomEnd)
                             .padding(6.dp)
                     ) {
                         Text(
-                            text = if (notebook.isPdfNotebook) "PDF" else notebook.defaultPaperSize.labelJa,
+                            text = "${notebook.pages.size}P",
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
-                }
-                Surface(
-                    shape = androidx.compose.foundation.shape.CircleShape,
-                    color = Color.White.copy(alpha = 0.72f),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(28.dp)
-                        .clickable { onTogglePin() }
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        Icon(
-                            imageVector = if (notebook.isPinned) Icons.Default.Star else Icons.Outlined.StarOutline,
-                            contentDescription = com.usefulnote.app.ui.theme.tr("pin"),
-                            tint = if (notebook.isPinned) Color(0xFFF59E0B) else Color(0xFF475569),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-                if (notebook.folderName.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(6.dp)
-                    ) {
-                        Text(
-                            text = "📁 ${notebook.folderName}",
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                ) {
-                    Text(
-                        text = "${notebook.pages.size}P",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
                 }
             }
 
@@ -1197,6 +1313,14 @@ private fun NotebookCard(
                         Icon(Icons.Default.MoreVert, contentDescription = "メニュー", modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text("表紙を変更") },
+                            leadingIcon = { Icon(Icons.Default.Image, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onChangeCover()
+                            }
+                        )
                         DropdownMenuItem(
                             text = { Text(if (notebook.isPinned) "お気に入り解除" else "お気に入り登録") },
                             leadingIcon = {

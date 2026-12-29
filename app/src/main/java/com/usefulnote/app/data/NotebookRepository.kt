@@ -81,17 +81,18 @@ class NotebookRepository(private val context: Context) {
         template: PaperTemplate,
         backgroundColor: PaperBackgroundColor,
         folderName: String = "",
-        coverTemplate: String? = null
+        coverTemplate: String? = null,
+        coverImageBitmap: Bitmap? = null
     ): Notebook = withContext(Dispatchers.IO) {
         val (w, h) = paperSize.dimensionsFor(orientation)
-        val notebook = Notebook(
+        val baseNotebook = Notebook(
             title = title.ifBlank { "無題のノート" },
             folderName = folderName.trim(),
             defaultPaperSize = paperSize,
             defaultOrientation = orientation,
             defaultTemplate = template,
             defaultBackgroundColor = backgroundColor,
-            coverTemplate = coverTemplate,
+            coverTemplate = if (coverImageBitmap == null) coverTemplate else null,
             pages = listOf(
                 PageData(
                     widthPt = w,
@@ -101,8 +102,30 @@ class NotebookRepository(private val context: Context) {
                 )
             )
         )
+        val coverImgName = if (coverImageBitmap != null) {
+            saveImageBitmap(baseNotebook.id, coverImageBitmap)
+        } else null
+        val notebook = if (coverImgName != null) {
+            baseNotebook.copy(coverTemplate = null, coverImageFileName = coverImgName)
+        } else baseNotebook
         saveNotebook(notebook)
         notebook
+    }
+
+    suspend fun setNotebookCover(
+        id: String,
+        coverTemplate: String?,
+        coverImageBitmap: Bitmap?
+    ): Notebook? = withContext(Dispatchers.IO) {
+        val nb = loadNotebook(id) ?: return@withContext null
+        val coverImgName = if (coverImageBitmap != null) saveImageBitmap(id, coverImageBitmap) else null
+        val updated = nb.copy(
+            coverTemplate = if (coverImgName == null) coverTemplate else null,
+            coverImageFileName = coverImgName,
+            updatedAt = System.currentTimeMillis()
+        )
+        saveNotebook(updated)
+        updated
     }
 
     suspend fun deleteNotebook(id: String) = withContext(Dispatchers.IO) {

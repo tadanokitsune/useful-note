@@ -14,9 +14,9 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CropSquare
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.HorizontalRule
-import androidx.compose.material.icons.filled.NorthEast
-import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1705,8 +1705,10 @@ view.shapeArrowMode = shapeArrowMode
                     )
                 }
 
-                // Movable Floating Undo / Redo Bar (placed below toolbar, draggable)
+                // Movable Floating Undo / Redo Bar (placed below toolbar, draggable, clamped inside canvas, no 6-dot icon)
                 if (!isReadOnlyMode && !hideEditorChrome) {
+                    val maxUndoLeft = (canvasContainerSize.width - 110).coerceAtLeast(0).toFloat()
+                    val maxUndoDown = (canvasContainerSize.height - 64).coerceAtLeast(0).toFloat()
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
@@ -1715,25 +1717,24 @@ view.shapeArrowMode = shapeArrowMode
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 10.dp, end = 10.dp)
-                            .offset { IntOffset(undoBarOffsetX.roundToInt(), undoBarOffsetY.roundToInt()) }
-                            .pointerInput(Unit) {
+                            .offset {
+                                IntOffset(
+                                    undoBarOffsetX.coerceIn(-maxUndoLeft, 0f).roundToInt(),
+                                    undoBarOffsetY.coerceIn(0f, maxUndoDown).roundToInt()
+                                )
+                            }
+                            .pointerInput(canvasContainerSize) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
-                                    undoBarOffsetX += dragAmount.x
-                                    undoBarOffsetY += dragAmount.y
+                                    undoBarOffsetX = (undoBarOffsetX + dragAmount.x).coerceIn(-maxUndoLeft, 0f)
+                                    undoBarOffsetY = (undoBarOffsetY + dragAmount.y).coerceIn(0f, maxUndoDown)
                                 }
                             }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Default.DragIndicator,
-                                contentDescription = "移動",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
                             IconButton(
                                 onClick = onUndo,
                                 enabled = state.canUndo,
@@ -1752,26 +1753,33 @@ view.shapeArrowMode = shapeArrowMode
                     }
                 }
 
-                // Movable Floating Shape Tool Bar (Line/Curve/Arrow, Rectangle, Circle + re-tap settings)
+                // Movable Floating Shape Tool Bar (Line/Curve/Arrow, Rectangle, Circle + re-tap settings, clamped inside canvas)
                 if (!isReadOnlyMode && !isPresentationMode && state.activeTool == ActiveTool.SHAPE) {
                     val arrowIcon = when (shapeArrowMode) {
                         com.usefulnote.app.model.ShapeArrowMode.NONE -> Icons.Default.HorizontalRule
-                        com.usefulnote.app.model.ShapeArrowMode.END -> Icons.Default.NorthEast
-                        com.usefulnote.app.model.ShapeArrowMode.BOTH -> Icons.Default.OpenInFull
+                        com.usefulnote.app.model.ShapeArrowMode.END -> Icons.AutoMirrored.Filled.ArrowForward
+                        com.usefulnote.app.model.ShapeArrowMode.BOTH -> Icons.Default.SwapHoriz
                     }
                     val quickShapeColors = listOf(
                         0xFF1A1C20.toInt(), 0xFF1D4ED8.toInt(), 0xFFDC2626.toInt(), 0xFF15803D.toInt(), 0xFFD97706.toInt()
                     )
+                    val maxShapeHalfX = ((canvasContainerSize.width - 260) * 0.5f).coerceAtLeast(0f)
+                    val maxShapeDown = (canvasContainerSize.height - 64).coerceAtLeast(0).toFloat()
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 10.dp)
-                            .offset { IntOffset(shapeBarOffsetX.roundToInt(), shapeBarOffsetY.roundToInt()) }
-                            .pointerInput(Unit) {
+                            .offset {
+                                IntOffset(
+                                    shapeBarOffsetX.coerceIn(-maxShapeHalfX, maxShapeHalfX).roundToInt(),
+                                    shapeBarOffsetY.coerceIn(0f, maxShapeDown).roundToInt()
+                                )
+                            }
+                            .pointerInput(canvasContainerSize) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
-                                    shapeBarOffsetX += dragAmount.x
-                                    shapeBarOffsetY += dragAmount.y
+                                    shapeBarOffsetX = (shapeBarOffsetX + dragAmount.x).coerceIn(-maxShapeHalfX, maxShapeHalfX)
+                                    shapeBarOffsetY = (shapeBarOffsetY + dragAmount.y).coerceIn(0f, maxShapeDown)
                                 }
                             }
                     ) {
@@ -1896,8 +1904,8 @@ view.shapeArrowMode = shapeArrowMode
                                         com.usefulnote.app.model.ShapeArrowMode.entries.forEach { am ->
                                             val ic = when (am) {
                                                 com.usefulnote.app.model.ShapeArrowMode.NONE -> Icons.Default.HorizontalRule
-                                                com.usefulnote.app.model.ShapeArrowMode.END -> Icons.Default.NorthEast
-                                                com.usefulnote.app.model.ShapeArrowMode.BOTH -> Icons.Default.OpenInFull
+                                                com.usefulnote.app.model.ShapeArrowMode.END -> Icons.AutoMirrored.Filled.ArrowForward
+                                                com.usefulnote.app.model.ShapeArrowMode.BOTH -> Icons.Default.SwapHoriz
                                             }
                                             FilterChip(
                                                 selected = shapeArrowMode == am,
@@ -1974,11 +1982,13 @@ view.shapeArrowMode = shapeArrowMode
                             Box(
                                 modifier = Modifier
                                     .padding(horizontal = 4.dp, vertical = 4.dp)
-                                    .pointerInput(Unit) {
+                                    .pointerInput(canvasContainerSize) {
                                         detectDragGestures { change, dragAmount ->
                                             change.consume()
-                                            textBarOffsetX += dragAmount.x
-                                            textBarOffsetY += dragAmount.y
+                                            val maxX = ((canvasContainerSize.width / 2f) - 100f).coerceAtLeast(100f)
+                                            val maxY = (canvasContainerSize.height - 160f).coerceAtLeast(0f)
+                                            textBarOffsetX = (textBarOffsetX + dragAmount.x).coerceIn(-maxX, maxX)
+                                            textBarOffsetY = (textBarOffsetY + dragAmount.y).coerceIn(0f, maxY)
                                         }
                                     }
                             ) {

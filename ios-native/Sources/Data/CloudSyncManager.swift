@@ -548,6 +548,7 @@ final class CloudSyncManager {
         out.pages = mergedPages
         out.isPinned = local.isPinned || remote.isPinned
         out.coverTemplate = primary.coverTemplate ?? secondary.coverTemplate
+        out.coverImageFileName = primary.coverImageFileName ?? secondary.coverImageFileName
         out.updatedAt = max(Int64(Date().timeIntervalSince1970 * 1000), max(local.updatedAt, remote.updatedAt) + 1)
         return out
     }

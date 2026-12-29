@@ -141,8 +141,11 @@ class MainActivity : ComponentActivity() {
                             viewModel.pdfImporter.renderPdfPage(nbId, pdfName, pageIdx, scale = 0.45f)
                         },
                         onOpenNotebook = { nb, pageIdx -> viewModel.openNotebook(nb, pageIdx) },
-                        onCreateNotebook = { title, size, ori, tmpl, bg, folder, cover ->
-                            viewModel.createNotebook(title, size, ori, tmpl, bg, folder, cover)
+                        onCreateNotebook = { title, size, ori, tmpl, bg, folder, cover, coverUri ->
+                            viewModel.createNotebook(title, size, ori, tmpl, bg, folder, cover, coverUri)
+                        },
+                        onSetNotebookCover = { id, cover, coverUri ->
+                            viewModel.setNotebookCover(id, cover, coverUri)
                         },
                         onImportPdfClick = {
                             pdfPickerLauncher.launch(

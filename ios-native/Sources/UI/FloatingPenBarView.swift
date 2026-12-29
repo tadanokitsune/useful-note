@@ -149,10 +149,13 @@ struct FloatingPenBarView: View {
         .gesture(
             DragGesture()
                 .onChanged { val in
-                    offset = CGSize(
-                        width: dragStartOffset.width + val.translation.width,
-                        height: dragStartOffset.height + val.translation.height
-                    )
+                    let screenW = UIScreen.main.bounds.width
+                    let screenH = UIScreen.main.bounds.height
+                    let maxW = max(120, screenW * 0.45)
+                    let maxH = max(200, screenH - 220)
+                    let nx = min(maxW, max(-maxW, dragStartOffset.width + val.translation.width))
+                    let ny = min(maxH, max(6, dragStartOffset.height + val.translation.height))
+                    offset = CGSize(width: nx, height: ny)
                 }
                 .onEnded { _ in
                     dragStartOffset = offset

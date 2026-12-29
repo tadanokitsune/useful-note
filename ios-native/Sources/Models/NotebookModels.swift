@@ -236,9 +236,9 @@ enum ShapeArrowMode: String, Codable, CaseIterable, Identifiable {
     }
     var sfSymbol: String {
         switch self {
-        case .NONE: return "line.diagonal"
-        case .END: return "arrow.up.right"
-        case .BOTH: return "arrow.up.right.and.arrow.down.left"
+        case .NONE: return "minus"
+        case .END: return "arrow.right"
+        case .BOTH: return "arrow.left.and.right"
         }
     }
 }
@@ -676,6 +676,7 @@ struct Notebook: Codable, Identifiable, Equatable {
     var isPinned: Bool = false
     var folderName: String = ""
     var coverTemplate: String? = nil
+    var coverImageFileName: String? = nil
     var pages: [PageData] = []
 
     init(
@@ -691,13 +692,15 @@ struct Notebook: Codable, Identifiable, Equatable {
         isPinned: Bool = false,
         folderName: String = "",
         coverTemplate: String? = nil,
+        coverImageFileName: String? = nil,
         pages: [PageData] = []
     ) {
         self.id = id; self.title = title; self.createdAt = createdAt; self.updatedAt = updatedAt
         self.defaultPaperSize = defaultPaperSize; self.defaultOrientation = defaultOrientation
         self.defaultTemplate = defaultTemplate; self.defaultBackgroundColor = defaultBackgroundColor
         self.isPdfNotebook = isPdfNotebook; self.isPinned = isPinned
-        self.folderName = folderName; self.coverTemplate = coverTemplate; self.pages = pages
+        self.folderName = folderName; self.coverTemplate = coverTemplate
+        self.coverImageFileName = coverImageFileName; self.pages = pages
     }
 
     init(from decoder: Decoder) throws {
@@ -714,6 +717,7 @@ struct Notebook: Codable, Identifiable, Equatable {
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         folderName = try c.decodeIfPresent(String.self, forKey: .folderName) ?? ""
         coverTemplate = try c.decodeIfPresent(String.self, forKey: .coverTemplate)
+        coverImageFileName = try c.decodeIfPresent(String.self, forKey: .coverImageFileName)
         pages = try c.decodeIfPresent([PageData].self, forKey: .pages) ?? []
     }
 }

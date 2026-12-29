@@ -49,8 +49,8 @@ import {
   FileText,
   Shapes,
   Circle,
-  ArrowUpRight,
-  MoveDiagonal2,
+  ArrowRight,
+  ArrowLeftRight,
   Minus,
   GripVertical,
   FolderPlus,
@@ -160,6 +160,9 @@ export default function App() {
   const [newFolder, setNewFolder] = useState('');
   const [newHasCover, setNewHasCover] = useState(true);
   const [newCover, setNewCover] = useState<CoverTemplate>('KRAFT_BLUE');
+  const [newCustomCoverDataUrl, setNewCustomCoverDataUrl] = useState<string | null>(null);
+  const [coverDataUrlMap, setCoverDataUrlMap] = useState<Record<string, string>>({});
+  const [coverEditTarget, setCoverEditTarget] = useState<Notebook | null>(null);
   const [showNewFolderModal, setShowNewFolderModal] = useState(false);
   const [newFolderNameInput, setNewFolderNameInput] = useState('');
   const [newFolderColorArgb, setNewFolderColorArgb] = useState<number>(FOLDER_COLOR_PALETTE[0].argb);
@@ -350,6 +353,19 @@ export default function App() {
       });
     });
   }, [currentNotebook, imageMap]);
+
+  // Hydrate custom cover images for Home cards
+  useEffect(() => {
+    for (const nb of notebooks) {
+      const fn = nb.coverImageFileName;
+      if (!fn || coverDataUrlMap[fn]) continue;
+      NoteStorage.getBlob(fn).then((data) => {
+        if (typeof data === 'string') {
+          setCoverDataUrlMap((prev) => (prev[fn] ? prev : { ...prev, [fn]: data }));
+        }
+      });
+    }
+  }, [notebooks, coverDataUrlMap]);
 
   const updatePrefs = useCallback((patch: Partial<AppPreferences>) => {
     setPreferences((prev) => {
@@ -691,16 +707,52 @@ export default function App() {
       newBg,
       newFolder
     );
+    let coverImageFileName: string | null = null;
+    if (newHasCover && newCustomCoverDataUrl) {
+      const fn = `cover_${nb.id}_${Date.now()}.jpg`;
+      await NoteStorage.saveBlob(fn, newCustomCoverDataUrl);
+      setCoverDataUrlMap((prev) => ({ ...prev, [fn]: newCustomCoverDataUrl }));
+      coverImageFileName = fn;
+    }
     const withCover: Notebook = {
       ...nb,
-      coverTemplate: newHasCover ? newCover : null,
+      coverTemplate: newHasCover && !coverImageFileName ? newCover : null,
+      coverImageFileName,
     };
     await NoteStorage.saveNotebook(withCover);
     const list = await NoteStorage.listNotebooks();
     setNotebooks(list);
     setShowNewNoteModal(false);
     setNewTitle('');
+    setNewCustomCoverDataUrl(null);
     openNotebook(withCover, 0);
+  };
+
+  const handleSetNotebookCover = async (
+    nb: Notebook,
+    template: CoverTemplate | null,
+    customDataUrl: string | null
+  ) => {
+    let coverImageFileName: string | null = null;
+    if (customDataUrl) {
+      const fn = `cover_${nb.id}_${Date.now()}.jpg`;
+      await NoteStorage.saveBlob(fn, customDataUrl);
+      setCoverDataUrlMap((prev) => ({ ...prev, [fn]: customDataUrl }));
+      coverImageFileName = fn;
+    }
+    const updated: Notebook = {
+      ...nb,
+      coverTemplate: coverImageFileName ? null : template,
+      coverImageFileName,
+      updatedAt: Date.now(),
+    };
+    await NoteStorage.saveNotebook(updated);
+    setNotebooks(await NoteStorage.listNotebooks());
+    if (currentNotebook?.id === nb.id) {
+      setCurrentNotebook(updated);
+    }
+    setCoverEditTarget(null);
+    showBanner('表紙を更新しました');
   };
 
   // Upload PDF / Image / PPTX / DOCX
@@ -2168,10 +2220,18 @@ export default function App() {
                 );
               })}
 
-              {/* 3. Notebook Cards (Cover Template OR Paper Thumbnail) */}
+              {/* 3. Notebook Cards (Custom Cover OR Cover Template OR 1st Page Thumbnail in actual aspect ratio) */}
               {filteredNotebooks.map((nb) => {
-                const cover = nb.coverTemplate ? COVER_TEMPLATES[nb.coverTemplate] : null;
+                const customCoverUrl = nb.coverImageFileName ? coverDataUrlMap[nb.coverImageFileName] : null;
+                const cover = !customCoverUrl && nb.coverTemplate ? COVER_TEMPLATES[nb.coverTemplate] : null;
                 const paperBg = PAPER_BG_COLORS[nb.defaultBackgroundColor] || PAPER_BG_COLORS.WHITE;
+                const p0 = nb.pages[0];
+                const pageRatio =
+                  p0 && p0.widthPt > 1 && p0.heightPt > 1
+                    ? Math.max(0.58, Math.min(1.55, p0.widthPt / p0.heightPt))
+                    : nb.defaultOrientation === 'LANDSCAPE'
+                    ? 1.41
+                    : 0.72;
                 const menuKey = `nb:${nb.id}`;
                 const isDropHover = homeDropOverKey === menuKey;
                 return (
@@ -2215,96 +2275,142 @@ export default function App() {
                     }}
                     onClick={() => openNotebook(nb, 0)}
                   >
-                    <div className="gn-thumb-wrap">
-                      {cover ? (
-                        <div className="gn-book" style={{ background: cover.baseHex }}>
-                          <div className="gn-book-spine" style={{ background: cover.spineHex }} />
+                    <div
+                      className="gn-thumb-wrap"
+                      style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}
+                    >
+                      <div
+                        style={{
+                          width: pageRatio >= 0.76 ? '100%' : `${Math.round((pageRatio / 0.76) * 100)}%`,
+                          aspectRatio: `${pageRatio}`,
+                          maxHeight: '100%',
+                          position: 'relative',
+                        }}
+                      >
+                        {customCoverUrl ? (
                           <div
-                            className="gn-book-body"
-                            style={{ color: cover.isDark ? '#f8fafc' : cover.accentHex }}
+                            className="gn-book"
+                            style={{
+                              width: '100%',
+                              height: '100%',
+                              background: '#0f172a',
+                              overflow: 'hidden',
+                              position: 'relative',
+                            }}
                           >
-                            <div
-                              style={{
-                                fontSize: 12,
-                                fontWeight: 700,
-                                color: cover.isDark ? '#f8fafc' : 'rgba(15,23,42,0.78)',
-                                paddingRight: 24,
-                                lineHeight: 1.3,
-                                overflow: 'hidden',
-                                display: '-webkit-box',
-                                WebkitLineClamp: 3,
-                                WebkitBoxOrient: 'vertical',
+                            <img
+                              src={customCoverUrl}
+                              alt={nb.title}
+                              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                            />
+                            <button
+                              className="gn-star-btn"
+                              title={t('pin')}
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                await NoteStorage.saveNotebook({ ...nb, isPinned: !nb.isPinned });
+                                setNotebooks(await NoteStorage.listNotebooks());
                               }}
                             >
-                              {nb.title}
-                            </div>
-                            <div className="gn-book-lines">
-                              <span />
-                              <span />
-                              <span />
-                            </div>
+                              <Star
+                                size={15}
+                                fill={nb.isPinned ? '#f59e0b' : 'none'}
+                                color={nb.isPinned ? '#f59e0b' : '#475569'}
+                              />
+                            </button>
                           </div>
-                          <button
-                            className="gn-star-btn"
-                            title={t('pin')}
-                            onClick={async (e) => {
-                              e.stopPropagation();
-                              await NoteStorage.saveNotebook({ ...nb, isPinned: !nb.isPinned });
-                              setNotebooks(await NoteStorage.listNotebooks());
-                            }}
-                          >
-                            <Star
-                              size={15}
-                              fill={nb.isPinned ? '#f59e0b' : 'none'}
-                              color={nb.isPinned ? '#f59e0b' : cover.isDark ? '#e2e8f0' : '#475569'}
-                            />
-                          </button>
-                        </div>
-                      ) : (
-                        <div
-                          className="gn-book-paper"
-                          style={{
-                            background: paperBg.hex,
-                            backgroundImage:
-                              nb.defaultTemplate === 'GRID_5MM'
-                                ? `linear-gradient(${paperBg.lineHex} 1px, transparent 1px), linear-gradient(90deg, ${paperBg.lineHex} 1px, transparent 1px)`
-                                : nb.defaultTemplate === 'RULED_7MM'
-                                ? `linear-gradient(${paperBg.lineHex} 1px, transparent 1px)`
-                                : 'none',
-                            backgroundSize: nb.defaultTemplate === 'GRID_5MM' ? '14px 14px' : '100% 18px',
-                          }}
-                        >
-                          <button
-                            className="gn-star-btn"
-                            title={t('pin')}
-                            onClick={async (e) => {
-                              e.stopPropagation();
-                              await NoteStorage.saveNotebook({ ...nb, isPinned: !nb.isPinned });
-                              setNotebooks(await NoteStorage.listNotebooks());
-                            }}
-                          >
-                            <Star
-                              size={15}
-                              fill={nb.isPinned ? '#f59e0b' : 'none'}
-                              color={nb.isPinned ? '#f59e0b' : '#64748b'}
-                            />
-                          </button>
-                          <span
+                        ) : cover ? (
+                          <div className="gn-book" style={{ width: '100%', height: '100%', background: cover.baseHex }}>
+                            <div className="gn-book-spine" style={{ background: cover.spineHex }} />
+                            <div
+                              className="gn-book-body"
+                              style={{ color: cover.isDark ? '#f8fafc' : cover.accentHex }}
+                            >
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  color: cover.isDark ? '#f8fafc' : 'rgba(15,23,42,0.78)',
+                                  paddingRight: 24,
+                                  lineHeight: 1.3,
+                                  overflow: 'hidden',
+                                  display: '-webkit-box',
+                                  WebkitLineClamp: 3,
+                                  WebkitBoxOrient: 'vertical',
+                                }}
+                              >
+                                {nb.title}
+                              </div>
+                              <div className="gn-book-lines">
+                                <span />
+                                <span />
+                                <span />
+                              </div>
+                            </div>
+                            <button
+                              className="gn-star-btn"
+                              title={t('pin')}
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                await NoteStorage.saveNotebook({ ...nb, isPinned: !nb.isPinned });
+                                setNotebooks(await NoteStorage.listNotebooks());
+                              }}
+                            >
+                              <Star
+                                size={15}
+                                fill={nb.isPinned ? '#f59e0b' : 'none'}
+                                color={nb.isPinned ? '#f59e0b' : cover.isDark ? '#e2e8f0' : '#475569'}
+                              />
+                            </button>
+                          </div>
+                        ) : (
+                          <div
+                            className="gn-book-paper"
                             style={{
-                              fontSize: 10,
-                              fontWeight: 700,
-                              color: paperBg.dark ? '#cbd5e1' : '#64748b',
-                              background: paperBg.dark ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.82)',
-                              padding: '2px 6px',
-                              borderRadius: 6,
-                              alignSelf: 'flex-start',
+                              width: '100%',
+                              height: '100%',
+                              background: paperBg.hex,
+                              backgroundImage:
+                                nb.defaultTemplate === 'GRID_5MM'
+                                  ? `linear-gradient(${paperBg.lineHex} 1px, transparent 1px), linear-gradient(90deg, ${paperBg.lineHex} 1px, transparent 1px)`
+                                  : nb.defaultTemplate === 'RULED_7MM'
+                                  ? `linear-gradient(${paperBg.lineHex} 1px, transparent 1px)`
+                                  : 'none',
+                              backgroundSize: nb.defaultTemplate === 'GRID_5MM' ? '14px 14px' : '100% 18px',
                             }}
                           >
-                            {nb.pages[0]?.pdfFileName ? 'PDF ' : ''}
-                            {nb.pages.length}P
-                          </span>
-                        </div>
-                      )}
+                            <button
+                              className="gn-star-btn"
+                              title={t('pin')}
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                await NoteStorage.saveNotebook({ ...nb, isPinned: !nb.isPinned });
+                                setNotebooks(await NoteStorage.listNotebooks());
+                              }}
+                            >
+                              <Star
+                                size={15}
+                                fill={nb.isPinned ? '#f59e0b' : 'none'}
+                                color={nb.isPinned ? '#f59e0b' : '#64748b'}
+                              />
+                            </button>
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 700,
+                                color: paperBg.dark ? '#cbd5e1' : '#64748b',
+                                background: paperBg.dark ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.82)',
+                                padding: '2px 6px',
+                                borderRadius: 6,
+                                alignSelf: 'flex-start',
+                              }}
+                            >
+                              {nb.pages[0]?.pdfFileName ? 'PDF ' : ''}
+                              {nb.pages.length}P
+                            </span>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     <div
@@ -2322,6 +2428,16 @@ export default function App() {
 
                     {openItemMenuId === menuKey && (
                       <div className="gn-dropdown" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          className="gn-dropdown-item"
+                          onClick={() => {
+                            setOpenItemMenuId(null);
+                            setCoverEditTarget(nb);
+                          }}
+                        >
+                          <ImageIcon size={14} />
+                          <span>表紙を変更</span>
+                        </button>
                         <button
                           className="gn-dropdown-item"
                           onClick={async () => {
@@ -3331,42 +3447,43 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Movable Floating Undo / Redo Bar (placed below toolbar, draggable) */}
+                {/* Movable Floating Undo / Redo Bar (below toolbar, draggable without 6-dot grip, clamped inside canvas) */}
                 {!hideEditorChrome && !isReadOnly && (
                   <div
+                    onPointerDown={(e) => {
+                      if ((e.target as HTMLElement).closest('button')) return;
+                      e.stopPropagation();
+                      const sx = e.clientX, sy = e.clientY;
+                      const bx = undoBarPos.x, by = undoBarPos.y;
+                      const onMove = (ev: PointerEvent) =>
+                        setUndoBarPos({
+                          x: Math.min(0, Math.max(-(window.innerWidth - 110), bx + (ev.clientX - sx))),
+                          y: Math.max(0, Math.min(window.innerHeight - 160, by + (ev.clientY - sy))),
+                        });
+                      const onUp = () => {
+                        window.removeEventListener('pointermove', onMove);
+                        window.removeEventListener('pointerup', onUp);
+                      };
+                      window.addEventListener('pointermove', onMove);
+                      window.addEventListener('pointerup', onUp);
+                    }}
                     style={{
                       position: 'absolute',
-                      top: 10 + undoBarPos.y,
-                      right: 12 - undoBarPos.x,
+                      top: Math.max(0, 10 + undoBarPos.y),
+                      right: 12 - Math.min(0, undoBarPos.x),
                       zIndex: 28,
                       display: 'flex',
                       alignItems: 'center',
                       gap: 4,
-                      padding: '4px 8px',
+                      padding: '4px 6px',
                       borderRadius: 999,
                       background: 'var(--surface, #fff)',
                       border: '1px solid var(--border, #e2e8f0)',
                       boxShadow: '0 4px 14px rgba(0,0,0,0.14)',
                       touchAction: 'none',
+                      cursor: 'grab',
                     }}
                   >
-                    <span
-                      style={{ display: 'inline-flex', alignItems: 'center', cursor: 'grab', opacity: 0.55 }}
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        const sx = e.clientX, sy = e.clientY;
-                        const bx = undoBarPos.x, by = undoBarPos.y;
-                        const onMove = (ev: PointerEvent) => setUndoBarPos({ x: bx + (ev.clientX - sx), y: by + (ev.clientY - sy) });
-                        const onUp = () => {
-                          window.removeEventListener('pointermove', onMove);
-                          window.removeEventListener('pointerup', onUp);
-                        };
-                        window.addEventListener('pointermove', onMove);
-                        window.addEventListener('pointerup', onUp);
-                      }}
-                    >
-                      <GripVertical size={14} />
-                    </span>
                     <button className="icon-btn" disabled={undoCount === 0} onClick={handleUndo} title="戻す (Ctrl+Z)">
                       <Undo2 size={16} />
                     </button>
@@ -3376,12 +3493,12 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Movable Floating Shape Tool Bar (Line/Curve/Arrow, Rectangle, Circle + re-tap settings) */}
+                {/* Movable Floating Shape Tool Bar (Line/Curve/Arrow, Rectangle, Circle + re-tap settings, clamped below toolbar) */}
                 {!isPresentation && !isReadOnly && activeTool === 'SHAPE' && (
                   <div
                     style={{
                       position: 'absolute',
-                      top: 10 + shapeBarPos.y,
+                      top: Math.max(0, 10 + shapeBarPos.y),
                       left: `calc(50% + ${shapeBarPos.x}px)`,
                       transform: 'translateX(-50%)',
                       zIndex: 28,
@@ -3410,7 +3527,12 @@ export default function App() {
                           e.stopPropagation();
                           const sx = e.clientX, sy = e.clientY;
                           const bx = shapeBarPos.x, by = shapeBarPos.y;
-                          const onMove = (ev: PointerEvent) => setShapeBarPos({ x: bx + (ev.clientX - sx), y: by + (ev.clientY - sy) });
+                          const maxHalf = Math.max(80, window.innerWidth * 0.42);
+                          const onMove = (ev: PointerEvent) =>
+                            setShapeBarPos({
+                              x: Math.max(-maxHalf, Math.min(maxHalf, bx + (ev.clientX - sx))),
+                              y: Math.max(0, Math.min(window.innerHeight - 160, by + (ev.clientY - sy))),
+                            });
                           const onUp = () => {
                             window.removeEventListener('pointermove', onMove);
                             window.removeEventListener('pointerup', onUp);
@@ -3430,7 +3552,7 @@ export default function App() {
                           else setShapeToolMode('LINE_CURVE_ARROW');
                         }}
                       >
-                        {shapeArrowMode === 'NONE' ? <Minus size={16} /> : shapeArrowMode === 'END' ? <ArrowUpRight size={16} /> : <MoveDiagonal2 size={16} />}
+                        {shapeArrowMode === 'NONE' ? <Minus size={16} /> : shapeArrowMode === 'END' ? <ArrowRight size={16} /> : <ArrowLeftRight size={16} />}
                       </button>
                       <button
                         type="button"
@@ -3617,7 +3739,9 @@ export default function App() {
                     const ox = textBarOffset.x;
                     const oy = textBarOffset.y;
                     const onMove = (ev: PointerEvent) => {
-                      setTextBarOffset({ x: ox + (ev.clientX - sx), y: oy + (ev.clientY - sy) });
+                      const nx = Math.max(-window.innerWidth * 0.45, Math.min(window.innerWidth * 0.45, ox + (ev.clientX - sx)));
+                      const ny = Math.max(0, Math.min(window.innerHeight - 180, oy + (ev.clientY - sy)));
+                      setTextBarOffset({ x: nx, y: ny });
                     };
                     const onUp = () => {
                       window.removeEventListener('pointermove', onMove);
@@ -4479,6 +4603,88 @@ export default function App() {
 
       {/* ==================== MODALS ==================== */}
 
+      {/* Change Existing Notebook Cover Modal */}
+      {coverEditTarget && (
+        <div className="modal-backdrop" onClick={() => setCoverEditTarget(null)}>
+          <div className="modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ marginTop: 0, marginBottom: 12 }}>表紙を変更：{coverEditTarget.title}</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+              <label
+                className="btn-primary"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  padding: '10px 14px',
+                  borderRadius: 10,
+                  cursor: 'pointer',
+                }}
+              >
+                <ImageIcon size={16} />
+                <span>自分の画像を表紙にする</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!f) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result === 'string') {
+                        handleSetNotebookCover(coverEditTarget, null, reader.result);
+                      }
+                    };
+                    reader.readAsDataURL(f);
+                  }}
+                />
+              </label>
+              <button
+                className="btn-ghost"
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 10, border: '1px solid var(--border)' }}
+                onClick={() => handleSetNotebookCover(coverEditTarget, null, null)}
+              >
+                表紙なし（1ページ目を表示）
+              </button>
+            </div>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)', marginBottom: 8 }}>
+              テンプレート表紙
+            </div>
+            <div className="gn-gallery-grid" style={{ maxHeight: 260, overflowY: 'auto' }}>
+              {(Object.keys(COVER_TEMPLATES) as CoverTemplate[]).map((cid) => {
+                const c = COVER_TEMPLATES[cid];
+                const isSel = !coverEditTarget.coverImageFileName && coverEditTarget.coverTemplate === cid;
+                return (
+                  <div
+                    key={cid}
+                    className={`gn-gallery-card ${isSel ? 'active' : ''}`}
+                    onClick={() => handleSetNotebookCover(coverEditTarget, cid, null)}
+                  >
+                    <div className="gn-gallery-thumb" style={{ display: 'flex', background: c.baseHex }}>
+                      <div style={{ width: '16%', height: '100%', background: c.spineHex }} />
+                      <div style={{ flex: 1 }} />
+                      {isSel && (
+                        <div className="gn-check-badge">
+                          <Check size={14} strokeWidth={3} />
+                        </div>
+                      )}
+                    </div>
+                    <span style={{ fontSize: 11.5 }}>{c.labelJa}</span>
+                  </div>
+                );
+              })}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
+              <button className="btn-ghost" onClick={() => setCoverEditTarget(null)}>
+                閉じる
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Documents-grid New Notebook Modal */}
       {showNewNoteModal && (() => {
         const curCover = COVER_TEMPLATES[newCover];
@@ -4538,20 +4744,28 @@ export default function App() {
                     <span className="gn-preview-tab-top">{t('cover')}</span>
                     <div className="gn-preview-tab-box">
                       {newHasCover ? (
-                        <div
-                          className="gn-book"
-                          style={{ width: '100%', height: '100%', background: curCover.baseHex }}
-                        >
-                          <div className="gn-book-spine" style={{ background: curCover.spineHex }} />
-                          <div className="gn-book-body" style={{ color: curCover.isDark ? '#f8fafc' : curCover.accentHex }}>
-                            <div style={{ height: 1, background: 'currentColor', opacity: 0.3, marginTop: 12 }} />
-                            <div className="gn-book-lines">
-                              <span />
-                              <span />
-                              <span />
+                        newCustomCoverDataUrl ? (
+                          <img
+                            src={newCustomCoverDataUrl}
+                            alt="cover"
+                            style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 8, display: 'block' }}
+                          />
+                        ) : (
+                          <div
+                            className="gn-book"
+                            style={{ width: '100%', height: '100%', background: curCover.baseHex }}
+                          >
+                            <div className="gn-book-spine" style={{ background: curCover.spineHex }} />
+                            <div className="gn-book-body" style={{ color: curCover.isDark ? '#f8fafc' : curCover.accentHex }}>
+                              <div style={{ height: 1, background: 'currentColor', opacity: 0.3, marginTop: 12 }} />
+                              <div className="gn-book-lines">
+                                <span />
+                                <span />
+                                <span />
+                              </div>
                             </div>
                           </div>
-                        </div>
+                        )
                       ) : (
                         <div
                           style={{
@@ -4715,16 +4929,56 @@ export default function App() {
               <div className="gn-create-gallery">
                 {newNoteActiveTab === 'COVER' && newHasCover ? (
                   <>
-                    <div className="gn-gallery-heading">{t('cover')}</div>
+                    <div className="gn-gallery-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                      <span>{t('cover')}</span>
+                      <label
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '6px 12px',
+                          borderRadius: 10,
+                          background: 'rgba(37,99,235,0.12)',
+                          color: 'var(--accent)',
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <ImageIcon size={14} />
+                        <span>{newCustomCoverDataUrl ? '表紙画像を変更' : '自分の画像を表紙に選ぶ'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!f) return;
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              if (typeof reader.result === 'string') {
+                                setNewCustomCoverDataUrl(reader.result);
+                                setNewHasCover(true);
+                              }
+                            };
+                            reader.readAsDataURL(f);
+                          }}
+                        />
+                      </label>
+                    </div>
                     <div className="gn-gallery-grid">
                       {(Object.keys(COVER_TEMPLATES) as CoverTemplate[]).map((cid) => {
                         const c = COVER_TEMPLATES[cid];
-                        const isSel = newCover === cid;
+                        const isSel = !newCustomCoverDataUrl && newCover === cid;
                         return (
                           <div
                             key={cid}
                             className={`gn-gallery-card ${isSel ? 'active' : ''}`}
-                            onClick={() => setNewCover(cid)}
+                            onClick={() => {
+                              setNewCustomCoverDataUrl(null);
+                              setNewCover(cid);
+                            }}
                           >
                             <div className="gn-gallery-thumb" style={{ display: 'flex', background: c.baseHex }}>
                               <div style={{ width: '16%', height: '100%', background: c.spineHex }} />

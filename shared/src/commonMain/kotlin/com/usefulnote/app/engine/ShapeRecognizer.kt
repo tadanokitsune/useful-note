@@ -1236,19 +1236,20 @@ object ShapeRecognizer {
     }
 
     private fun arrowWingPoints(tipX: Float, tipY: Float, fromX: Float, fromY: Float, wingLen: Float, width: Float): List<StrokePoint> {
-        val dx = tipX - fromX
-        val dy = tipY - fromY
+        val dx = fromX - tipX
+        val dy = fromY - tipY
         val len = hypot(dx, dy).coerceAtLeast(1e-4f)
-        val ux = dx / len
-        val uy = dy / len
+        val bx = dx / len
+        val by = dy / len
         val ang = 28.0 * kotlin.math.PI / 180.0
         val c = kotlin.math.cos(ang).toFloat()
         val s = kotlin.math.sin(ang).toFloat()
-        val lx = (-ux * c - (-uy) * s) * wingLen + tipX
-        val ly = (-ux * s + (-uy) * c) * wingLen + tipY
-        val rx = (-ux * c + (-uy) * s) * wingLen + tipX
-        val ry = (ux * s + (-uy) * c) * wingLen + tipY
+        val lx = tipX + (bx * c - by * s) * wingLen
+        val ly = tipY + (bx * s + by * c) * wingLen
+        val rx = tipX + (bx * c + by * s) * wingLen
+        val ry = tipY + (-bx * s + by * c) * wingLen
         return listOf(
+            StrokePoint(x = tipX, y = tipY, pressure = 0.65f, width = width),
             StrokePoint(x = lx, y = ly, pressure = 0.65f, width = width),
             StrokePoint(x = tipX, y = tipY, pressure = 0.65f, width = width),
             StrokePoint(x = rx, y = ry, pressure = 0.65f, width = width),

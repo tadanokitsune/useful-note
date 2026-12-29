@@ -54,16 +54,17 @@ function buildWebDragEllipse(x0: number, y0: number, x1: number, y1: number, bas
 }
 
 function webArrowWings(tipX: number, tipY: number, fromX: number, fromY: number, wingLen: number, width: number): StrokePoint[] {
-  const dx = tipX - fromX, dy = tipY - fromY;
+  const dx = fromX - tipX, dy = fromY - tipY;
   const len = Math.max(1e-4, Math.hypot(dx, dy));
-  const ux = dx / len, uy = dy / len;
+  const bx = dx / len, by = dy / len;
   const ang = (28 * Math.PI) / 180;
   const c = Math.cos(ang), s = Math.sin(ang);
-  const lx = (-ux * c - -uy * s) * wingLen + tipX;
-  const ly = (-ux * s + -uy * c) * wingLen + tipY;
-  const rx = (-ux * c + -uy * s) * wingLen + tipX;
-  const ry = (ux * s + -uy * c) * wingLen + tipY;
+  const lx = tipX + (bx * c - by * s) * wingLen;
+  const ly = tipY + (bx * s + by * c) * wingLen;
+  const rx = tipX + (bx * c + by * s) * wingLen;
+  const ry = tipY + (-bx * s + by * c) * wingLen;
   return [
+    { x: tipX, y: tipY, pressure: 0.65, width, timestampMs: 0 },
     { x: lx, y: ly, pressure: 0.65, width, timestampMs: 0 },
     { x: tipX, y: tipY, pressure: 0.65, width, timestampMs: 0 },
     { x: rx, y: ry, pressure: 0.65, width, timestampMs: 0 },

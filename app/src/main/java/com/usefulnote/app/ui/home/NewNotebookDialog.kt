@@ -74,9 +74,11 @@ fun NewNotebookDialog(
         template: PaperTemplate,
         bgColor: PaperBackgroundColor,
         folderName: String,
-        coverTemplate: String?
+        coverTemplate: String?,
+        coverImageUri: android.net.Uri?
     ) -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var title by remember { mutableStateOf("") }
     var selectedSize by remember { mutableStateOf(defaultSize) }
     var selectedOrientation by remember { mutableStateOf(PaperOrientation.PORTRAIT) }
@@ -85,6 +87,24 @@ fun NewNotebookDialog(
     var selectedFolder by remember { mutableStateOf(initialFolder) }
     var hasCover by remember { mutableStateOf(true) }
     var selectedCover by remember { mutableStateOf(CoverTemplate.KRAFT_BLUE) }
+    var customCoverUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val customCoverPreviewBmp = remember(customCoverUri) {
+        customCoverUri?.let { uri ->
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream)
+                }
+            }.getOrNull()
+        }
+    }
+    val coverPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            customCoverUri = uri
+            hasCover = true
+        }
+    }
     var activeTab by remember { mutableStateOf("PAPER") } // "COVER" or "PAPER"
     var sizeMenuOpen by remember { mutableStateOf(false) }
     var colorMenuOpen by remember { mutableStateOf(false) }
@@ -133,7 +153,8 @@ fun NewNotebookDialog(
                                     selectedTemplate,
                                     selectedBgColor,
                                     selectedFolder,
-                                    if (hasCover) selectedCover.name else null
+                                    if (hasCover && customCoverUri == null) selectedCover.name else null,
+                                    if (hasCover) customCoverUri else null
                                 )
                             },
                             shape = RoundedCornerShape(999.dp),
@@ -187,11 +208,22 @@ fun NewNotebookDialog(
                                         .graphicsLayer(alpha = if (hasCover) 1f else 0.35f)
                                 ) {
                                     if (hasCover) {
-                                        NotebookCoverPreview(
-                                            cover = selectedCover,
-                                            title = "",
-                                            modifier = Modifier.fillMaxSize()
-                                        )
+                                        if (customCoverPreviewBmp != null) {
+                                            androidx.compose.foundation.Image(
+                                                bitmap = customCoverPreviewBmp.asImageBitmap(),
+                                                contentDescription = null,
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                            )
+                                        } else {
+                                            NotebookCoverPreview(
+                                                cover = selectedCover,
+                                                title = "",
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
                                     } else {
                                         Box(
                                             modifier = Modifier
@@ -210,7 +242,11 @@ fun NewNotebookDialog(
                                 }
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    if (hasCover) selectedCover.labelJa else com.usefulnote.app.ui.theme.tr("no_cover"),
+                                    when {
+                                        !hasCover -> com.usefulnote.app.ui.theme.tr("no_cover")
+                                        customCoverUri != null -> "カスタム画像"
+                                        else -> selectedCover.labelJa
+                                    },
                                     style = MaterialTheme.typography.labelMedium
                                 )
                                 Spacer(Modifier.height(4.dp))
@@ -441,18 +477,28 @@ fun NewNotebookDialog(
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (activeTab == "COVER" && hasCover) {
                                 Text(com.usefulnote.app.ui.theme.tr("cover"), style = MaterialTheme.typography.titleSmall)
+                                androidx.compose.material3.OutlinedButton(
+                                    onClick = { coverPickerLauncher.launch("image/*") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(if (customCoverUri != null) "表紙画像を変更する" else "自分の画像を表紙に選ぶ")
+                                }
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     CoverTemplate.entries.forEach { cover ->
-                                        val isSel = selectedCover == cover
+                                        val isSel = customCoverUri == null && selectedCover == cover
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             modifier = Modifier
                                                 .width(86.dp)
-                                                .clickable { selectedCover = cover }
+                                                .clickable {
+                                                    customCoverUri = null
+                                                    selectedCover = cover
+                                                }
                                         ) {
                                             Box(
                                                 modifier = Modifier

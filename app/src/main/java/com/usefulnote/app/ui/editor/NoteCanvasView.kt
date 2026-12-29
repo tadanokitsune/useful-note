@@ -537,7 +537,7 @@ class NoteCanvasView(context: Context) : View(context) {
     private fun computePageTileKey(
         pData: PageData,
         isCurrent: Boolean,
-        hasPdfBg: Boolean,
+        pdfBgHash: Int,
         guide: WritingGuideStyle
     ): Int {
         var h = pData.id.hashCode()
@@ -545,12 +545,13 @@ class NoteCanvasView(context: Context) : View(context) {
         h = 31 * h + pData.heightPt.toBits()
         h = 31 * h + pData.template.ordinal
         h = 31 * h + pData.backgroundColor.ordinal
-        h = 31 * h + (if (hasPdfBg) 1 else 0)
+        h = 31 * h + pdfBgHash
         h = 31 * h + guide.ordinal
         h = 31 * h + pData.strokes.size
         for (s in pData.strokes) {
             h = 31 * h + s.id.hashCode()
             h = 31 * h + s.colorArgb
+            h = 31 * h + s.baseWidth.toBits()
             h = 31 * h + s.points.size
             s.points.firstOrNull()?.let { f -> h = 31 * h + (f.x * 10f).toInt() + (f.y * 10f).toInt() }
             s.points.lastOrNull()?.let { l -> h = 31 * h + (l.x * 10f).toInt() + (l.y * 10f).toInt() }
@@ -808,7 +809,7 @@ class NoteCanvasView(context: Context) : View(context) {
                     val key = computePageTileKey(
                         pData = pData,
                         isCurrent = isCurrent,
-                        hasPdfBg = curPdfBg != null,
+                        pdfBgHash = curPdfBg?.hashCode() ?: 0,
                         guide = if (isCurrent) writingGuideStyle else WritingGuideStyle.NONE
                     )
                     if (existing != null && existing.contentKey == key &&

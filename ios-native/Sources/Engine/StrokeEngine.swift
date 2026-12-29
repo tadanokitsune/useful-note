@@ -471,18 +471,19 @@ enum ShapeRecognizer {
     }
 
     private static func arrowWingPoints(tip: CGPoint, from: CGPoint, wingLen: Double) -> [StrokePoint] {
-        let dx = Double(tip.x - from.x)
-        let dy = Double(tip.y - from.y)
+        // Vector pointing from tip BACK along the shaft
+        let dx = Double(from.x - tip.x)
+        let dy = Double(from.y - tip.y)
         let len = max(1e-5, hypot(dx, dy))
-        let ux = dx / len, uy = dy / len
+        let bx = dx / len, by = dy / len
         let angle = 28.0 * Double.pi / 180.0
         let c = cos(angle), s = sin(angle)
-        // Rotate (-ux, -uy) by ±angle
-        let lx = (-ux * c - (-uy) * s) * wingLen + Double(tip.x)
-        let ly = (-ux * s + (-uy) * c) * wingLen + Double(tip.y)
-        let rx = (-ux * c + (-uy) * s) * wingLen + Double(tip.x)
-        let ry = (ux * s + (-uy) * c) * wingLen + Double(tip.y)
+        let lx = Double(tip.x) + (bx * c - by * s) * wingLen
+        let ly = Double(tip.y) + (bx * s + by * c) * wingLen
+        let rx = Double(tip.x) + (bx * c + by * s) * wingLen
+        let ry = Double(tip.y) + (-bx * s + by * c) * wingLen
         return [
+            StrokePoint(x: Double(tip.x), y: Double(tip.y), pressure: 0.65),
             StrokePoint(x: lx, y: ly, pressure: 0.65),
             StrokePoint(x: Double(tip.x), y: Double(tip.y), pressure: 0.65),
             StrokePoint(x: rx, y: ry, pressure: 0.65),

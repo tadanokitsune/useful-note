@@ -32,6 +32,7 @@ struct HomeView: View {
     @State private var renameFolderTarget: String? = nil
     @State private var renameFolderInput: String = ""
     @State private var moveFolderTarget: Notebook? = nil
+    @State private var coverEditTarget: Notebook? = nil
     @State private var draggedPayload: String? = nil
     @State private var highlightedDropKey: String? = nil
 
@@ -307,6 +308,7 @@ struct HomeView: View {
                                     renameTarget = nb
                                     renameInput = nb.title
                                 },
+                                onChangeCover: { coverEditTarget = nb },
                                 onDuplicate: { store.duplicateNotebook(nb.id) },
                                 onMoveFolder: { moveFolderTarget = nb },
                                 onDelete: { store.deleteNotebook(nb.id) }
@@ -427,6 +429,9 @@ struct HomeView: View {
                 initialFolder: selectedFolder == "ALL" ? "" : selectedFolder,
                 availableFolders: allFolders
             )
+        }
+        .sheet(item: $coverEditTarget) { nb in
+            CoverPickerSheet(notebook: nb, store: store)
         }
         .sheet(isPresented: $showSettingsSheet) {
             SettingsSheet(
@@ -765,32 +770,50 @@ private struct NotebookGridCardView: View {
     let onOpen: () -> Void
     let onTogglePin: () -> Void
     let onRename: () -> Void
+    let onChangeCover: () -> Void
     let onDuplicate: () -> Void
     let onMoveFolder: () -> Void
     let onDelete: () -> Void
 
+    private var pageAspectRatio: CGFloat {
+        if let p0 = notebook.pages.first, p0.widthPt > 1, p0.heightPt > 1 {
+            return min(max(CGFloat(p0.widthPt / p0.heightPt), 0.58), 1.55)
+        }
+        return notebook.defaultOrientation == .LANDSCAPE ? 1.41 : 0.72
+    }
+
     var body: some View {
         VStack(spacing: 6) {
-            ZStack(alignment: .topTrailing) {
-                notebookCoverOrPreview
+            ZStack(alignment: .bottom) {
+                Color.clear
                     .aspectRatio(0.76, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
-                    .onTapGesture(perform: onOpen)
 
-                // 1-tap Star Pin
-                Button(action: onTogglePin) {
-                    Image(systemName: notebook.isPinned ? "star.fill" : "star")
-                        .font(.system(size: 14))
-                        .foregroundStyle(notebook.isPinned ? Color.orange : Color.secondary)
-                        .padding(6)
-                        .background(Color.white.opacity(0.85))
-                        .clipShape(Circle())
+                ZStack(alignment: .topTrailing) {
+                    notebookCoverOrPreview
+                        .aspectRatio(pageAspectRatio, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(Color.black.opacity(0.08), lineWidth: 0.75)
+                        )
+                        .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
+                        .onTapGesture(perform: onOpen)
+
+                    // 1-tap Star Pin
+                    Button(action: onTogglePin) {
+                        Image(systemName: notebook.isPinned ? "star.fill" : "star")
+                            .font(.system(size: 13))
+                            .foregroundStyle(notebook.isPinned ? Color.orange : Color.secondary)
+                            .padding(5)
+                            .background(Color.white.opacity(0.88))
+                            .clipShape(Circle())
+                    }
+                    .padding(6)
                 }
-                .padding(6)
             }
 
             Menu {
+                Button(action: onChangeCover) { Label("表紙を変更", systemImage: "photo.on.rectangle") }
                 Button(action: onRename) { Label("名前を変更", systemImage: "pencil") }
                 Button(action: onDuplicate) { Label("ノートを複製", systemImage: "plus.square.on.square") }
                 Button(action: onMoveFolder) { Label("フォルダに移動", systemImage: "folder") }
@@ -809,29 +832,141 @@ private struct NotebookGridCardView: View {
 
     @ViewBuilder
     private var notebookCoverOrPreview: some View {
-        if let raw = notebook.coverTemplate, let cover = CoverTemplate(rawValue: raw) {
+        if let fileName = notebook.coverImageFileName, !fileName.isEmpty,
+           let customImg = repository.loadImage(notebookId: notebook.id, fileName: fileName) {
+            GeometryReader { geo in
+                Image(uiImage: customImg)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+            }
+        } else if let raw = notebook.coverTemplate, let cover = CoverTemplate(rawValue: raw) {
             ZStack(alignment: .leading) {
                 LinearGradient(colors: [cover.primaryColor, cover.primaryColor.opacity(0.82)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                Rectangle().fill(cover.accentColor.opacity(0.45)).frame(width: 14)
+                Rectangle().fill(cover.accentColor.opacity(0.45)).frame(width: 12)
                 VStack(alignment: .leading, spacing: 6) {
                     Spacer()
                     Text(notebook.title)
                         .font(.caption.bold())
                         .foregroundStyle(.white)
                         .lineLimit(2)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
                         .background(Color.black.opacity(0.22))
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                     Spacer()
                 }
-                .padding(.leading, 22)
-                .padding(.trailing, 10)
+                .padding(.leading, 18)
+                .padding(.trailing, 8)
             }
         } else if let thumb = repository.renderPageImage(notebook, pageIndex: 0, scale: 0.45) {
-            Image(uiImage: thumb).resizable().scaledToFill()
+            Image(uiImage: thumb)
+                .resizable()
+                .scaledToFit()
         } else {
             notebook.defaultBackgroundColor.argb.swiftUIColor
+        }
+    }
+}
+
+private struct CoverPickerSheet: View {
+    let notebook: Notebook
+    @ObservedObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var showPhotoPicker = false
+
+    var body: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Button {
+                        showPhotoPicker = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "photo.on.rectangle.angled")
+                                .font(.title3)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("自分の画像を表紙にする")
+                                    .font(.subheadline.bold())
+                                Text("写真ライブラリからオリジナルの表紙を設定")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(14)
+                        .background(Color.accentColor.opacity(0.10))
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    }
+
+                    Button {
+                        store.setNotebookCover(notebookId: notebook.id, template: nil, customImage: nil)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "doc.plaintext")
+                            Text("表紙なし（1ページ目を表示）")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            if notebook.coverImageFileName == nil && notebook.coverTemplate == nil {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .padding(14)
+                        .background(Color(.secondarySystemBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    }
+
+                    Text("テンプレート表紙")
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 12)], spacing: 14) {
+                        ForEach(CoverTemplate.allCases) { cover in
+                            let isSel = notebook.coverImageFileName == nil && notebook.coverTemplate == cover.rawValue
+                            VStack(spacing: 5) {
+                                ZStack(alignment: .leading) {
+                                    LinearGradient(colors: [cover.primaryColor, cover.primaryColor.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                    Rectangle().fill(cover.accentColor.opacity(0.45)).frame(width: 9)
+                                }
+                                .frame(height: 104)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .stroke(isSel ? Color.accentColor : Color.clear, lineWidth: 3)
+                                )
+                                Text(cover.labelJa)
+                                    .font(.caption2.weight(isSel ? .bold : .regular))
+                                    .foregroundStyle(isSel ? Color.accentColor : .primary)
+                                    .lineLimit(1)
+                            }
+                            .onTapGesture {
+                                store.setNotebookCover(notebookId: notebook.id, template: cover, customImage: nil)
+                                dismiss()
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .navigationTitle("表紙を変更")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("閉じる") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showPhotoPicker) {
+                PhotoLibraryPicker { img in
+                    store.setNotebookCover(notebookId: notebook.id, template: nil, customImage: img)
+                    dismiss()
+                }
+            }
         }
     }
 }

@@ -11,6 +11,8 @@ struct NewNotebookSheet: View {
     @State private var activeTab: Int = 1 // 0 = Cover, 1 = Paper
     @State private var hasCover: Bool = true
     @State private var selectedCover: CoverTemplate = .KRAFT_BLUE
+    @State private var customCoverImage: UIImage? = nil
+    @State private var showCoverPhotoPicker: Bool = false
     @State private var paperSize: PaperSize = .A4
     @State private var orientation: PaperOrientation = .PORTRAIT
     @State private var template: PaperTemplate = .GRID_5MM
@@ -23,9 +25,20 @@ struct NewNotebookSheet: View {
                 VStack(spacing: 18) {
                     // 1. Live Cover & Paper Preview Tabs (matches Android NewNotebookDialog!)
                     HStack(spacing: 16) {
-                        previewTabButton(isSelected: activeTab == 0, label: hasCover ? selectedCover.labelJa : store.tr("no_cover"), tabTitle: store.tr("cover")) {
+                        previewTabButton(
+                            isSelected: activeTab == 0,
+                            label: !hasCover ? store.tr("no_cover") : (customCoverImage != nil ? "カスタム画像" : selectedCover.labelJa),
+                            tabTitle: store.tr("cover")
+                        ) {
                             if hasCover {
-                                coverMiniCard(selectedCover)
+                                if let img = customCoverImage {
+                                    Image(uiImage: img)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                } else {
+                                    coverMiniCard(selectedCover)
+                                }
                             } else {
                                 RoundedRectangle(cornerRadius: 8)
                                     .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
@@ -82,9 +95,29 @@ struct NewNotebookSheet: View {
                                 .padding(.horizontal, 16)
 
                             if hasCover {
+                                Button {
+                                    showCoverPhotoPicker = true
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "photo.on.rectangle.angled")
+                                        Text(customCoverImage != nil ? "表紙画像を変更する" : "自分の画像を表紙に選ぶ")
+                                            .font(.subheadline.weight(.semibold))
+                                        Spacer()
+                                        if customCoverImage != nil {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 11)
+                                    .background(Color.accentColor.opacity(0.10))
+                                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                                }
+                                .padding(.horizontal, 16)
+
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 12)], spacing: 14) {
                                     ForEach(CoverTemplate.allCases) { cover in
-                                        let isSel = selectedCover == cover
+                                        let isSel = customCoverImage == nil && selectedCover == cover
                                         VStack(spacing: 5) {
                                             coverMiniCard(cover)
                                                 .frame(height: 104)
@@ -97,7 +130,10 @@ struct NewNotebookSheet: View {
                                                 .foregroundStyle(isSel ? Color.accentColor : .primary)
                                                 .lineLimit(1)
                                         }
-                                        .onTapGesture { selectedCover = cover }
+                                        .onTapGesture {
+                                            customCoverImage = nil
+                                            selectedCover = cover
+                                        }
                                     }
                                 }
                                 .padding(.horizontal, 16)
@@ -209,7 +245,8 @@ struct NewNotebookSheet: View {
                             template: template,
                             bg: bgColor,
                             folder: selectedFolder,
-                            cover: hasCover ? selectedCover : nil
+                            cover: hasCover ? selectedCover : nil,
+                            customCoverImage: hasCover ? customCoverImage : nil
                         )
                         dismiss()
                     }
@@ -221,6 +258,12 @@ struct NewNotebookSheet: View {
                 paperSize = store.preferences.defaultPaperSize
                 template = store.preferences.defaultPaperTemplate
                 bgColor = store.preferences.defaultPaperBg
+            }
+            .sheet(isPresented: $showCoverPhotoPicker) {
+                PhotoLibraryPicker { img in
+                    customCoverImage = img
+                    hasCover = true
+                }
             }
         }
     }
