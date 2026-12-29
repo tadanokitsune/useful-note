@@ -1171,22 +1171,35 @@ struct EditorView: View {
     private func inlineTextEditorCard(width: CGFloat, minHeight: CGFloat) -> some View {
         let tb = store.editingTextBox ?? TextBoxItem(text: "", x: 0, y: 0)
         let design: Font.Design = tb.fontFamily == "SERIF" ? .serif : (tb.fontFamily == "ROUNDED" ? .rounded : (tb.fontFamily == "MONOSPACE" ? .monospaced : .default))
+        let baseFont: Font = {
+            let f = Font.system(size: CGFloat(tb.fontSizePt), weight: tb.isBold ? .bold : .regular, design: design)
+            return tb.isItalic ? f.italic() : f
+        }()
+        let editorHeight = max(minHeight, CGFloat(max(2, tb.text.components(separatedBy: "\n").count)) * CGFloat(tb.fontSizePt * 1.45) + 24)
+        let textBinding = Binding(
+            get: { store.editingTextBox?.text ?? "" },
+            set: { newVal in
+                guard var cur = store.editingTextBox else { return }
+                cur.text = newVal
+                store.editingTextBox = cur
+            }
+        )
         return VStack(spacing: 4) {
-            TextEditor(text: Binding(
-                get: { store.editingTextBox?.text ?? "" },
-                set: { newVal in
-                    guard var cur = store.editingTextBox else { return }
-                    cur.text = newVal
-                    store.editingTextBox = cur
+            Group {
+                if #available(iOS 16.0, *) {
+                    TextEditor(text: textBinding)
+                        .font(baseFont)
+                        .underline(tb.isUnderline)
+                        .foregroundStyle(tb.colorArgb.swiftUIColor)
+                        .scrollContentBackground(.hidden)
+                } else {
+                    TextEditor(text: textBinding)
+                        .font(baseFont)
+                        .foregroundStyle(tb.colorArgb.swiftUIColor)
                 }
-            ))
-            .font(.system(size: CGFloat(tb.fontSizePt), weight: tb.isBold ? .bold : .regular, design: design))
-            .italic(tb.isItalic)
-            .underline(tb.isUnderline)
-            .foregroundStyle(tb.colorArgb.swiftUIColor)
-            .scrollContentBackground(.hidden)
+            }
             .padding(6)
-            .frame(width: width, height: max(minHeight, CGFloat(max(2, tb.text.components(separatedBy: "\n").count)) * CGFloat(tb.fontSizePt * 1.45) + 24))
+            .frame(width: width, height: editorHeight)
             .background(Color(.systemBackground).opacity(0.88))
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
