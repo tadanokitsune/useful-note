@@ -119,6 +119,8 @@ class NoteCanvasView(context: Context) : View(context) {
     var imageProvider: (String) -> Bitmap? = { null }
 
     var activeTool: ActiveTool = ActiveTool.PEN
+    var shapeToolMode: com.usefulnote.app.model.ShapeToolMode = com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW
+    var shapeArrowMode: com.usefulnote.app.model.ShapeArrowMode = com.usefulnote.app.model.ShapeArrowMode.NONE
     var lassoMode: LassoMode = LassoMode.FREEHAND
     var penSettings: PenSettings = PenSettings()
     var highlighterSettings: HighlighterSettings = HighlighterSettings()
@@ -521,6 +523,61 @@ class NoteCanvasView(context: Context) : View(context) {
         }
     }
 
+    private class PageTileEntry(
+        val bitmap: Bitmap,
+        val contentKey: Int,
+        val renderScale: Float,
+        var lastUsedMs: Long
+    )
+
+    private val pageTileCache = mutableMapOf<String, PageTileEntry>()
+    private val pageTilePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val pageTileDstRect = RectF()
+
+    private fun computePageTileKey(
+        pData: PageData,
+        isCurrent: Boolean,
+        hasPdfBg: Boolean,
+        guide: WritingGuideStyle
+    ): Int {
+        var h = pData.id.hashCode()
+        h = 31 * h + pData.widthPt.toBits()
+        h = 31 * h + pData.heightPt.toBits()
+        h = 31 * h + pData.template.ordinal
+        h = 31 * h + pData.backgroundColor.ordinal
+        h = 31 * h + (if (hasPdfBg) 1 else 0)
+        h = 31 * h + guide.ordinal
+        h = 31 * h + pData.strokes.size
+        for (s in pData.strokes) {
+            h = 31 * h + s.id.hashCode()
+            h = 31 * h + s.colorArgb
+            h = 31 * h + s.points.size
+            s.points.firstOrNull()?.let { f -> h = 31 * h + (f.x * 10f).toInt() + (f.y * 10f).toInt() }
+            s.points.lastOrNull()?.let { l -> h = 31 * h + (l.x * 10f).toInt() + (l.y * 10f).toInt() }
+        }
+        h = 31 * h + pData.images.size
+        for (img in pData.images) {
+            h = 31 * h + img.id.hashCode()
+            h = 31 * h + (img.x * 10f).toInt() + (img.y * 10f).toInt() + (img.width * 10f).toInt()
+        }
+        h = 31 * h + pData.textBoxes.size
+        for (tb in pData.textBoxes) {
+            h = 31 * h + tb.id.hashCode()
+            h = 31 * h + tb.text.hashCode()
+            h = 31 * h + (tb.x * 10f).toInt() + (tb.y * 10f).toInt() + (tb.width * 10f).toInt()
+            h = 31 * h + tb.colorArgb + tb.spans.size
+        }
+        h = 31 * h + pData.maskTapes.size
+        for (mt in pData.maskTapes) {
+            h = 31 * h + mt.id.hashCode() + (if (mt.isRevealed) 1 else 0)
+        }
+        if (isCurrent) {
+            h = 31 * h + lassoSelection.strokeIds.size + lassoSelection.imageIds.size * 7 + lassoSelection.textBoxIds.size * 13
+            h = 31 * h + (hiddenTextBoxId?.hashCode() ?: 0)
+        }
+        return h
+    }
+
     // Inertial momentum scrolling state
     private var momentumVx = 0f
     private var momentumVy = 0f
@@ -579,6 +636,8 @@ class NoteCanvasView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         stopMomentumScroll()
+        pageTileCache.values.forEach { it.bitmap.recycle() }
+        pageTileCache.clear()
         super.onDetachedFromWindow()
     }
 
@@ -708,6 +767,11 @@ class NoteCanvasView(context: Context) : View(context) {
         val visRight = width + 40f
         val visBottom = height + 40f
 
+        val isInteractiveSelMutation =
+            selectionDragOffsetX != 0f || selectionDragOffsetY != 0f ||
+                selectionScale != 1f || selectionScaleX != 1f || selectionScaleY != 1f ||
+                selectionRotationDeg != 0f
+
         for (item in layouts) {
             val pData = item.pageData
             val sl = panX + item.dx * zoomScale
@@ -730,27 +794,90 @@ class NoteCanvasView(context: Context) : View(context) {
 
             canvas.save()
             canvas.clipRect(0f, 0f, pData.widthPt, pData.heightPt)
-            StrokeRenderer.renderPage(
-                canvas = canvas,
-                page = pData,
-                pdfBackground = if (isCurrent) pdfBackground else null,
-                imageProvider = imageProvider,
-                guideStyle = if (isCurrent) writingGuideStyle else WritingGuideStyle.NONE,
-                activeStroke = if (isCurrent) activeStroke else null,
-                selectedStrokeIds = if (isCurrent) lassoSelection.strokeIds else emptySet(),
-                selectedImageIds = if (isCurrent) lassoSelection.imageIds else emptySet(),
-                selectedTextBoxIds = if (isCurrent) lassoSelection.textBoxIds else emptySet(),
-                selectionOffsetX = if (isCurrent) selectionDragOffsetX else 0f,
-                selectionOffsetY = if (isCurrent) selectionDragOffsetY else 0f,
-                selectionScale = if (isCurrent) selectionScale else 1f,
-                selectionScaleX = if (isCurrent) selectionScaleX else 1f,
-                selectionScaleY = if (isCurrent) selectionScaleY else 1f,
-                selectionRotationDeg = if (isCurrent) selectionRotationDeg else 0f,
-                selectionPivotX = if (isCurrent) selectionPivotX else 0f,
-                selectionPivotY = if (isCurrent) selectionPivotY else 0f,
-                includePaperBackground = true,
-                hiddenTextBoxId = if (isCurrent) hiddenTextBoxId else null
-            )
+            val useTileCache = !(isCurrent && isInteractiveSelMutation) && width > 16 && height > 16
+            if (useTileCache) {
+                val maxDim = max(pData.widthPt, pData.heightPt).coerceAtLeast(1f)
+                val targetScale = (zoomScale.coerceAtLeast(0.5f)).coerceAtMost(2048f / maxDim)
+                val curPdfBg = if (isCurrent) pdfBackground else null
+                val existing = pageTileCache[pData.id]
+                val fastReuse = (isDrawing || isTwoFingerGesture || isMomentumActive) && existing != null
+                val tileBmp: Bitmap = if (fastReuse && existing != null) {
+                    existing.lastUsedMs = android.os.SystemClock.uptimeMillis()
+                    existing.bitmap
+                } else {
+                    val key = computePageTileKey(
+                        pData = pData,
+                        isCurrent = isCurrent,
+                        hasPdfBg = curPdfBg != null,
+                        guide = if (isCurrent) writingGuideStyle else WritingGuideStyle.NONE
+                    )
+                    if (existing != null && existing.contentKey == key &&
+                        kotlin.math.abs(existing.renderScale - targetScale) / existing.renderScale.coerceAtLeast(0.1f) <= 0.2f
+                    ) {
+                        existing.lastUsedMs = android.os.SystemClock.uptimeMillis()
+                        existing.bitmap
+                    } else {
+                        val bw = (pData.widthPt * targetScale).toInt().coerceIn(32, 2048)
+                        val bh = (pData.heightPt * targetScale).toInt().coerceIn(32, 2048)
+                        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.RGB_565)
+                        val bCanvas = Canvas(bmp)
+                        bCanvas.scale(bw / pData.widthPt.coerceAtLeast(1f), bh / pData.heightPt.coerceAtLeast(1f))
+                        StrokeRenderer.renderPage(
+                            canvas = bCanvas,
+                            page = pData,
+                            pdfBackground = curPdfBg,
+                            imageProvider = imageProvider,
+                            guideStyle = if (isCurrent) writingGuideStyle else WritingGuideStyle.NONE,
+                            activeStroke = null,
+                            selectedStrokeIds = if (isCurrent) lassoSelection.strokeIds else emptySet(),
+                            selectedImageIds = if (isCurrent) lassoSelection.imageIds else emptySet(),
+                            selectedTextBoxIds = if (isCurrent) lassoSelection.textBoxIds else emptySet(),
+                            includePaperBackground = true,
+                            hiddenTextBoxId = if (isCurrent) hiddenTextBoxId else null
+                        )
+                        existing?.bitmap?.recycle()
+                        pageTileCache[pData.id] = PageTileEntry(bmp, key, targetScale, android.os.SystemClock.uptimeMillis())
+                        if (pageTileCache.size > 3) {
+                            val oldest = pageTileCache.entries.minByOrNull { it.value.lastUsedMs }
+                            if (oldest != null && oldest.key != pData.id) {
+                                oldest.value.bitmap.recycle()
+                                pageTileCache.remove(oldest.key)
+                            }
+                        }
+                        bmp
+                    }
+                }
+                pageTileDstRect.set(0f, 0f, pData.widthPt, pData.heightPt)
+                canvas.drawBitmap(tileBmp, null, pageTileDstRect, pageTilePaint)
+                if (isCurrent) {
+                    activeStroke?.let { StrokeRenderer.drawStroke(canvas, it) }
+                }
+            } else {
+                if (isCurrent) {
+                    pageTileCache.remove(pData.id)?.bitmap?.recycle()
+                }
+                StrokeRenderer.renderPage(
+                    canvas = canvas,
+                    page = pData,
+                    pdfBackground = if (isCurrent) pdfBackground else null,
+                    imageProvider = imageProvider,
+                    guideStyle = if (isCurrent) writingGuideStyle else WritingGuideStyle.NONE,
+                    activeStroke = if (isCurrent) activeStroke else null,
+                    selectedStrokeIds = if (isCurrent) lassoSelection.strokeIds else emptySet(),
+                    selectedImageIds = if (isCurrent) lassoSelection.imageIds else emptySet(),
+                    selectedTextBoxIds = if (isCurrent) lassoSelection.textBoxIds else emptySet(),
+                    selectionOffsetX = if (isCurrent) selectionDragOffsetX else 0f,
+                    selectionOffsetY = if (isCurrent) selectionDragOffsetY else 0f,
+                    selectionScale = if (isCurrent) selectionScale else 1f,
+                    selectionScaleX = if (isCurrent) selectionScaleX else 1f,
+                    selectionScaleY = if (isCurrent) selectionScaleY else 1f,
+                    selectionRotationDeg = if (isCurrent) selectionRotationDeg else 0f,
+                    selectionPivotX = if (isCurrent) selectionPivotX else 0f,
+                    selectionPivotY = if (isCurrent) selectionPivotY else 0f,
+                    includePaperBackground = true,
+                    hiddenTextBoxId = if (isCurrent) hiddenTextBoxId else null
+                )
+            }
             canvas.restore()
 
             canvas.drawRect(0f, 0f, pData.widthPt, pData.heightPt, pageBorderPaint)
@@ -1695,8 +1822,8 @@ class NoteCanvasView(context: Context) : View(context) {
                 }
 
                 when (activeTool) {
-                    ActiveTool.PEN, ActiveTool.HIGHLIGHTER -> {
-                        val hitText = page.textBoxes.lastOrNull { it.tightTextBounds().expanded(3f).contains(px, py) }
+                    ActiveTool.PEN, ActiveTool.HIGHLIGHTER, ActiveTool.SHAPE -> {
+                        val hitText = if (activeTool == ActiveTool.SHAPE) null else page.textBoxes.lastOrNull { it.tightTextBounds().expanded(3f).contains(px, py) }
                         tapCandidateTextBox = hitText
                         tapDownViewX = pointerX
                         tapDownViewY = pointerY
@@ -2319,6 +2446,25 @@ class NoteCanvasView(context: Context) : View(context) {
             return
         }
 
+        // Dedicated Shape Tool: live drag preview for Rectangle and Ellipse modes
+        if (activeTool == ActiveTool.SHAPE &&
+            (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.RECTANGLE ||
+                shapeToolMode == com.usefulnote.app.model.ShapeToolMode.ELLIPSE)
+        ) {
+            val pts = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.RECTANGLE) {
+                ShapeRecognizer.buildDragRectPoints(straightLineStartX, straightLineStartY, px, py, stroke.baseWidth)
+            } else {
+                ShapeRecognizer.buildDragEllipsePoints(straightLineStartX, straightLineStartY, px, py, stroke.baseWidth)
+            }
+            activeStroke = stroke.copy(
+                points = pts,
+                isShapeSnapped = true,
+                fillAlpha = if (autoFillClosedShapes) 0.22f else 0f
+            )
+            invalidate()
+            return
+        }
+
         // Straight-line lock mode for Highlighter
         if (activeTool == ActiveTool.HIGHLIGHTER && highlighterSettings.straightLineMode) {
             val dx = px - straightLineStartX
@@ -2427,7 +2573,25 @@ class NoteCanvasView(context: Context) : View(context) {
         isSnappingToRulerEdge = false
         val stroke = activeStroke ?: return
         val snapped = snappedShape
-        val finalStroke = if (snapped != null || wasRulerSnap || (activeTool == ActiveTool.HIGHLIGHTER && highlighterSettings.straightLineMode)) {
+        val finalStroke = if (activeTool == ActiveTool.SHAPE) {
+            val rawPts = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW) {
+                stabilizer?.finishStroke() ?: stroke.points
+            } else {
+                stroke.points
+            }
+            val (shapePts, isClosed) = ShapeRecognizer.finalizeShapeToolPoints(
+                rawPoints = rawPts,
+                mode = shapeToolMode,
+                arrowMode = shapeArrowMode,
+                baseWidth = stroke.baseWidth
+            )
+            stroke.copy(
+                penType = PenType.BALLPOINT,
+                points = shapePts,
+                isShapeSnapped = true,
+                fillAlpha = if (isClosed && autoFillClosedShapes) 0.22f else 0f
+            )
+        } else if (snapped != null || wasRulerSnap || (activeTool == ActiveTool.HIGHLIGHTER && highlighterSettings.straightLineMode)) {
             stroke
         } else {
             val finalPts = stabilizer?.finishStroke() ?: stroke.points

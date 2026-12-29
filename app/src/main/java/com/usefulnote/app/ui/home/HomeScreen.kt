@@ -120,6 +120,8 @@ fun HomeScreen(
     onAddFolder: (String) -> Unit,
     onDeleteFolder: (String) -> Unit,
     onSetFolderColor: (String, Int) -> Unit = { _, _ -> },
+    onRenameFolder: (String, String) -> Unit = { _, _ -> },
+    onSelectHomeItemSize: (com.usefulnote.app.model.HomeItemSize) -> Unit = {},
     onDuplicateNotebook: (String) -> Unit = {},
     onDeleteNotebook: (String) -> Unit,
     onToggleDarkMode: () -> Unit,
@@ -480,6 +482,61 @@ fun HomeScreen(
                 }
             }
 
+            var renameFolderTarget by remember { mutableStateOf<String?>(null) }
+            val homeMinCell = when (preferences.homeItemSize) {
+                com.usefulnote.app.model.HomeItemSize.SMALL -> 104.dp
+                com.usefulnote.app.model.HomeItemSize.MEDIUM -> 148.dp
+                com.usefulnote.app.model.HomeItemSize.LARGE -> 212.dp
+            }
+            val homeGridGap = when (preferences.homeItemSize) {
+                com.usefulnote.app.model.HomeItemSize.SMALL -> 10.dp
+                com.usefulnote.app.model.HomeItemSize.MEDIUM -> 14.dp
+                com.usefulnote.app.model.HomeItemSize.LARGE -> 18.dp
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                com.usefulnote.app.model.HomeItemSize.entries.forEach { sz ->
+                    FilterChip(
+                        selected = preferences.homeItemSize == sz,
+                        onClick = { onSelectHomeItemSize(sz) },
+                        label = { Text(sz.labelJa, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.padding(start = 6.dp)
+                    )
+                }
+            }
+
+            if (renameFolderTarget != null) {
+                val targetName = renameFolderTarget!!
+                var folderRenameText by remember(targetName) { mutableStateOf(targetName) }
+                AlertDialog(
+                    onDismissRequest = { renameFolderTarget = null },
+                    title = { Text("フォルダ名を変更") },
+                    text = {
+                        OutlinedTextField(
+                            value = folderRenameText,
+                            onValueChange = { folderRenameText = it },
+                            singleLine = true,
+                            label = { Text("フォルダ名") }
+                        )
+                    },
+                    confirmButton = {
+                        Button(onClick = {
+                            onRenameFolder(targetName, folderRenameText)
+                            renameFolderTarget = null
+                        }) { Text("保存") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { renameFolderTarget = null }) { Text("キャンセル") }
+                    }
+                )
+            }
+
             // Unified Documents Grid: + New... card + Folders + Notebooks coexist (with long-press drag reorder & drop-into-folder)
             Box(
                 modifier = Modifier
@@ -490,11 +547,11 @@ fun HomeScreen(
                     }
             ) {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 148.dp),
+                    columns = GridCells.Adaptive(minSize = homeMinCell),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                    horizontalArrangement = Arrangement.spacedBy(homeGridGap),
+                    verticalArrangement = Arrangement.spacedBy(homeGridGap + 4.dp)
                 ) {
                     // 1. Blue Dashed "+ New..." Card with chooser dropdown
                     item(key = "__new_card__") {
@@ -599,6 +656,7 @@ fun HomeScreen(
                                 updatedAt = latestTs,
                                 colorArgb = preferences.folderColors[fname],
                                 onOpen = { selectedFilter = fname },
+                                onRename = { renameFolderTarget = fname },
                                 onSelectColor = { argb -> onSetFolderColor(fname, argb) },
                                 onDelete = { deleteFolderTarget = fname }
                             )
@@ -1261,6 +1319,7 @@ private fun HomeFolderCard(
     updatedAt: Long,
     colorArgb: Int?,
     onOpen: () -> Unit,
+    onRename: () -> Unit,
     onSelectColor: (Int) -> Unit,
     onDelete: () -> Unit
 ) {
@@ -1382,6 +1441,14 @@ private fun HomeFolderCard(
                         }
                     }
                 }
+                DropdownMenuItem(
+                    text = { Text("名前を変更") },
+                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onRename()
+                    }
+                )
                 DropdownMenuItem(
                     text = { Text(com.usefulnote.app.ui.theme.tr("delete")) },
                     leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },

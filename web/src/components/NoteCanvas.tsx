@@ -13,6 +13,9 @@ import type {
   RectBounds,
   StabilizationConfig,
   Stroke,
+  StrokePoint,
+  ShapeToolMode,
+  ShapeArrowMode,
   TextBoxItem,
   WritingGuideStyle,
 } from '../types/models';
@@ -20,6 +23,120 @@ import { uid } from '../types/models';
 import { SharedEngine } from '../engine/SharedBridge';
 import { drawStroke, renderPageVector } from '../engine/CanvasRenderer';
 import { renderPdfPageHiDpi } from '../engine/PdfEngine';
+
+function buildWebDragRect(x0: number, y0: number, x1: number, y1: number, baseWidth: number): StrokePoint[] {
+  const l = Math.min(x0, x1), r = Math.max(x0, x1);
+  const t = Math.min(y0, y1), b = Math.max(y0, y1);
+  const corners: [number, number][] = [[l, t], [r, t], [r, b], [l, b], [l, t]];
+  const pts: StrokePoint[] = [];
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = corners[i], [bx, by] = corners[i + 1];
+    const steps = 10;
+    for (let s = 0; s <= steps; s++) {
+      if (i > 0 && s === 0) continue;
+      const u = s / steps;
+      pts.push({ x: ax + (bx - ax) * u, y: ay + (by - ay) * u, pressure: 0.65, width: baseWidth, timestampMs: 0 });
+    }
+  }
+  return pts;
+}
+
+function buildWebDragEllipse(x0: number, y0: number, x1: number, y1: number, baseWidth: number): StrokePoint[] {
+  const cx = (x0 + x1) * 0.5, cy = (y0 + y1) * 0.5;
+  const rx = Math.max(2, Math.abs(x1 - x0) * 0.5), ry = Math.max(2, Math.abs(y1 - y0) * 0.5);
+  const pts: StrokePoint[] = [];
+  const steps = 64;
+  for (let i = 0; i <= steps; i++) {
+    const ang = (i / steps) * Math.PI * 2;
+    pts.push({ x: cx + Math.cos(ang) * rx, y: cy + Math.sin(ang) * ry, pressure: 0.65, width: baseWidth, timestampMs: 0 });
+  }
+  return pts;
+}
+
+function webArrowWings(tipX: number, tipY: number, fromX: number, fromY: number, wingLen: number, width: number): StrokePoint[] {
+  const dx = tipX - fromX, dy = tipY - fromY;
+  const len = Math.max(1e-4, Math.hypot(dx, dy));
+  const ux = dx / len, uy = dy / len;
+  const ang = (28 * Math.PI) / 180;
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const lx = (-ux * c - -uy * s) * wingLen + tipX;
+  const ly = (-ux * s + -uy * c) * wingLen + tipY;
+  const rx = (-ux * c + -uy * s) * wingLen + tipX;
+  const ry = (ux * s + -uy * c) * wingLen + tipY;
+  return [
+    { x: lx, y: ly, pressure: 0.65, width, timestampMs: 0 },
+    { x: tipX, y: tipY, pressure: 0.65, width, timestampMs: 0 },
+    { x: rx, y: ry, pressure: 0.65, width, timestampMs: 0 },
+    { x: tipX, y: tipY, pressure: 0.65, width, timestampMs: 0 },
+  ];
+}
+
+function finalizeWebShapeStroke(
+  rawPoints: StrokePoint[],
+  mode: ShapeToolMode,
+  arrowMode: ShapeArrowMode,
+  baseWidth: number
+): { points: StrokePoint[]; isClosed: boolean } {
+  if (rawPoints.length < 2) return { points: rawPoints, isClosed: false };
+  const start = rawPoints[0];
+  const end = rawPoints[rawPoints.length - 1];
+  if (mode === 'RECTANGLE') {
+    return { points: buildWebDragRect(start.x, start.y, end.x, end.y, baseWidth), isClosed: true };
+  }
+  if (mode === 'ELLIPSE') {
+    return { points: buildWebDragEllipse(start.x, start.y, end.x, end.y, baseWidth), isClosed: true };
+  }
+  if (arrowMode === 'NONE') {
+    const rec = SharedEngine.recognizeShape(rawPoints, baseWidth, []);
+    if (rec && rec.points.length >= 2) {
+      return { points: rec.points, isClosed: !!rec.isClosed };
+    }
+  }
+  const dx = end.x - start.x, dy = end.y - start.y;
+  const chord = Math.max(1, Math.hypot(dx, dy));
+  const lenSq = Math.max(1e-4, dx * dx + dy * dy);
+  let maxDev = 0;
+  let furthest = rawPoints[Math.floor(rawPoints.length / 2)];
+  for (const pt of rawPoints) {
+    const t = Math.max(0, Math.min(1, ((pt.x - start.x) * dx + (pt.y - start.y) * dy) / lenSq));
+    const d = Math.hypot(pt.x - (start.x + t * dx), pt.y - (start.y + t * dy));
+    if (d > maxDev) { maxDev = d; furthest = pt; }
+  }
+  const body: StrokePoint[] = [];
+  if (maxDev / chord < 0.14) {
+    const steps = 20;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      body.push({ x: start.x + dx * t, y: start.y + dy * t, pressure: 0.65, width: baseWidth, timestampMs: 0 });
+    }
+  } else {
+    const ctrlX = 2 * furthest.x - 0.5 * (start.x + end.x);
+    const ctrlY = 2 * furthest.y - 0.5 * (start.y + end.y);
+    const steps = 32;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps, omt = 1 - t;
+      body.push({
+        x: omt * omt * start.x + 2 * omt * t * ctrlX + t * t * end.x,
+        y: omt * omt * start.y + 2 * omt * t * ctrlY + t * t * end.y,
+        pressure: 0.65,
+        width: baseWidth,
+        timestampMs: 0,
+      });
+    }
+  }
+  const wingLen = Math.max(11, Math.min(26, baseWidth * 4.2));
+  const finalPts: StrokePoint[] = [];
+  if (arrowMode === 'BOTH' && body.length >= 4) {
+    const sTip = body[0], sFrom = body[Math.min(3, body.length - 1)];
+    finalPts.push(...webArrowWings(sTip.x, sTip.y, sFrom.x, sFrom.y, wingLen, baseWidth));
+  }
+  finalPts.push(...body);
+  if ((arrowMode === 'END' || arrowMode === 'BOTH') && body.length >= 4) {
+    const eTip = body[body.length - 1], eFrom = body[Math.max(0, body.length - 4)];
+    finalPts.push(...webArrowWings(eTip.x, eTip.y, eFrom.x, eFrom.y, wingLen, baseWidth));
+  }
+  return { points: finalPts, isClosed: false };
+}
 
 interface NoteCanvasProps {
   page: PageData;
@@ -29,6 +146,8 @@ interface NoteCanvasProps {
   onSelectPage?: (idx: number) => void;
   imageMap: Map<string, HTMLImageElement>;
   activeTool: ActiveTool;
+  shapeToolMode?: ShapeToolMode;
+  shapeArrowMode?: ShapeArrowMode;
   lassoMode: LassoMode;
   penSettings: PenSettings;
   highlighterSettings: HighlighterSettings;
@@ -40,6 +159,7 @@ interface NoteCanvasProps {
   stabilizationConfig: StabilizationConfig;
   holdToSnapEnabled: boolean;
   holdToSnapDelayMs: number;
+  scratchToEraseEnabled?: boolean;
   autoFillClosedShapes: boolean;
   writingGuideStyle: WritingGuideStyle;
   lassoSelection: LassoSelectionDto | null;
@@ -1103,14 +1223,15 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       }
 
       // Tool dispatch
-      if (p.activeTool === 'PEN' || p.activeTool === 'HIGHLIGHTER') {
+      if (p.activeTool === 'PEN' || p.activeTool === 'HIGHLIGHTER' || p.activeTool === 'SHAPE') {
         st.isDrawing = true;
         st.snappedShape = null;
         const isHl = p.activeTool === 'HIGHLIGHTER';
-        const penType = isHl ? 'HIGHLIGHTER' : p.penSettings.penType;
+        const isShape = p.activeTool === 'SHAPE';
+        const penType = isHl ? 'HIGHLIGHTER' : isShape ? 'BALLPOINT' : p.penSettings.penType;
         const colorArgb = isHl ? p.highlighterSettings.colorArgb : p.penSettings.colorArgb;
         const width = isHl ? p.highlighterSettings.widthPt : p.penSettings.widthPt;
-        const alpha = isHl ? p.highlighterSettings.alpha : p.penSettings.alpha;
+        const alpha = isHl ? p.highlighterSettings.alpha : isShape ? 1.0 : p.penSettings.alpha;
         const lineStyle = isHl ? 'SOLID' : p.penSettings.lineStyle;
 
         // Ruler edge snap check
@@ -1465,6 +1586,22 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           return;
         }
 
+        // Dedicated Shape Tool: live drag preview for Rectangle and Ellipse modes
+        if (p.activeTool === 'SHAPE' && (p.shapeToolMode === 'RECTANGLE' || p.shapeToolMode === 'ELLIPSE')) {
+          const pts =
+            p.shapeToolMode === 'RECTANGLE'
+              ? buildWebDragRect(st.straightStartX, st.straightStartY, px, py, st.activeStroke.baseWidth)
+              : buildWebDragEllipse(st.straightStartX, st.straightStartY, px, py, st.activeStroke.baseWidth);
+          st.activeStroke = {
+            ...st.activeStroke,
+            points: pts,
+            isShapeSnapped: true,
+            fillAlpha: p.autoFillClosedShapes ? 0.22 : 0,
+          };
+          redraw();
+          return;
+        }
+
         // Highlighter straight-line lock
         if (p.activeTool === 'HIGHLIGHTER' && p.highlighterSettings.straightLineMode) {
           const dx = px - st.straightStartX;
@@ -1750,8 +1887,33 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           st.stabSessionId = -1;
         }
 
-        // Scratch-out erase check!
+        // Dedicated Shape Tool: instant conversion on pointer-up (no long-press needed!)
+        if (p.activeTool === 'SHAPE') {
+          const { points: shapePts, isClosed } = finalizeWebShapeStroke(
+            finalStroke.points,
+            p.shapeToolMode ?? 'LINE_CURVE_ARROW',
+            p.shapeArrowMode ?? 'NONE',
+            finalStroke.baseWidth
+          );
+          finalStroke = {
+            ...finalStroke,
+            penType: 'BALLPOINT',
+            points: shapePts,
+            isShapeSnapped: true,
+            fillAlpha: isClosed && p.autoFillClosedShapes ? 0.22 : 0,
+          };
+          st.activeStroke = null;
+          st.snappedShape = null;
+          if (finalStroke.points.length >= 2) {
+            p.onStrokeCompleted(finalStroke);
+          }
+          redraw();
+          return;
+        }
+
+        // Scratch-out erase check (only when enabled in settings and overlapping existing strokes)
         if (
+          p.scratchToEraseEnabled !== false &&
           !finalStroke.isShapeSnapped &&
           finalStroke.penType !== 'HIGHLIGHTER' &&
           SharedEngine.isScratchOut(finalStroke.points)
@@ -1763,11 +1925,18 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
             if (pt.x > maxX) maxX = pt.x;
             if (pt.y > maxY) maxY = pt.y;
           }
-          p.onScratchEraseStrokes({ left: minX, top: minY, right: maxX, bottom: maxY });
-          st.activeStroke = null;
-          st.snappedShape = null;
-          redraw();
-          return;
+          const hasHit = p.page.strokes.some((existing) =>
+            existing.points.some(
+              (pt) => pt.x >= minX - 3 && pt.x <= maxX + 3 && pt.y >= minY - 3 && pt.y <= maxY + 3
+            )
+          );
+          if (hasHit) {
+            p.onScratchEraseStrokes({ left: minX, top: minY, right: maxX, bottom: maxY });
+            st.activeStroke = null;
+            st.snappedShape = null;
+            redraw();
+            return;
+          }
         }
 
         if (st.snappedShape && st.snappedShape.vertices.length >= 2) {

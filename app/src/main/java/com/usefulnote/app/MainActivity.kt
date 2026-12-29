@@ -168,6 +168,8 @@ class MainActivity : ComponentActivity() {
                         onAddFolder = { name -> viewModel.addFolder(name) },
                         onDeleteFolder = { name -> viewModel.deleteFolder(name) },
                         onSetFolderColor = { name, argb -> viewModel.setFolderColor(name, argb) },
+                        onRenameFolder = { oldName, newName -> viewModel.renameFolder(oldName, newName) },
+                        onSelectHomeItemSize = { sz -> viewModel.setHomeItemSize(sz) },
                         onDuplicateNotebook = { id -> viewModel.duplicateNotebook(id) },
                         onDeleteNotebook = { id ->
                             viewModel.deleteNotebook(id)
@@ -475,6 +477,8 @@ class MainActivity : ComponentActivity() {
                         onSelectStabilizationPercent = { viewModel.setStabilizationPercent(it) },
                         onToggleHoldToSnap = { viewModel.setHoldToSnapEnabled(it) },
                         onChangeHoldToSnapDelay = { viewModel.setHoldToSnapDelay(it) },
+                        onToggleScratchToErase = { viewModel.setScratchToEraseEnabled(it) },
+                        onSelectHomeItemSize = { viewModel.setHomeItemSize(it) },
                         onUpdateDefaultPaper = { sz, tmpl, bg -> viewModel.updateDefaultPaper(sz, tmpl, bg) },
                         onMoveToolInOrder = { from, to -> viewModel.moveToolInOrder(from, to) },
                         onToggleToolVisibility = { viewModel.toggleToolVisibility(it) },

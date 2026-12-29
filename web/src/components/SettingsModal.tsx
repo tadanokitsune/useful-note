@@ -361,6 +361,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <label className="switch-row">
                 <span>
+                  <strong>スクラッチ消し（塗りつぶして消去）</strong>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={preferences.scratchToEraseEnabled !== false}
+                  onChange={(e) => onUpdatePreferences({ scratchToEraseEnabled: e.target.checked })}
+                />
+              </label>
+
+              <label className="switch-row">
+                <span>
                   <strong>{t('auto_fill_closed')}</strong>
                 </span>
                 <input
@@ -369,6 +380,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={(e) => onUpdatePreferences({ autoFillClosedShapes: e.target.checked })}
                 />
               </label>
+
+              <div className="form-row">
+                <label>ホーム画面の表示サイズ</label>
+                <div className="chip-row">
+                  {([
+                    ['SMALL', '小'],
+                    ['MEDIUM', '中'],
+                    ['LARGE', '大'],
+                  ] as const).map(([val, label]) => (
+                    <button
+                      key={val}
+                      className={`chip ${(preferences.homeItemSize ?? 'MEDIUM') === val ? 'active' : ''}`}
+                      onClick={() => onUpdatePreferences({ homeItemSize: val })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               <label className="switch-row">
                 <span>

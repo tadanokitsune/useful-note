@@ -47,6 +47,12 @@ import {
   Printer,
   Monitor,
   FileText,
+  Shapes,
+  Circle,
+  ArrowUpRight,
+  MoveDiagonal2,
+  Minus,
+  GripVertical,
   FolderPlus,
   Star,
   BookOpen,
@@ -192,6 +198,11 @@ export default function App() {
   const [presentationMirrorMode, setPresentationMirrorMode] = useState<'FULL_SCREEN' | 'PRESENTER_PAGE' | 'FULL_PAGE'>('PRESENTER_PAGE');
   const [showPresentationModal, setShowPresentationModal] = useState(false);
   const hideEditorChrome = isPresentation && presentationMirrorMode !== 'FULL_SCREEN';
+  const [shapeToolMode, setShapeToolMode] = useState<'LINE_CURVE_ARROW' | 'RECTANGLE' | 'ELLIPSE'>('LINE_CURVE_ARROW');
+  const [shapeArrowMode, setShapeArrowMode] = useState<'NONE' | 'END' | 'BOTH'>('NONE');
+  const [showShapeSettingsPopover, setShowShapeSettingsPopover] = useState(false);
+  const [shapeBarPos, setShapeBarPos] = useState({ x: 0, y: 0 });
+  const [undoBarPos, setUndoBarPos] = useState({ x: 0, y: 0 });
   const [isReadOnly, setIsReadOnly] = useState(false);
   const [isEyedropper, setIsEyedropper] = useState(false);
   const [fitTrigger, setFitTrigger] = useState(0);
@@ -1904,7 +1915,34 @@ export default function App() {
             </div>
 
             {/* Unified Unified Grid: + New... + Folders + Notebooks */}
-            <div className="gn-grid">
+            <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '0 20px 8px', gap: 6 }}>
+              {([
+                ['SMALL', '小'],
+                ['MEDIUM', '中'],
+                ['LARGE', '大'],
+              ] as const).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  className={`chip ${(preferences.homeItemSize ?? 'MEDIUM') === val ? 'active' : ''}`}
+                  style={{ padding: '3px 10px', fontSize: 12 }}
+                  onClick={() => updatePrefs({ homeItemSize: val })}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            <div
+              className="gn-grid"
+              style={{
+                gridTemplateColumns:
+                  (preferences.homeItemSize ?? 'MEDIUM') === 'SMALL'
+                    ? 'repeat(auto-fill, minmax(112px, 1fr))'
+                    : (preferences.homeItemSize ?? 'MEDIUM') === 'LARGE'
+                    ? 'repeat(auto-fill, minmax(220px, 1fr))'
+                    : undefined,
+                gap: (preferences.homeItemSize ?? 'MEDIUM') === 'SMALL' ? 14 : undefined,
+              }}
+            >
               {/* 1. Dashed "+ New..." Card */}
               <div
                 className="gn-item"
@@ -2428,13 +2466,6 @@ export default function App() {
                 </div>
 
                 <div className="row-gap">
-                  <button className="icon-btn" disabled={undoCount === 0} onClick={handleUndo} title="戻す (Ctrl+Z)">
-                    <Undo2 size={17} />
-                  </button>
-                  <button className="icon-btn" disabled={redoCount === 0} onClick={handleRedo} title="進む (Ctrl+Y)">
-                    <Redo2 size={17} />
-                  </button>
-
                   <span className="muted" style={{ fontSize: 12, margin: '0 2px' }}>
                     {currentPageIdx + 1}/{currentNotebook.pages.length} ({zoomPercent}%)
                   </span>
@@ -2557,8 +2588,13 @@ export default function App() {
               {!preferences.bottomToolbarMode && (
                 <div className="editor-toolbar">
                   {(preferences.toolOrder?.length
-                    ? preferences.toolOrder
-                    : (['PEN', 'HIGHLIGHTER', 'ERASER', 'LASSO', 'TEXT', 'TAPE', 'LASER', 'HAND'] as ActiveTool[])
+                    ? [
+                        ...preferences.toolOrder,
+                        ...(['PEN', 'HIGHLIGHTER', 'SHAPE', 'ERASER', 'LASSO', 'TEXT', 'TAPE', 'LASER', 'HAND'] as ActiveTool[]).filter(
+                          (x) => !preferences.toolOrder.includes(x)
+                        ),
+                      ]
+                    : (['PEN', 'HIGHLIGHTER', 'SHAPE', 'ERASER', 'LASSO', 'TEXT', 'TAPE', 'LASER', 'HAND'] as ActiveTool[])
                   )
                     .filter((tool) => tool === 'PEN' || !(preferences.hiddenTools || []).includes(tool))
                     .map((tool) => {
@@ -2585,6 +2621,20 @@ export default function App() {
                         >
                           <Highlighter size={15} />
                           {activeTool === 'HIGHLIGHTER' && <span>{t('tool_HIGHLIGHTER')}</span>}
+                        </button>
+                      );
+                    }
+                    if (tool === 'SHAPE') {
+                      return (
+                        <button
+                          key="SHAPE"
+                          className={`tool-btn ${activeTool === 'SHAPE' ? 'active' : ''}`}
+                          onClick={() =>
+                            activeTool === 'SHAPE' ? setShowShapeSettingsPopover((v) => !v) : setActiveTool('SHAPE')
+                          }
+                        >
+                          <Shapes size={15} />
+                          {activeTool === 'SHAPE' && <span>図形</span>}
                         </button>
                       );
                     }
@@ -3053,6 +3103,9 @@ export default function App() {
                   stabilizationConfig={currentStabilization}
                   holdToSnapEnabled={preferences.holdToSnapEnabled}
                   holdToSnapDelayMs={preferences.holdToSnapDelayMs}
+                  scratchToEraseEnabled={preferences.scratchToEraseEnabled !== false}
+                  shapeToolMode={shapeToolMode}
+                  shapeArrowMode={shapeArrowMode}
                   autoFillClosedShapes={preferences.autoFillClosedShapes}
                   writingGuideStyle={writingGuide}
                   lassoSelection={lassoSelection}
@@ -3275,6 +3328,218 @@ export default function App() {
                     >
                       <Trash2 size={13} /> {t('delete')} ({currentPage.maskTapes.length})
                     </button>
+                  </div>
+                )}
+
+                {/* Movable Floating Undo / Redo Bar (placed below toolbar, draggable) */}
+                {!hideEditorChrome && !isReadOnly && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 10 + undoBarPos.y,
+                      right: 12 - undoBarPos.x,
+                      zIndex: 28,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      padding: '4px 8px',
+                      borderRadius: 999,
+                      background: 'var(--surface, #fff)',
+                      border: '1px solid var(--border, #e2e8f0)',
+                      boxShadow: '0 4px 14px rgba(0,0,0,0.14)',
+                      touchAction: 'none',
+                    }}
+                  >
+                    <span
+                      style={{ display: 'inline-flex', alignItems: 'center', cursor: 'grab', opacity: 0.55 }}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        const sx = e.clientX, sy = e.clientY;
+                        const bx = undoBarPos.x, by = undoBarPos.y;
+                        const onMove = (ev: PointerEvent) => setUndoBarPos({ x: bx + (ev.clientX - sx), y: by + (ev.clientY - sy) });
+                        const onUp = () => {
+                          window.removeEventListener('pointermove', onMove);
+                          window.removeEventListener('pointerup', onUp);
+                        };
+                        window.addEventListener('pointermove', onMove);
+                        window.addEventListener('pointerup', onUp);
+                      }}
+                    >
+                      <GripVertical size={14} />
+                    </span>
+                    <button className="icon-btn" disabled={undoCount === 0} onClick={handleUndo} title="戻す (Ctrl+Z)">
+                      <Undo2 size={16} />
+                    </button>
+                    <button className="icon-btn" disabled={redoCount === 0} onClick={handleRedo} title="進む (Ctrl+Y)">
+                      <Redo2 size={16} />
+                    </button>
+                  </div>
+                )}
+
+                {/* Movable Floating Shape Tool Bar (Line/Curve/Arrow, Rectangle, Circle + re-tap settings) */}
+                {!isPresentation && !isReadOnly && activeTool === 'SHAPE' && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 10 + shapeBarPos.y,
+                      left: `calc(50% + ${shapeBarPos.x}px)`,
+                      transform: 'translateX(-50%)',
+                      zIndex: 28,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '5px 10px',
+                        borderRadius: 999,
+                        background: 'var(--surface, #fff)',
+                        border: '1px solid var(--border, #e2e8f0)',
+                        boxShadow: '0 4px 16px rgba(0,0,0,0.16)',
+                        touchAction: 'none',
+                      }}
+                    >
+                      <span
+                        style={{ display: 'inline-flex', alignItems: 'center', cursor: 'grab', opacity: 0.55 }}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          const sx = e.clientX, sy = e.clientY;
+                          const bx = shapeBarPos.x, by = shapeBarPos.y;
+                          const onMove = (ev: PointerEvent) => setShapeBarPos({ x: bx + (ev.clientX - sx), y: by + (ev.clientY - sy) });
+                          const onUp = () => {
+                            window.removeEventListener('pointermove', onMove);
+                            window.removeEventListener('pointerup', onUp);
+                          };
+                          window.addEventListener('pointermove', onMove);
+                          window.addEventListener('pointerup', onUp);
+                        }}
+                      >
+                        <GripVertical size={14} />
+                      </span>
+                      <button
+                        type="button"
+                        className={`icon-btn ${shapeToolMode === 'LINE_CURVE_ARROW' ? 'active' : ''}`}
+                        title="直線・曲線・矢印（再タップで設定）"
+                        onClick={() => {
+                          if (shapeToolMode === 'LINE_CURVE_ARROW') setShowShapeSettingsPopover((v) => !v);
+                          else setShapeToolMode('LINE_CURVE_ARROW');
+                        }}
+                      >
+                        {shapeArrowMode === 'NONE' ? <Minus size={16} /> : shapeArrowMode === 'END' ? <ArrowUpRight size={16} /> : <MoveDiagonal2 size={16} />}
+                      </button>
+                      <button
+                        type="button"
+                        className={`icon-btn ${shapeToolMode === 'RECTANGLE' ? 'active' : ''}`}
+                        title="四角（再タップで設定）"
+                        onClick={() => {
+                          if (shapeToolMode === 'RECTANGLE') setShowShapeSettingsPopover((v) => !v);
+                          else setShapeToolMode('RECTANGLE');
+                        }}
+                      >
+                        <Square size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`icon-btn ${shapeToolMode === 'ELLIPSE' ? 'active' : ''}`}
+                        title="円（再タップで設定）"
+                        onClick={() => {
+                          if (shapeToolMode === 'ELLIPSE') setShowShapeSettingsPopover((v) => !v);
+                          else setShapeToolMode('ELLIPSE');
+                        }}
+                      >
+                        <Circle size={16} />
+                      </button>
+                      <span style={{ width: 1, height: 18, background: 'var(--border, #cbd5e1)' }} />
+                      {[0xff1a1c20 | 0, 0xff1d4ed8 | 0, 0xffdc2626 | 0, 0xff15803d | 0, 0xffd97706 | 0].map((argb) => {
+                        const hex = '#' + (argb & 0xffffff).toString(16).padStart(6, '0');
+                        const sel = penSettings.colorArgb === argb;
+                        return (
+                          <button
+                            key={argb}
+                            type="button"
+                            onClick={() => setPenSettings((p) => ({ ...p, colorArgb: argb }))}
+                            style={{
+                              width: 20,
+                              height: 20,
+                              borderRadius: '50%',
+                              background: hex,
+                              border: sel ? '2.5px solid var(--accent, #2563eb)' : '1px solid rgba(0,0,0,0.2)',
+                              cursor: 'pointer',
+                              padding: 0,
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+
+                    {showShapeSettingsPopover && (
+                      <div
+                        style={{
+                          width: 270,
+                          padding: 12,
+                          borderRadius: 14,
+                          background: 'var(--surface, #fff)',
+                          border: '1px solid var(--border, #e2e8f0)',
+                          boxShadow: '0 8px 24px rgba(0,0,0,0.18)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 10,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <strong style={{ fontSize: 13 }}>図形ツール設定</strong>
+                          <button className="icon-btn" onClick={() => setShowShapeSettingsPopover(false)}>×</button>
+                        </div>
+                        {shapeToolMode === 'LINE_CURVE_ARROW' && (
+                          <div>
+                            <div className="muted" style={{ fontSize: 11, marginBottom: 4 }}>矢印</div>
+                            <div className="chip-row">
+                              {([
+                                ['NONE', '矢印なし'],
+                                ['END', '終端のみ'],
+                                ['BOTH', '両端'],
+                              ] as const).map(([val, lbl]) => (
+                                <button
+                                  key={val}
+                                  className={`chip ${shapeArrowMode === val ? 'active' : ''}`}
+                                  onClick={() => setShapeArrowMode(val)}
+                                >
+                                  {lbl}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        <label className="switch-row" style={{ margin: 0 }}>
+                          <span style={{ fontSize: 12 }}><strong>閉じた図形を半透明塗りつぶし</strong></span>
+                          <input
+                            type="checkbox"
+                            checked={preferences.autoFillClosedShapes}
+                            onChange={(e) => updatePrefs({ autoFillClosedShapes: e.target.checked })}
+                          />
+                        </label>
+                        <div className="chip-row">
+                          {([
+                            ['SOLID', '実線'],
+                            ['DASHED', '破線'],
+                            ['DOTTED', '点線'],
+                          ] as const).map(([val, lbl]) => (
+                            <button
+                              key={val}
+                              className={`chip ${penSettings.lineStyle === val ? 'active' : ''}`}
+                              onClick={() => setPenSettings((p) => ({ ...p, lineStyle: val }))}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -4057,6 +4322,9 @@ export default function App() {
                     stabilizationConfig={currentStabilization}
                     holdToSnapEnabled={preferences.holdToSnapEnabled}
                     holdToSnapDelayMs={preferences.holdToSnapDelayMs}
+                  scratchToEraseEnabled={preferences.scratchToEraseEnabled !== false}
+                  shapeToolMode={shapeToolMode}
+                  shapeArrowMode={shapeArrowMode}
                     autoFillClosedShapes={preferences.autoFillClosedShapes}
                     writingGuideStyle={writingGuide}
                     lassoSelection={null}

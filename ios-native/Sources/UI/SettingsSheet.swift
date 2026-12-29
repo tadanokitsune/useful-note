@@ -88,6 +88,10 @@ struct SettingsSheet: View {
                             )
                         }
                     }
+                    Toggle("スクラッチ消し（塗りつぶして消去）", isOn: Binding(
+                        get: { store.preferences.scratchToEraseEnabled },
+                        set: { v in store.updatePreferences { $0.scratchToEraseEnabled = v } }
+                    ))
                     Toggle("閉じた図形を自動で半透明塗りつぶし", isOn: Binding(
                         get: { store.preferences.autoFillClosedShapes },
                         set: { v in store.updatePreferences { $0.autoFillClosedShapes = v } }
@@ -100,6 +104,15 @@ struct SettingsSheet: View {
 
                 // 2. Display & Toolbar
                 Section("表示・言語・ガイド") {
+                    Picker("ホーム画面の表示サイズ", selection: Binding(
+                        get: { store.preferences.homeItemSize },
+                        set: { v in store.updatePreferences { $0.homeItemSize = v } }
+                    )) {
+                        ForEach(HomeItemSize.allCases) { sz in
+                            Text(sz.labelJa).tag(sz)
+                        }
+                    }
+                    .pickerStyle(.segmented)
                     Picker(store.tr("language"), selection: Binding(
                         get: { store.preferences.appLanguage },
                         set: { v in store.updatePreferences { $0.appLanguage = v } }

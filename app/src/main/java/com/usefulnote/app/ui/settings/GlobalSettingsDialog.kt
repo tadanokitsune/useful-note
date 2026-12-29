@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
@@ -105,6 +106,8 @@ fun GlobalSettingsDialog(
     onSelectStabilizationPercent: (Int) -> Unit = {},
     onToggleHoldToSnap: (Boolean) -> Unit,
     onChangeHoldToSnapDelay: (Long) -> Unit,
+    onToggleScratchToErase: (Boolean) -> Unit = {},
+    onSelectHomeItemSize: (com.usefulnote.app.model.HomeItemSize) -> Unit = {},
     onUpdateDefaultPaper: (PaperSize, PaperTemplate, PaperBackgroundColor) -> Unit,
     onMoveToolInOrder: (Int, Int) -> Unit,
     onToggleToolVisibility: (ActiveTool) -> Unit = {},
@@ -178,6 +181,8 @@ fun GlobalSettingsDialog(
                             onSelectStabilizationPercent = onSelectStabilizationPercent,
                             onToggleHoldToSnap = onToggleHoldToSnap,
                             onChangeHoldToSnapDelay = onChangeHoldToSnapDelay,
+                            onToggleScratchToErase = onToggleScratchToErase,
+                            onSelectHomeItemSize = onSelectHomeItemSize,
                             onUpdateDefaultPaper = onUpdateDefaultPaper
                         )
                         1 -> ToolOrderSettingsTab(
@@ -232,6 +237,8 @@ private fun GeneralSettingsTab(
     onSelectStabilizationPercent: (Int) -> Unit = {},
     onToggleHoldToSnap: (Boolean) -> Unit,
     onChangeHoldToSnapDelay: (Long) -> Unit,
+    onToggleScratchToErase: (Boolean) -> Unit = {},
+    onSelectHomeItemSize: (com.usefulnote.app.model.HomeItemSize) -> Unit = {},
     onUpdateDefaultPaper: (PaperSize, PaperTemplate, PaperBackgroundColor) -> Unit
 ) {
     // Language & OCR
@@ -253,6 +260,16 @@ private fun GeneralSettingsTab(
 
     // Appearance & Layout
     Text("表示・レイアウト", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Text("ホーム画面の表示サイズ", style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.usefulnote.app.model.HomeItemSize.entries.forEach { sz ->
+            FilterChip(
+                selected = preferences.homeItemSize == sz,
+                onClick = { onSelectHomeItemSize(sz) },
+                label = { Text(sz.labelJa) }
+            )
+        }
+    }
     SettingSwitchRow(
         title = "ダークモード",
         subtitle = "暗い背景で夜の筆記でも目に優しく表示",
@@ -349,6 +366,13 @@ private fun GeneralSettingsTab(
             )
         }
     }
+
+    SettingSwitchRow(
+        title = "スクラッチ消し（塗りつぶして消去）",
+        subtitle = "手書き文字の上を細かく往復して塗りつぶすと消去",
+        checked = preferences.scratchToEraseEnabled,
+        onCheckedChange = onToggleScratchToErase
+    )
 
     HorizontalDivider()
 
@@ -878,6 +902,7 @@ private fun SettingSwitchRow(
 private fun toolIconFor(tool: ActiveTool): ImageVector = when (tool) {
     ActiveTool.PEN -> Icons.Default.Edit
     ActiveTool.HIGHLIGHTER -> Icons.Default.Highlight
+    ActiveTool.SHAPE -> Icons.Default.Category
     ActiveTool.ERASER -> com.usefulnote.app.ui.theme.EraserVectorIcon
     ActiveTool.LASSO -> com.usefulnote.app.ui.theme.LassoVectorIcon
     ActiveTool.TEXT -> Icons.Default.TextFields

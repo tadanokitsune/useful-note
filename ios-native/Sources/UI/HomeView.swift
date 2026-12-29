@@ -29,9 +29,35 @@ struct HomeView: View {
 
     @State private var renameTarget: Notebook? = nil
     @State private var renameInput: String = ""
+    @State private var renameFolderTarget: String? = nil
+    @State private var renameFolderInput: String = ""
     @State private var moveFolderTarget: Notebook? = nil
     @State private var draggedPayload: String? = nil
     @State private var highlightedDropKey: String? = nil
+
+    private var gridItemMinWidth: CGFloat {
+        switch store.preferences.homeItemSize {
+        case .SMALL: return 104
+        case .MEDIUM: return 152
+        case .LARGE: return 212
+        }
+    }
+
+    private var gridItemMaxWidth: CGFloat {
+        switch store.preferences.homeItemSize {
+        case .SMALL: return 138
+        case .MEDIUM: return 200
+        case .LARGE: return 280
+        }
+    }
+
+    private var gridItemSpacing: CGFloat {
+        switch store.preferences.homeItemSize {
+        case .SMALL: return 12
+        case .MEDIUM: return 18
+        case .LARGE: return 22
+        }
+    }
 
     private var allFolders: [String] {
         var ordered = store.preferences.customFolders
@@ -147,9 +173,25 @@ struct HomeView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
 
-                // Unified Adaptive Grid (+ New..., Folders, Notebooks)
+                // Unified Adaptive Grid (+ New..., Folders, Notebooks) + Quick Size Selector
+                HStack {
+                    Spacer()
+                    Picker("表示サイズ", selection: Binding(
+                        get: { store.preferences.homeItemSize },
+                        set: { sz in store.updatePreferences { $0.homeItemSize = sz } }
+                    )) {
+                        ForEach(HomeItemSize.allCases) { sz in
+                            Text(sz.labelJa).tag(sz)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 150)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 6)
+
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 152, maximum: 200), spacing: 18)], spacing: 22) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: gridItemMinWidth, maximum: gridItemMaxWidth), spacing: gridItemSpacing)], spacing: gridItemSpacing + 4) {
                         // 1. Blue Dashed "+ New..." Card
                         Menu {
                             Button {
@@ -201,6 +243,10 @@ struct HomeView: View {
                                     count: count,
                                     swatch: swatch,
                                     onOpen: { selectedFolder = folder },
+                                    onRename: {
+                                        renameFolderTarget = folder
+                                        renameFolderInput = folder
+                                    },
                                     onChangeColor: { argb in
                                         store.updatePreferences { $0.folderColors[folder] = argb }
                                     },
@@ -493,6 +539,16 @@ struct HomeView: View {
             }
             Button(store.tr("cancel"), role: .cancel) { renameTarget = nil }
         }
+        .alert("フォルダ名を変更", isPresented: Binding(get: { renameFolderTarget != nil }, set: { if !$0 { renameFolderTarget = nil } })) {
+            TextField("フォルダ名", text: $renameFolderInput)
+            Button(store.tr("save")) {
+                if let oldName = renameFolderTarget {
+                    store.renameFolder(oldName: oldName, newName: renameFolderInput)
+                }
+                renameFolderTarget = nil
+            }
+            Button(store.tr("cancel"), role: .cancel) { renameFolderTarget = nil }
+        }
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: [
@@ -658,6 +714,7 @@ private struct FolderGridCardView: View {
     let count: Int
     let swatch: FolderColorOption
     let onOpen: () -> Void
+    let onRename: () -> Void
     let onChangeColor: (Int32) -> Void
     let onDelete: () -> Void
 
@@ -679,6 +736,9 @@ private struct FolderGridCardView: View {
             .onTapGesture(perform: onOpen)
 
             Menu {
+                Button(action: onRename) {
+                    Label("名前を変更", systemImage: "pencil")
+                }
                 Menu("フォルダの色を変更") {
                     ForEach(FolderColorOption.palette) { opt in
                         Button { onChangeColor(opt.argb) } label: {

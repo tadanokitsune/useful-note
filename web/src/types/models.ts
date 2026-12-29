@@ -3,12 +3,17 @@
 export type ActiveTool =
   | 'PEN'
   | 'HIGHLIGHTER'
+  | 'SHAPE'
   | 'ERASER'
   | 'LASSO'
   | 'TEXT'
   | 'TAPE'
   | 'LASER'
   | 'HAND';
+
+export type ShapeToolMode = 'LINE_CURVE_ARROW' | 'RECTANGLE' | 'ELLIPSE';
+export type ShapeArrowMode = 'NONE' | 'END' | 'BOTH';
+export type HomeItemSize = 'SMALL' | 'MEDIUM' | 'LARGE';
 
 export type PenType = 'FOUNTAIN' | 'BALLPOINT' | 'BRUSH' | 'PENCIL' | 'HIGHLIGHTER';
 
@@ -238,8 +243,10 @@ export interface AppPreferences {
   penStabilizations: Partial<Record<PenType, StabilizationConfig>>;
   holdToSnapEnabled: boolean;
   holdToSnapDelayMs: number;
+  scratchToEraseEnabled?: boolean;
   autoFillClosedShapes: boolean;
   lassoRequireFullEnclosure?: boolean;
+  homeItemSize?: HomeItemSize;
   darkMode: boolean;
   bottomToolbarMode: boolean;
   pageScrollDirection?: 'VERTICAL' | 'HORIZONTAL' | 'SINGLE';

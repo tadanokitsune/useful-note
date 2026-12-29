@@ -63,6 +63,8 @@ final class AppStore: ObservableObject {
     @Published var activeTool: ActiveTool = .PEN
     @Published var prevToolBeforeEraser: ActiveTool = .PEN
     @Published var lassoMode: LassoMode = .FREEHAND
+    @Published var shapeToolMode: ShapeToolMode = .LINE_CURVE_ARROW
+    @Published var shapeArrowMode: ShapeArrowMode = .NONE
     @Published var penSettings: PenSettings = PenSettings()
     @Published var highlighterSettings: HighlighterSettings = HighlighterSettings()
     @Published var eraserMode: EraserMode = .STANDARD
@@ -270,6 +272,25 @@ final class AppStore: ObservableObject {
         for nb in notebooks where nb.folderName == name {
             setNotebookFolder(nb.id, folder: "")
         }
+    }
+
+    func renameFolder(oldName: String, newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != oldName else { return }
+        updatePreferences { prefs in
+            if let idx = prefs.customFolders.firstIndex(of: oldName) {
+                prefs.customFolders[idx] = trimmed
+            } else if !prefs.customFolders.contains(trimmed) {
+                prefs.customFolders.append(trimmed)
+            }
+            if let col = prefs.folderColors.removeValue(forKey: oldName) {
+                prefs.folderColors[trimmed] = col
+            }
+        }
+        for nb in notebooks where nb.folderName == oldName {
+            setNotebookFolder(nb.id, folder: trimmed)
+        }
+        showBanner("フォルダ名を「\(trimmed)」に変更しました")
     }
 
     func importDocument(url: URL, folder: String) {

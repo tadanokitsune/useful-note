@@ -6,12 +6,34 @@ import kotlinx.serialization.Serializable
 enum class ActiveTool(val labelJa: String) {
     PEN("ペン"),
     HIGHLIGHTER("マーカー"),
+    SHAPE("図形"),
     ERASER("消しゴム"),
     LASSO("投げ縄"),
     TEXT("テキスト"),
     TAPE("暗記テープ"),
     LASER("レーザー"),
     HAND("移動")
+}
+
+@Serializable
+enum class ShapeToolMode(val labelJa: String) {
+    LINE_CURVE_ARROW("直線・曲線・矢印"),
+    RECTANGLE("四角"),
+    ELLIPSE("円")
+}
+
+@Serializable
+enum class ShapeArrowMode(val labelJa: String) {
+    NONE("矢印なし"),
+    END("終端のみ矢印"),
+    BOTH("両端に矢印")
+}
+
+@Serializable
+enum class HomeItemSize(val labelJa: String) {
+    SMALL("小"),
+    MEDIUM("中"),
+    LARGE("大")
 }
 
 @Serializable
@@ -206,8 +228,10 @@ data class AppPreferences(
     val penStabilizations: Map<PenType, StabilizationConfig> = emptyMap(),
     val holdToSnapEnabled: Boolean = true,
     val holdToSnapDelayMs: Long = 450L,
+    val scratchToEraseEnabled: Boolean = true,
     val autoFillClosedShapes: Boolean = false,
     val lassoRequireFullEnclosure: Boolean = false,
+    val homeItemSize: HomeItemSize = HomeItemSize.MEDIUM,
     val stylusSideButtonAction: StylusButtonAction = StylusButtonAction.TOGGLE_ERASER,
     val stylusDoubleTapAction: StylusButtonAction = StylusButtonAction.PREVIOUS_TOOL,
     val darkMode: Boolean = false,

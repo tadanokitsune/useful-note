@@ -30,6 +30,11 @@ struct EditorView: View {
     @State private var textFormatRevision: Int = 0
     @State private var textBarOffset: CGSize = .zero
     @State private var textBarDragBase: CGSize = .zero
+    @State private var shapeBarOffset: CGSize = .zero
+    @State private var shapeBarDragBase: CGSize = .zero
+    @State private var showShapeOptionsPopover = false
+    @State private var undoBarOffset: CGSize = .zero
+    @State private var undoBarDragBase: CGSize = .zero
     @State private var tbMoveStart: (x: Double, y: Double, vr: CGRect)? = nil
     @State private var tbResizeStart: (w: Double, vr: CGRect)? = nil
     @State private var showPageTemplateSheet = false
@@ -128,11 +133,25 @@ struct EditorView: View {
                         .zIndex(16)
                     }
 
-                    // Page List Sidebar overlay
+                    // Page List Sidebar overlay (always strictly ABOVE floating pen/shape/undo/text bars!)
                     if store.showPageSidebar, let nb = store.currentNotebook {
                         pageSidebarView(notebook: nb)
                             .transition(.move(edge: .leading))
-                            .zIndex(20)
+                            .zIndex(60)
+                    }
+
+                    // Movable Floating Undo / Redo Bar (placed below toolbar, draggable)
+                    if !store.isReadOnly && !hideEditorChrome {
+                        VStack {
+                            HStack {
+                                Spacer()
+                                floatingUndoRedoBar
+                                    .padding(.top, 10)
+                                    .padding(.trailing, 12)
+                            }
+                            Spacer()
+                        }
+                        .zIndex(18)
                     }
 
                     // Movable Floating Pen Bar
@@ -141,6 +160,20 @@ struct EditorView: View {
                             HStack {
                                 Spacer()
                                 FloatingPenBarView(store: store)
+                                Spacer()
+                            }
+                            Spacer()
+                        }
+                        .zIndex(15)
+                    }
+
+                    // Movable Floating Shape Bar
+                    if !store.isReadOnly && !store.isPresentation && store.activeTool == .SHAPE {
+                        VStack {
+                            HStack {
+                                Spacer()
+                                floatingShapeBar
+                                    .padding(.top, 10)
                                 Spacer()
                             }
                             Spacer()
@@ -513,51 +546,49 @@ struct EditorView: View {
                     .font(.system(size: 17, weight: .semibold))
             }
 
-            // Multi-Tab Switcher (with Close Tab)
-            Menu {
-                ForEach(store.openTabs) { tab in
-                    Button {
-                        if let nb = store.notebooks.first(where: { $0.id == tab.notebookId }) {
-                            store.openNotebook(nb, pageIndex: tab.pageIndex)
-                        }
-                    } label: {
-                        HStack {
-                            Text("\(tab.title) (P.\(tab.pageIndex + 1))")
-                            if tab.notebookId == store.currentNotebook?.id {
-                                Image(systemName: "checkmark")
+            // Prominent Notebook Tab Strip (clearer switching now that Undo/Redo moved below toolbar)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(store.openTabs) { tab in
+                        let isActive = tab.notebookId == store.currentNotebook?.id
+                        HStack(spacing: 4) {
+                            Button {
+                                if let nb = store.notebooks.first(where: { $0.id == tab.notebookId }) {
+                                    store.openNotebook(nb, pageIndex: tab.pageIndex)
+                                }
+                            } label: {
+                                Text(tab.title)
+                                    .font(.caption.weight(isActive ? .bold : .medium))
+                                    .lineLimit(1)
+                                    .foregroundStyle(isActive ? Color.accentColor : .secondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            if store.openTabs.count > 1 && isActive {
+                                Button {
+                                    store.closeTab(tab.notebookId)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(isActive ? Color.accentColor.opacity(0.14) : Color(.secondarySystemBackground))
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(isActive ? Color.accentColor.opacity(0.45) : Color.clear, lineWidth: 1)
+                        )
                     }
                 }
-                if let curId = store.currentNotebook?.id, store.openTabs.count > 1 {
-                    Divider()
-                    Button(role: .destructive) {
-                        store.closeTab(curId)
-                    } label: {
-                        Label("現在のタブを閉じる", systemImage: "xmark.square")
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(store.currentNotebook?.title ?? "")
-                        .font(.subheadline.bold())
-                        .lineLimit(1)
-                    if store.openTabs.count > 1 {
-                        Text("(\(store.openTabs.count))")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .foregroundStyle(.primary)
             }
-
-            Spacer()
-
-            // Undo / Redo
-            Button { store.undo() } label: { Image(systemName: "arrow.uturn.backward") }
-                .disabled(!store.canUndo)
-            Button { store.redo() } label: { Image(systemName: "arrow.uturn.forward") }
-                .disabled(!store.canRedo)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             // Zoom % badge (tap to reset fit)
             Button {
@@ -648,6 +679,217 @@ struct EditorView: View {
         .padding(.vertical, 8)
         .background(Color(.systemBackground))
         .overlay(Divider(), alignment: .bottom)
+    }
+
+    // MARK: - Movable Floating Undo / Redo Bar (below toolbar)
+
+    private var floatingUndoRedoBar: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+
+            Button {
+                store.undo()
+            } label: {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .disabled(!store.canUndo)
+            .opacity(store.canUndo ? 1.0 : 0.35)
+
+            Divider().frame(height: 18)
+
+            Button {
+                store.redo()
+            } label: {
+                Image(systemName: "arrow.uturn.forward")
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .disabled(!store.canRedo)
+            .opacity(store.canRedo ? 1.0 : 0.35)
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(.ultraThinMaterial)
+        .clipShape(Capsule())
+        .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+        .offset(undoBarOffset)
+        .gesture(
+            DragGesture()
+                .onChanged { v in
+                    undoBarOffset = CGSize(
+                        width: undoBarDragBase.width + v.translation.width,
+                        height: undoBarDragBase.height + v.translation.height
+                    )
+                }
+                .onEnded { _ in
+                    undoBarDragBase = undoBarOffset
+                }
+        )
+    }
+
+    // MARK: - Movable Floating Shape Tool Bar (Line/Curve/Arrow, Rectangle, Circle)
+
+    private var floatingShapeBar: some View {
+        let quickColors: [Int32] = [
+            .argb(0xFF1A1C20), .argb(0xFF1D4ED8), .argb(0xFFDC2626), .argb(0xFF15803D), .argb(0xFFD97706)
+        ]
+        return HStack(spacing: 8) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 4)
+
+            // 1. Line / Curve / Arrow mode (icon reflects current arrow setting!)
+            Button {
+                if store.shapeToolMode == .LINE_CURVE_ARROW {
+                    showShapeOptionsPopover = true
+                } else {
+                    store.shapeToolMode = .LINE_CURVE_ARROW
+                }
+            } label: {
+                Image(systemName: store.shapeArrowMode.sfSymbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(store.shapeToolMode == .LINE_CURVE_ARROW ? .white : .primary)
+                    .frame(width: 34, height: 32)
+                    .background(store.shapeToolMode == .LINE_CURVE_ARROW ? Color.accentColor : Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+
+            // 2. Rectangle mode
+            Button {
+                if store.shapeToolMode == .RECTANGLE {
+                    showShapeOptionsPopover = true
+                } else {
+                    store.shapeToolMode = .RECTANGLE
+                }
+            } label: {
+                Image(systemName: "square")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(store.shapeToolMode == .RECTANGLE ? .white : .primary)
+                    .frame(width: 34, height: 32)
+                    .background(store.shapeToolMode == .RECTANGLE ? Color.accentColor : Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+
+            // 3. Circle / Ellipse mode
+            Button {
+                if store.shapeToolMode == .ELLIPSE {
+                    showShapeOptionsPopover = true
+                } else {
+                    store.shapeToolMode = .ELLIPSE
+                }
+            } label: {
+                Image(systemName: "circle")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(store.shapeToolMode == .ELLIPSE ? .white : .primary)
+                    .frame(width: 34, height: 32)
+                    .background(store.shapeToolMode == .ELLIPSE ? Color.accentColor : Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+
+            Divider().frame(height: 20)
+
+            // Quick color dots
+            ForEach(quickColors, id: \.self) { argb in
+                let isSel = store.penSettings.colorArgb == argb
+                Button {
+                    store.penSettings.colorArgb = argb
+                } label: {
+                    Circle()
+                        .fill(argb.swiftUIColor)
+                        .frame(width: 20, height: 20)
+                        .overlay(
+                            Circle()
+                                .stroke(isSel ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: isSel ? 2.5 : 1)
+                                .padding(-2)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial)
+        .clipShape(Capsule())
+        .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+        .popover(isPresented: $showShapeOptionsPopover) {
+            shapeSettingsPopover
+        }
+        .offset(shapeBarOffset)
+        .gesture(
+            DragGesture()
+                .onChanged { v in
+                    shapeBarOffset = CGSize(
+                        width: shapeBarDragBase.width + v.translation.width,
+                        height: shapeBarDragBase.height + v.translation.height
+                    )
+                }
+                .onEnded { _ in
+                    shapeBarDragBase = shapeBarOffset
+                }
+        )
+    }
+
+    private var shapeSettingsPopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("図形ツール設定").font(.caption.bold()).foregroundStyle(.secondary)
+
+            if store.shapeToolMode == .LINE_CURVE_ARROW {
+                Text("矢印").font(.caption.bold()).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ForEach(ShapeArrowMode.allCases) { am in
+                        Button {
+                            store.shapeArrowMode = am
+                        } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: am.sfSymbol)
+                                    .font(.system(size: 16, weight: .semibold))
+                                Text(am.labelJa)
+                                    .font(.system(size: 10, weight: .medium))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(store.shapeArrowMode == am ? Color.accentColor.opacity(0.16) : Color(.secondarySystemBackground))
+                            .foregroundStyle(store.shapeArrowMode == am ? Color.accentColor : .primary)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(store.shapeArrowMode == am ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Toggle("閉じた図形を半透明で塗りつぶす", isOn: Binding(
+                get: { store.preferences.autoFillClosedShapes },
+                set: { v in store.updatePreferences { $0.autoFillClosedShapes = v } }
+            ))
+            .font(.subheadline)
+
+            Divider()
+
+            Text("線の種類").font(.caption.bold()).foregroundStyle(.secondary)
+            Picker("", selection: $store.penSettings.lineStyle) {
+                ForEach(StrokeLineStyle.allCases) { ls in Text(ls.labelJa).tag(ls) }
+            }
+            .pickerStyle(.segmented)
+
+            Text("太さ: \(String(format: "%.1f", store.penSettings.widthPt)) pt").font(.caption.bold())
+            Slider(value: $store.penSettings.widthPt, in: 0.5...12.0, step: 0.5)
+        }
+        .padding()
+        .frame(width: 300)
     }
 
     // MARK: - Tool Bar (Pen, Highlighter, Eraser, Lasso, Text, Tape, Laser, Hand + Ruler, Image, Eyedropper, Sticker, ZoomBox)

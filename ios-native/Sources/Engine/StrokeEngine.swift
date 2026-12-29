@@ -425,6 +425,156 @@ enum ShapeRecognizer {
         }
         return out
     }
+
+    // MARK: - Dedicated Shape Tool Helpers (Line/Curve/Arrow, Rectangle, Ellipse)
+
+    static func buildRectPoints(from a: CGPoint, to b: CGPoint, pressure: Double = 0.65) -> [StrokePoint] {
+        let minX = min(a.x, b.x), maxX = max(a.x, b.x)
+        let minY = min(a.y, b.y), maxY = max(a.y, b.y)
+        let corners = [
+            CGPoint(x: minX, y: minY),
+            CGPoint(x: maxX, y: minY),
+            CGPoint(x: maxX, y: maxY),
+            CGPoint(x: minX, y: maxY),
+            CGPoint(x: minX, y: minY)
+        ]
+        var pts: [StrokePoint] = []
+        for i in 0..<4 {
+            let p0 = corners[i], p1 = corners[i + 1]
+            let steps = 10
+            for s in 0...steps {
+                if i > 0 && s == 0 { continue }
+                let t = Double(s) / Double(steps)
+                pts.append(StrokePoint(
+                    x: Double(p0.x) + (Double(p1.x) - Double(p0.x)) * t,
+                    y: Double(p0.y) + (Double(p1.y) - Double(p0.y)) * t,
+                    pressure: pressure
+                ))
+            }
+        }
+        return pts
+    }
+
+    static func buildEllipsePoints(from a: CGPoint, to b: CGPoint, pressure: Double = 0.65) -> [StrokePoint] {
+        let cx = Double(a.x + b.x) * 0.5
+        let cy = Double(a.y + b.y) * 0.5
+        let rx = max(2.0, abs(Double(b.x - a.x)) * 0.5)
+        let ry = max(2.0, abs(Double(b.y - a.y)) * 0.5)
+        let steps = 64
+        var pts: [StrokePoint] = []
+        pts.reserveCapacity(steps + 1)
+        for i in 0...steps {
+            let ang = Double(i) / Double(steps) * Double.pi * 2.0
+            pts.append(StrokePoint(x: cx + cos(ang) * rx, y: cy + sin(ang) * ry, pressure: pressure))
+        }
+        return pts
+    }
+
+    private static func arrowWingPoints(tip: CGPoint, from: CGPoint, wingLen: Double) -> [StrokePoint] {
+        let dx = Double(tip.x - from.x)
+        let dy = Double(tip.y - from.y)
+        let len = max(1e-5, hypot(dx, dy))
+        let ux = dx / len, uy = dy / len
+        let angle = 28.0 * Double.pi / 180.0
+        let c = cos(angle), s = sin(angle)
+        // Rotate (-ux, -uy) by ±angle
+        let lx = (-ux * c - (-uy) * s) * wingLen + Double(tip.x)
+        let ly = (-ux * s + (-uy) * c) * wingLen + Double(tip.y)
+        let rx = (-ux * c + (-uy) * s) * wingLen + Double(tip.x)
+        let ry = (ux * s + (-uy) * c) * wingLen + Double(tip.y)
+        return [
+            StrokePoint(x: lx, y: ly, pressure: 0.65),
+            StrokePoint(x: Double(tip.x), y: Double(tip.y), pressure: 0.65),
+            StrokePoint(x: rx, y: ry, pressure: 0.65),
+            StrokePoint(x: Double(tip.x), y: Double(tip.y), pressure: 0.65)
+        ]
+    }
+
+    /// Instantly converts a stroke drawn with the Shape Tool on pen-up (no long-press needed!)
+    static func finalizeShapeToolStroke(
+        _ stroke: Stroke,
+        mode: ShapeToolMode,
+        arrowMode: ShapeArrowMode,
+        existingStrokes: [Stroke],
+        autoFill: Bool
+    ) -> Stroke {
+        var out = stroke
+        out.isShape = true
+        guard stroke.points.count >= 2 else { return out }
+        let start = CGPoint(x: stroke.points.first!.x, y: stroke.points.first!.y)
+        let end = CGPoint(x: stroke.points.last!.x, y: stroke.points.last!.y)
+
+        switch mode {
+        case .RECTANGLE:
+            out.points = buildRectPoints(from: start, to: end)
+            if autoFill { out.fillColorArgb = stroke.colorArgb }
+            return out
+
+        case .ELLIPSE:
+            out.points = buildEllipsePoints(from: start, to: end)
+            if autoFill { out.fillColorArgb = stroke.colorArgb }
+            return out
+
+        case .LINE_CURVE_ARROW:
+            if arrowMode == .NONE, let snapped = recognize(points: stroke.points, existingStrokes: existingStrokes) {
+                out.points = snapped.points
+                out.isStraightLine = (snapped.kind == .line)
+                if snapped.isClosed && autoFill {
+                    out.fillColorArgb = stroke.colorArgb
+                }
+                return out
+            }
+            // Straight line vs smooth quadratic curve
+            let chord = max(1.0, hypot(Double(end.x - start.x), Double(end.y - start.y)))
+            var maxDev = 0.0
+            var furthest = stroke.points[stroke.points.count / 2]
+            for pt in stroke.points {
+                let d = pointToSegDist(px: pt.x, py: pt.y, ax: Double(start.x), ay: Double(start.y), bx: Double(end.x), by: Double(end.y))
+                if d > maxDev { maxDev = d; furthest = pt }
+            }
+            var body: [StrokePoint] = []
+            if maxDev / chord < 0.14 {
+                // Crisp straight line
+                let steps = 20
+                for i in 0...steps {
+                    let t = Double(i) / Double(steps)
+                    body.append(StrokePoint(
+                        x: Double(start.x) + (Double(end.x) - Double(start.x)) * t,
+                        y: Double(start.y) + (Double(end.y) - Double(start.y)) * t,
+                        pressure: 0.65
+                    ))
+                }
+                out.isStraightLine = (arrowMode == .NONE)
+            } else {
+                // Smooth quadratic Bézier curve through furthest midpoint
+                let ctrlX = 2.0 * furthest.x - 0.5 * (Double(start.x) + Double(end.x))
+                let ctrlY = 2.0 * furthest.y - 0.5 * (Double(start.y) + Double(end.y))
+                let steps = 32
+                for i in 0...steps {
+                    let t = Double(i) / Double(steps)
+                    let omt = 1.0 - t
+                    let x = omt * omt * Double(start.x) + 2.0 * omt * t * ctrlX + t * t * Double(end.x)
+                    let y = omt * omt * Double(start.y) + 2.0 * omt * t * ctrlY + t * t * Double(end.y)
+                    body.append(StrokePoint(x: x, y: y, pressure: 0.65))
+                }
+            }
+            let wingLen = max(11.0, min(26.0, stroke.baseWidth * 4.2))
+            var finalPts: [StrokePoint] = []
+            if arrowMode == .BOTH && body.count >= 4 {
+                let sTip = CGPoint(x: body[0].x, y: body[0].y)
+                let sFrom = CGPoint(x: body[min(3, body.count - 1)].x, y: body[min(3, body.count - 1)].y)
+                finalPts.append(contentsOf: arrowWingPoints(tip: sTip, from: sFrom, wingLen: wingLen))
+            }
+            finalPts.append(contentsOf: body)
+            if (arrowMode == .END || arrowMode == .BOTH) && body.count >= 4 {
+                let eTip = CGPoint(x: body[body.count - 1].x, y: body[body.count - 1].y)
+                let eFrom = CGPoint(x: body[max(0, body.count - 4)].x, y: body[max(0, body.count - 4)].y)
+                finalPts.append(contentsOf: arrowWingPoints(tip: eTip, from: eFrom, wingLen: wingLen))
+            }
+            out.points = finalPts
+            return out
+        }
+    }
 }
 
 // MARK: - Eraser & Scratch-to-Erase Engine
@@ -477,26 +627,55 @@ enum EraserEngine {
         return result
     }
 
-    /// Detects a rapid back-and-forth scribble gesture ("スクラッチ消し")
+    /// Detects a deliberate rapid back-and-forth scribble gesture ("スクラッチ消し")
+    /// Strict heuristic (>=5 sharp 135°+ reversals & high path-to-diagonal density) to avoid false triggers during normal writing.
     static func isScratchGesture(points: [StrokePoint]) -> Bool {
-        guard points.count >= 16 else { return false }
-        var reversals = 0
-        var prevDx = 0.0
-        var totalLen = 0.0
-        var minX = points[0].x, maxX = points[0].x, minY = points[0].y, maxY = points[0].y
+        guard points.count >= 22 else { return false }
+        var verts: [StrokePoint] = [points[0]]
         for i in 1..<points.count {
-            let dx = points[i].x - points[i - 1].x
-            let dy = points[i].y - points[i - 1].y
-            totalLen += hypot(dx, dy)
-            minX = min(minX, points[i].x); maxX = max(maxX, points[i].x)
-            minY = min(minY, points[i].y); maxY = max(maxY, points[i].y)
-            if abs(dx) > 1.5 {
-                if prevDx != 0 && (dx * prevDx < 0) { reversals += 1 }
-                prevDx = dx
+            let prev = verts[verts.count - 1]
+            let cur = points[i]
+            if hypot(cur.x - prev.x, cur.y - prev.y) >= 5.0 {
+                verts.append(cur)
             }
         }
-        let diag = max(1, hypot(maxX - minX, maxY - minY))
-        return reversals >= 4 && totalLen / diag > 3.2 && diag < 180
+        guard verts.count >= 8 else { return false }
+
+        var minX = verts[0].x, maxX = verts[0].x, minY = verts[0].y, maxY = verts[0].y
+        var totalLen = 0.0
+        for i in 1..<verts.count {
+            let p = verts[i]
+            minX = min(minX, p.x); maxX = max(maxX, p.x)
+            minY = min(minY, p.y); maxY = max(maxY, p.y)
+            totalLen += hypot(p.x - verts[i - 1].x, p.y - verts[i - 1].y)
+        }
+        let diag = hypot(maxX - minX, maxY - minY)
+        guard diag >= 16.0, diag <= 190.0, totalLen >= 95.0, totalLen / diag >= 3.8 else { return false }
+
+        var reversals = 0
+        var prevUx = 0.0, prevUy = 0.0
+        var hasPrev = false
+        for i in 1..<verts.count {
+            let dx = verts[i].x - verts[i - 1].x
+            let dy = verts[i].y - verts[i - 1].y
+            let segLen = hypot(dx, dy)
+            if segLen < 6.5 { continue }
+            let ux = dx / segLen
+            let uy = dy / segLen
+            if hasPrev {
+                let dot = prevUx * ux + prevUy * uy
+                if dot < -0.70 {
+                    reversals += 1
+                    prevUx = ux
+                    prevUy = uy
+                }
+            } else {
+                prevUx = ux
+                prevUy = uy
+                hasPrev = true
+            }
+        }
+        return reversals >= 5
     }
 }
 

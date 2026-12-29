@@ -973,7 +973,7 @@ button, input, select, textarea {
   background: var(--surface);
   border-right: 1px solid var(--border);
   box-shadow: var(--shadow);
-  z-index: 30;
+  z-index: 65;
   display: flex;
   flex-direction: column;
 }

@@ -4,7 +4,20 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Switch
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.CropSquare
+import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.HorizontalRule
+import androidx.compose.material.icons.filled.NorthEast
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
@@ -300,6 +313,13 @@ fun EditorScreen(
     var presentationMirrorMode by remember { mutableStateOf(PresentationMirrorMode.PRESENTER_PAGE) }
     var showPresentationMirrorDialog by remember { mutableStateOf(false) }
     val hideEditorChrome = isPresentationMode && presentationMirrorMode != PresentationMirrorMode.FULL_SCREEN
+    var shapeToolMode by remember { mutableStateOf(com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW) }
+    var shapeArrowMode by remember { mutableStateOf(com.usefulnote.app.model.ShapeArrowMode.NONE) }
+    var showShapeSettingsPopup by remember { mutableStateOf(false) }
+    var shapeBarOffsetX by remember { mutableFloatStateOf(0f) }
+    var shapeBarOffsetY by remember { mutableFloatStateOf(0f) }
+    var undoBarOffsetX by remember { mutableFloatStateOf(0f) }
+    var undoBarOffsetY by remember { mutableFloatStateOf(0f) }
     var isReadOnlyMode by remember { mutableStateOf(false) }
     var isEyedropperMode by remember { mutableStateOf(false) }
     var showBookmarkDialog by remember { mutableStateOf(false) }
@@ -610,6 +630,21 @@ fun EditorScreen(
                                 )
                             }
                         }
+                    }
+                    ActiveTool.SHAPE -> {
+                        ToolChipButton(
+                            icon = Icons.Default.Category,
+                            label = "図形",
+                            selected = state.activeTool == ActiveTool.SHAPE,
+                            accentDotColor = state.penSettings.colorArgb,
+                            onClick = {
+                                if (state.activeTool == ActiveTool.SHAPE) {
+                                    showShapeSettingsPopup = true
+                                } else {
+                                    onSetActiveTool(ActiveTool.SHAPE)
+                                }
+                            }
+                        )
                     }
                     ActiveTool.ERASER -> {
                         ToolChipButton(
@@ -1084,21 +1119,6 @@ fun EditorScreen(
                             }
                         }
 
-                        IconButton(
-                            onClick = onUndo,
-                            enabled = state.canUndo,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "1つ戻る", modifier = Modifier.size(20.dp))
-                        }
-                        IconButton(
-                            onClick = onRedo,
-                            enabled = state.canRedo,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "1つ進む", modifier = Modifier.size(20.dp))
-                        }
-
                         // Page Switcher (tapping the number opens Page Manager!)
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -1247,6 +1267,8 @@ fun EditorScreen(
                             view.pdfBackground = state.currentPdfBitmap
                             view.imageProvider = imageProvider
                             view.activeTool = if (isPresentationMode) ActiveTool.LASER else state.activeTool
+view.shapeToolMode = shapeToolMode
+view.shapeArrowMode = shapeArrowMode
                             view.lassoMode = state.lassoMode
                             view.penSettings = state.penSettings
                             view.highlighterSettings = state.highlighterSettings
@@ -1337,6 +1359,8 @@ fun EditorScreen(
                                     view.pdfBackground = state.secondaryPdfBitmap
                                     view.imageProvider = imageProvider
                                     view.activeTool = if (isPresentationMode) ActiveTool.LASER else state.activeTool
+view.shapeToolMode = shapeToolMode
+view.shapeArrowMode = shapeArrowMode
                                     view.penSettings = state.penSettings
                                     view.highlighterSettings = state.highlighterSettings
                                     view.eraserMode = state.eraserMode
@@ -1414,7 +1438,7 @@ fun EditorScreen(
                     visible = showPageSidebar && !isFullscreen,
                     enter = androidx.compose.animation.slideInHorizontally { -it },
                     exit = androidx.compose.animation.slideOutHorizontally { -it },
-                    modifier = Modifier.align(Alignment.CenterStart)
+                    modifier = Modifier.align(Alignment.CenterStart).zIndex(60f)
                 ) {
                     PageSidebar(
                         notebook = notebook,
@@ -1679,6 +1703,234 @@ fun EditorScreen(
                         onAddPaletteColor = onAddPaletteColor,
                         onRemovePaletteColor = onRemovePaletteColor
                     )
+                }
+
+                // Movable Floating Undo / Redo Bar (placed below toolbar, draggable)
+                if (!isReadOnlyMode && !hideEditorChrome) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 10.dp, end = 10.dp)
+                            .offset { IntOffset(undoBarOffsetX.roundToInt(), undoBarOffsetY.roundToInt()) }
+                            .pointerInput(Unit) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    undoBarOffsetX += dragAmount.x
+                                    undoBarOffsetY += dragAmount.y
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.DragIndicator,
+                                contentDescription = "移動",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            IconButton(
+                                onClick = onUndo,
+                                enabled = state.canUndo,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "1つ戻る", modifier = Modifier.size(19.dp))
+                            }
+                            IconButton(
+                                onClick = onRedo,
+                                enabled = state.canRedo,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "1つ進む", modifier = Modifier.size(19.dp))
+                            }
+                        }
+                    }
+                }
+
+                // Movable Floating Shape Tool Bar (Line/Curve/Arrow, Rectangle, Circle + re-tap settings)
+                if (!isReadOnlyMode && !isPresentationMode && state.activeTool == ActiveTool.SHAPE) {
+                    val arrowIcon = when (shapeArrowMode) {
+                        com.usefulnote.app.model.ShapeArrowMode.NONE -> Icons.Default.HorizontalRule
+                        com.usefulnote.app.model.ShapeArrowMode.END -> Icons.Default.NorthEast
+                        com.usefulnote.app.model.ShapeArrowMode.BOTH -> Icons.Default.OpenInFull
+                    }
+                    val quickShapeColors = listOf(
+                        0xFF1A1C20.toInt(), 0xFF1D4ED8.toInt(), 0xFFDC2626.toInt(), 0xFF15803D.toInt(), 0xFFD97706.toInt()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 10.dp)
+                            .offset { IntOffset(shapeBarOffsetX.roundToInt(), shapeBarOffsetY.roundToInt()) }
+                            .pointerInput(Unit) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    shapeBarOffsetX += dragAmount.x
+                                    shapeBarOffsetY += dragAmount.y
+                                }
+                            }
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                            shadowElevation = 8.dp,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.DragIndicator,
+                                    contentDescription = "移動",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                // 1. Line / Curve / Arrow (icon reflects arrow setting)
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW)
+                                        MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    modifier = Modifier.clickable {
+                                        if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW) {
+                                            showShapeSettingsPopup = true
+                                        } else {
+                                            shapeToolMode = com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        arrowIcon,
+                                        contentDescription = "直線・曲線・矢印",
+                                        tint = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW)
+                                            MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(7.dp).size(19.dp)
+                                    )
+                                }
+                                // 2. Rectangle
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.RECTANGLE)
+                                        MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    modifier = Modifier.clickable {
+                                        if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.RECTANGLE) {
+                                            showShapeSettingsPopup = true
+                                        } else {
+                                            shapeToolMode = com.usefulnote.app.model.ShapeToolMode.RECTANGLE
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Default.CropSquare,
+                                        contentDescription = "四角",
+                                        tint = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.RECTANGLE)
+                                            MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(7.dp).size(19.dp)
+                                    )
+                                }
+                                // 3. Circle / Ellipse
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.ELLIPSE)
+                                        MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    modifier = Modifier.clickable {
+                                        if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.ELLIPSE) {
+                                            showShapeSettingsPopup = true
+                                        } else {
+                                            shapeToolMode = com.usefulnote.app.model.ShapeToolMode.ELLIPSE
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = "円",
+                                        tint = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.ELLIPSE)
+                                            MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(7.dp).size(19.dp)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .height(20.dp)
+                                        .background(MaterialTheme.colorScheme.outlineVariant)
+                                )
+                                quickShapeColors.forEach { argb ->
+                                    val sel = state.penSettings.colorArgb == argb
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(argb))
+                                            .border(
+                                                width = if (sel) 2.5.dp else 1.dp,
+                                                color = if (sel) MaterialTheme.colorScheme.primary else Color.Gray.copy(alpha = 0.35f),
+                                                shape = CircleShape
+                                            )
+                                            .clickable { onSelectColor(argb) }
+                                    )
+                                }
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = showShapeSettingsPopup,
+                            onDismissRequest = { showShapeSettingsPopup = false }
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .width(260.dp)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("図形ツール設定", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW) {
+                                    Text("矢印", style = MaterialTheme.typography.labelMedium)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        com.usefulnote.app.model.ShapeArrowMode.entries.forEach { am ->
+                                            val ic = when (am) {
+                                                com.usefulnote.app.model.ShapeArrowMode.NONE -> Icons.Default.HorizontalRule
+                                                com.usefulnote.app.model.ShapeArrowMode.END -> Icons.Default.NorthEast
+                                                com.usefulnote.app.model.ShapeArrowMode.BOTH -> Icons.Default.OpenInFull
+                                            }
+                                            FilterChip(
+                                                selected = shapeArrowMode == am,
+                                                onClick = { shapeArrowMode = am },
+                                                label = { Text(am.labelJa, style = MaterialTheme.typography.labelSmall) },
+                                                leadingIcon = { Icon(ic, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("閉じた図形を半透明塗りつぶし", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    Switch(
+                                        checked = state.preferences.autoFillClosedShapes,
+                                        onCheckedChange = onToggleAutoFillClosedShapes
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    com.usefulnote.app.model.StrokeLineStyle.entries.forEach { ls ->
+                                        FilterChip(
+                                            selected = state.penSettings.lineStyle == ls,
+                                            onClick = { onSelectLineStyle(ls) },
+                                            label = { Text(ls.labelJa) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Movable Floating Text Formatting Bar (shown in Text tool, inline editing, or when a TextBox is selected)

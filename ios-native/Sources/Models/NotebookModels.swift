@@ -195,18 +195,62 @@ enum StrokeLineStyle: String, Codable, CaseIterable, Identifiable {
 }
 
 enum ActiveTool: String, Codable, CaseIterable, Identifiable {
-    case PEN, HIGHLIGHTER, ERASER, LASSO, TEXT, TAPE, LASER, HAND
+    case PEN, HIGHLIGHTER, SHAPE, ERASER, LASSO, TEXT, TAPE, LASER, HAND
     var id: String { rawValue }
     var sfSymbol: String {
         switch self {
         case .PEN: return "pencil.tip"
         case .HIGHLIGHTER: return "highlighter"
+        case .SHAPE: return "square.on.circle"
         case .ERASER: return "eraser"
         case .LASSO: return "lasso"
         case .TEXT: return "textformat"
         case .TAPE: return "eye.slash"
         case .LASER: return "laser.burst"
         case .HAND: return "hand.raised"
+        }
+    }
+}
+
+enum ShapeToolMode: String, Codable, CaseIterable, Identifiable {
+    case LINE_CURVE_ARROW, RECTANGLE, ELLIPSE
+    var id: String { rawValue }
+    var labelJa: String {
+        switch self {
+        case .LINE_CURVE_ARROW: return "直線・曲線・矢印"
+        case .RECTANGLE: return "四角"
+        case .ELLIPSE: return "円"
+        }
+    }
+}
+
+enum ShapeArrowMode: String, Codable, CaseIterable, Identifiable {
+    case NONE, END, BOTH
+    var id: String { rawValue }
+    var labelJa: String {
+        switch self {
+        case .NONE: return "矢印なし"
+        case .END: return "終端のみ矢印"
+        case .BOTH: return "両端に矢印"
+        }
+    }
+    var sfSymbol: String {
+        switch self {
+        case .NONE: return "line.diagonal"
+        case .END: return "arrow.up.right"
+        case .BOTH: return "arrow.up.right.and.arrow.down.left"
+        }
+    }
+}
+
+enum HomeItemSize: String, Codable, CaseIterable, Identifiable {
+    case SMALL, MEDIUM, LARGE
+    var id: String { rawValue }
+    var labelJa: String {
+        switch self {
+        case .SMALL: return "小"
+        case .MEDIUM: return "中"
+        case .LARGE: return "大"
         }
     }
 }
@@ -849,8 +893,10 @@ struct AppPreferences: Codable, Equatable {
     var penStabilizations: [String: StabilizationConfig] = [:]
     var holdToSnapEnabled: Bool = true
     var holdToSnapDelayMs: Int64 = 450
+    var scratchToEraseEnabled: Bool = true
     var autoFillClosedShapes: Bool = false
     var lassoRequireFullEnclosure: Bool = false
+    var homeItemSize: HomeItemSize = .MEDIUM
     var writingGuideStyle: WritingGuideStyle = .NONE
     var stylusDoubleTapAction: StylusButtonAction = .TOGGLE_ERASER
     var darkMode: Bool = false
@@ -885,8 +931,10 @@ struct AppPreferences: Codable, Equatable {
         penStabilizations = try c.decodeIfPresent([String: StabilizationConfig].self, forKey: .penStabilizations) ?? [:]
         holdToSnapEnabled = try c.decodeIfPresent(Bool.self, forKey: .holdToSnapEnabled) ?? true
         holdToSnapDelayMs = try c.decodeIfPresent(Int64.self, forKey: .holdToSnapDelayMs) ?? 450
+        scratchToEraseEnabled = try c.decodeIfPresent(Bool.self, forKey: .scratchToEraseEnabled) ?? true
         autoFillClosedShapes = try c.decodeIfPresent(Bool.self, forKey: .autoFillClosedShapes) ?? false
         lassoRequireFullEnclosure = try c.decodeIfPresent(Bool.self, forKey: .lassoRequireFullEnclosure) ?? false
+        homeItemSize = try c.decodeIfPresent(HomeItemSize.self, forKey: .homeItemSize) ?? .MEDIUM
         writingGuideStyle = try c.decodeIfPresent(WritingGuideStyle.self, forKey: .writingGuideStyle) ?? .NONE
         stylusDoubleTapAction = try c.decodeIfPresent(StylusButtonAction.self, forKey: .stylusDoubleTapAction) ?? .TOGGLE_ERASER
         darkMode = try c.decodeIfPresent(Bool.self, forKey: .darkMode) ?? false

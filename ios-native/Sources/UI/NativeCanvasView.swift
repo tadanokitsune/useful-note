@@ -157,6 +157,8 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     private var isTwoFingerPanning: Bool = false
     private var sharpRedrawTimer: Timer?
     private var lastZoomPublishTime: CFTimeInterval = 0
+    private var isShapeToolStroke: Bool = false
+    private var shapeDragStartPt: CGPoint? = nil
 
     @objc private func handleEmptyLongPress(_ g: UILongPressGestureRecognizer) {
         guard g.state == .began, !readOnlyOverride, let store = store, let page = activePage else { return }
@@ -785,6 +787,29 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             scheduleHoldToSnap()
             setNeedsDisplay()
 
+        case .SHAPE:
+            isShapeToolStroke = true
+            shapeDragStartPt = pt
+            let width = store.penSettings.widthPt
+            let colorArgb = store.penSettings.colorArgb
+            let lineStyle = store.penSettings.lineStyle
+            if store.shapeToolMode == .LINE_CURVE_ARROW {
+                let stab = StrokeStabilizer(config: .preset(.MEDIUM), penType: .BALLPOINT, baseWidth: width, isPrecisionPointer: isPencil)
+                let ts = Int64(Date().timeIntervalSince1970 * 1000)
+                let pts = stab.addPoint(x: Double(pt.x), y: Double(pt.y), pressure: 0.65, timestampMs: ts)
+                stabilizer = stab
+                activeStroke = Stroke(penType: .BALLPOINT, colorArgb: colorArgb, baseWidth: width, alpha: 1.0, points: pts, isShape: true, lineStyle: lineStyle)
+            } else {
+                stabilizer = nil
+                let fill: Int32? = store.preferences.autoFillClosedShapes ? colorArgb : nil
+                let pts = store.shapeToolMode == .RECTANGLE
+                    ? ShapeRecognizer.buildRectPoints(from: pt, to: pt)
+                    : ShapeRecognizer.buildEllipsePoints(from: pt, to: pt)
+                activeStroke = Stroke(penType: .BALLPOINT, colorArgb: colorArgb, baseWidth: width, alpha: 1.0, points: pts, isShape: true, lineStyle: lineStyle, fillColorArgb: fill)
+            }
+            lastRawPt = pt
+            setNeedsDisplay()
+
         case .ERASER:
             isErasing = true
             didEraseAnything = false
@@ -966,6 +991,18 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                     p.strokes[i].points = newPts
                 }
             }
+            setNeedsDisplay()
+            return
+        }
+
+        // Live Rectangle / Ellipse preview when dragging with Shape Tool
+        if isShapeToolStroke, let start = shapeDragStartPt, var st = activeStroke,
+           (store.shapeToolMode == .RECTANGLE || store.shapeToolMode == .ELLIPSE) {
+            st.points = store.shapeToolMode == .RECTANGLE
+                ? ShapeRecognizer.buildRectPoints(from: start, to: pt)
+                : ShapeRecognizer.buildEllipsePoints(from: start, to: pt)
+            st.fillColorArgb = store.preferences.autoFillClosedShapes ? st.colorArgb : nil
+            activeStroke = st
             setNeedsDisplay()
             return
         }
@@ -1165,6 +1202,32 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             return
         }
 
+        if isShapeToolStroke, var st = activeStroke {
+            if let stab = stabilizer {
+                let finalPts = stab.finish()
+                if !finalPts.isEmpty { st.points = finalPts }
+            }
+            let finalized = ShapeRecognizer.finalizeShapeToolStroke(
+                st,
+                mode: store.shapeToolMode,
+                arrowMode: store.shapeArrowMode,
+                existingStrokes: activePage?.strokes ?? [],
+                autoFill: store.preferences.autoFillClosedShapes
+            )
+            isShapeToolStroke = false
+            shapeDragStartPt = nil
+            stabilizer = nil
+            activeStroke = nil
+            activeTouch = nil
+            if finalized.points.count >= 2 && (finalized.bounds.width >= 3 || finalized.bounds.height >= 3) {
+                store.mutateCurrentPage(pushUndo: true) { p in
+                    p.strokes.append(finalized)
+                }
+            }
+            setNeedsDisplay()
+            return
+        }
+
         if let stab = stabilizer, var st = activeStroke {
             let finalPts = stab.finish()
             if !st.isShape && !st.isStraightLine && snappedShape == nil {
@@ -1206,18 +1269,27 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                 return
             }
 
-            // Scratch-to-erase detection!
-            if st.penType != .HIGHLIGHTER && !st.isShape && !st.isStraightLine && EraserEngine.isScratchGesture(points: st.points) {
+            // Scratch-to-erase detection (only when enabled in settings and overlapping existing strokes)
+            if store.preferences.scratchToEraseEnabled &&
+               st.penType != .HIGHLIGHTER && !st.isShape && !st.isStraightLine &&
+               EraserEngine.isScratchGesture(points: st.points),
+               let page = activePage {
                 let b = st.bounds
-                store.mutateCurrentPage(pushUndo: true) { p in
-                    p.strokes.removeAll { other in
-                        let ob = other.bounds
-                        return !(ob.right < b.left || ob.left > b.right || ob.bottom < b.top || ob.top > b.bottom)
+                let hitIds = Set(page.strokes.filter { other in
+                    let ob = other.bounds
+                    if ob.right < b.left || ob.left > b.right || ob.bottom < b.top || ob.top > b.bottom { return false }
+                    return other.points.contains { pt in
+                        pt.x >= b.left - 3 && pt.x <= b.right + 3 && pt.y >= b.top - 3 && pt.y <= b.bottom + 3
                     }
+                }.map(\.id))
+                if !hitIds.isEmpty {
+                    store.mutateCurrentPage(pushUndo: true) { p in
+                        p.strokes.removeAll { hitIds.contains($0.id) }
+                    }
+                    store.showBanner("スクラッチ消しで\(hitIds.count)本の線を消去しました")
+                    setNeedsDisplay()
+                    return
                 }
-                store.showBanner("スクラッチ消しで消去しました")
-                setNeedsDisplay()
-                return
             }
 
             store.mutateCurrentPage(pushUndo: true) { p in
@@ -1714,51 +1786,58 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                     hiddenTextBoxId: isCur ? store.editingTextBox?.id : nil
                 )
             } else {
-                let contentKey = pageContentKey(nbId: nb.id, nbUpdatedAt: nb.updatedAt, page: p, isCur: isCur, store: store)
                 let maxPageDim = max(1.0, max(CGFloat(p.widthPt), CGFloat(p.heightPt)))
                 let targetRenderScale = min(max(0.5, viewScale * screenScale), 2400.0 / maxPageDim)
+                ctx.interpolationQuality = isActivelyGesturingViewport ? .low : .high
 
                 let tileImage: UIImage
-                if var entry = pageTileCache[p.id],
-                   entry.contentKey == contentKey,
-                   (isPinchingViewport || abs(entry.renderScale - targetRenderScale) / max(0.1, entry.renderScale) <= 0.18) {
-                    entry.lastUsed = nowTs
-                    pageTileCache[p.id] = entry
-                    tileImage = entry.image
+                if (activeStroke != nil || isActivelyGesturingViewport), var fastEntry = pageTileCache[p.id] {
+                    fastEntry.lastUsed = nowTs
+                    pageTileCache[p.id] = fastEntry
+                    tileImage = fastEntry.image
                 } else {
-                    let fmt = UIGraphicsImageRendererFormat()
-                    fmt.scale = targetRenderScale
-                    fmt.opaque = true
-                    let renderer = UIGraphicsImageRenderer(size: pRect.size, format: fmt)
-                    let rendered = renderer.image { rCtx in
-                        let bctx = rCtx.cgContext
-                        bctx.setFillColor(UIColor.white.cgColor)
-                        bctx.fill(pRect)
-                        let pdfPage = store.repository.loadPdfPage(notebookId: nb.id, page: p)
-                        PageRenderer.drawPage(
-                            in: bctx,
-                            page: p,
-                            pdfPage: pdfPage,
-                            imageProvider: { store.repository.loadImage(notebookId: nb.id, fileName: $0) },
-                            includePaperBackground: true,
-                            includeMaskTapes: true,
-                            activeStroke: nil,
-                            selection: (isCur && !readOnlyOverride) ? store.selection : nil,
-                            hiddenTextBoxId: isCur ? store.editingTextBox?.id : nil
-                        )
-                    }
-                    pageTileCache[p.id] = PageTileEntry(
-                        image: rendered,
-                        contentKey: contentKey,
-                        renderScale: targetRenderScale,
-                        lastUsed: nowTs
-                    )
-                    if pageTileCache.count > 4 {
-                        if let oldestKey = pageTileCache.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key {
-                            pageTileCache.removeValue(forKey: oldestKey)
+                    let contentKey = pageContentKey(nbId: nb.id, nbUpdatedAt: nb.updatedAt, page: p, isCur: isCur, store: store)
+                    if var entry = pageTileCache[p.id],
+                       entry.contentKey == contentKey,
+                       (isPinchingViewport || abs(entry.renderScale - targetRenderScale) / max(0.1, entry.renderScale) <= 0.18) {
+                        entry.lastUsed = nowTs
+                        pageTileCache[p.id] = entry
+                        tileImage = entry.image
+                    } else {
+                        let fmt = UIGraphicsImageRendererFormat()
+                        fmt.scale = targetRenderScale
+                        fmt.opaque = true
+                        let renderer = UIGraphicsImageRenderer(size: pRect.size, format: fmt)
+                        let rendered = renderer.image { rCtx in
+                            let bctx = rCtx.cgContext
+                            bctx.setFillColor(UIColor.white.cgColor)
+                            bctx.fill(pRect)
+                            let pdfPage = store.repository.loadPdfPage(notebookId: nb.id, page: p)
+                            PageRenderer.drawPage(
+                                in: bctx,
+                                page: p,
+                                pdfPage: pdfPage,
+                                imageProvider: { store.repository.loadImage(notebookId: nb.id, fileName: $0) },
+                                includePaperBackground: true,
+                                includeMaskTapes: true,
+                                activeStroke: nil,
+                                selection: (isCur && !readOnlyOverride) ? store.selection : nil,
+                                hiddenTextBoxId: isCur ? store.editingTextBox?.id : nil
+                            )
                         }
+                        pageTileCache[p.id] = PageTileEntry(
+                            image: rendered,
+                            contentKey: contentKey,
+                            renderScale: targetRenderScale,
+                            lastUsed: nowTs
+                        )
+                        if pageTileCache.count > 4 {
+                            if let oldestKey = pageTileCache.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key {
+                                pageTileCache.removeValue(forKey: oldestKey)
+                            }
+                        }
+                        tileImage = rendered
                     }
-                    tileImage = rendered
                 }
 
                 tileImage.draw(in: pRect)

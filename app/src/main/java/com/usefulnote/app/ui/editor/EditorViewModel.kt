@@ -1058,6 +1058,16 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         updatePreferences(prefs.copy(holdToSnapEnabled = enabled))
     }
 
+    fun setScratchToEraseEnabled(enabled: Boolean) {
+        val prefs = _uiState.value.preferences
+        updatePreferences(prefs.copy(scratchToEraseEnabled = enabled))
+    }
+
+    fun setHomeItemSize(size: com.usefulnote.app.model.HomeItemSize) {
+        val prefs = _uiState.value.preferences
+        updatePreferences(prefs.copy(homeItemSize = size))
+    }
+
     fun toggleDarkMode() {
         val prefs = _uiState.value.preferences
         updatePreferences(prefs.copy(darkMode = !prefs.darkMode))
@@ -1097,6 +1107,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
     fun addStroke(stroke: Stroke) {
         val curPage = _uiState.value.currentPage
         if (curPage != null &&
+            _uiState.value.preferences.scratchToEraseEnabled &&
             !stroke.isShapeSnapped &&
             stroke.penType != PenType.HIGHLIGHTER &&
             com.usefulnote.app.engine.ShapeRecognizer.isScratchOutGesture(stroke.points)
@@ -2422,6 +2433,31 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         val updated = prefs.copy(folderColors = prefs.folderColors + (name to colorArgb))
         _uiState.update { it.copy(preferences = updated) }
         viewModelScope.launch { repository.savePreferences(updated) }
+    }
+
+    fun renameFolder(oldName: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty() || trimmed == oldName) return
+        val prefs = _uiState.value.preferences
+        val newFolders = prefs.customFolders.map { if (it == oldName) trimmed else it }.let { list ->
+            if (trimmed in list) list.distinct() else list + trimmed
+        }
+        val newColors = prefs.folderColors.toMutableMap()
+        val oldCol = newColors.remove(oldName)
+        if (oldCol != null) newColors[trimmed] = oldCol
+        val updatedPrefs = prefs.copy(customFolders = newFolders, folderColors = newColors)
+        _uiState.update { it.copy(preferences = updatedPrefs) }
+        viewModelScope.launch {
+            repository.savePreferences(updatedPrefs)
+            val all = repository.listNotebooks()
+            for (nb in all) {
+                if (nb.folderName == oldName) {
+                    repository.saveNotebook(nb.copy(folderName = trimmed, updatedAt = System.currentTimeMillis()))
+                }
+            }
+            refreshNotebooks()
+        }
+        showBanner("フォルダ名を「$trimmed」に変更しました")
     }
 
     // ---- Global Settings & Tool Order ----

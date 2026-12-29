@@ -1002,19 +1002,19 @@ object ShapeRecognizer {
      * Japanese/English writing never false-triggers.
      */
     fun isScratchOutGesture(points: List<StrokePoint>): Boolean {
-        if (points.size < 14) return false
+        if (points.size < 22) return false
 
-        // Subsample points with minimum spacing of 3.5pt to ignore finger micro-jitter
+        // Subsample points with minimum spacing of 5.0pt to ignore finger/stylus micro-jitter
         val verts = mutableListOf<StrokePoint>()
         verts.add(points.first())
         for (i in 1 until points.size) {
             val prev = verts.last()
             val cur = points[i]
-            if (hypot(cur.x - prev.x, cur.y - prev.y) >= 3.5f) {
+            if (hypot(cur.x - prev.x, cur.y - prev.y) >= 5.0f) {
                 verts.add(cur)
             }
         }
-        if (verts.size < 6) return false
+        if (verts.size < 8) return false
 
         var minX = Float.POSITIVE_INFINITY
         var minY = Float.POSITIVE_INFINITY
@@ -1034,10 +1034,10 @@ object ShapeRecognizer {
         }
 
         val diag = hypot(maxX - minX, maxY - minY)
-        if (diag < 12f || totalLen < 52f) return false
-        if (totalLen / diag < 2.5f) return false
+        if (diag < 16f || diag > 190f || totalLen < 95f) return false
+        if (totalLen / diag < 3.8f) return false
 
-        // Count sharp direction reversals (angle > ~122 degrees, cos < -0.53)
+        // Count sharp direction reversals (angle > ~135 degrees, cos < -0.70)
         var reversals = 0
         var prevUx = 0f
         var prevUy = 0f
@@ -1046,12 +1046,12 @@ object ShapeRecognizer {
             val dx = verts[i].x - verts[i - 1].x
             val dy = verts[i].y - verts[i - 1].y
             val segLen = hypot(dx, dy)
-            if (segLen < 4.5f) continue
+            if (segLen < 6.5f) continue
             val ux = dx / segLen
             val uy = dy / segLen
             if (hasPrevDir) {
                 val dot = prevUx * ux + prevUy * uy
-                if (dot < -0.53f) {
+                if (dot < -0.70f) {
                     reversals++
                     prevUx = ux
                     prevUy = uy
@@ -1062,7 +1062,7 @@ object ShapeRecognizer {
                 hasPrevDir = true
             }
         }
-        return reversals >= 3
+        return reversals >= 5
     }
 
     fun isClosedShape(kind: RecognizedShapeKind): Boolean = when (kind) {
@@ -1214,6 +1214,121 @@ object ShapeRecognizer {
                 updated to pts
             }
             else -> vertices to emptyList()
+        }
+    }
+
+    // ---- Dedicated Shape Tool Helpers (Line/Curve/Arrow, Rectangle, Ellipse) ----
+
+    fun buildDragRectPoints(x0: Float, y0: Float, x1: Float, y1: Float, baseWidth: Float): List<StrokePoint> {
+        val l = min(x0, x1)
+        val r = max(x0, x1).coerceAtLeast(l + 2f)
+        val t = min(y0, y1)
+        val b = max(y0, y1).coerceAtLeast(t + 2f)
+        return generateRectPoints(l, t, r, b, baseWidth)
+    }
+
+    fun buildDragEllipsePoints(x0: Float, y0: Float, x1: Float, y1: Float, baseWidth: Float): List<StrokePoint> {
+        val cx = (x0 + x1) * 0.5f
+        val cy = (y0 + y1) * 0.5f
+        val rx = (kotlin.math.abs(x1 - x0) * 0.5f).coerceAtLeast(2f)
+        val ry = (kotlin.math.abs(y1 - y0) * 0.5f).coerceAtLeast(2f)
+        return generateEllipsePoints(cx, cy, rx, ry, baseWidth)
+    }
+
+    private fun arrowWingPoints(tipX: Float, tipY: Float, fromX: Float, fromY: Float, wingLen: Float, width: Float): List<StrokePoint> {
+        val dx = tipX - fromX
+        val dy = tipY - fromY
+        val len = hypot(dx, dy).coerceAtLeast(1e-4f)
+        val ux = dx / len
+        val uy = dy / len
+        val ang = 28.0 * kotlin.math.PI / 180.0
+        val c = kotlin.math.cos(ang).toFloat()
+        val s = kotlin.math.sin(ang).toFloat()
+        val lx = (-ux * c - (-uy) * s) * wingLen + tipX
+        val ly = (-ux * s + (-uy) * c) * wingLen + tipY
+        val rx = (-ux * c + (-uy) * s) * wingLen + tipX
+        val ry = (ux * s + (-uy) * c) * wingLen + tipY
+        return listOf(
+            StrokePoint(x = lx, y = ly, pressure = 0.65f, width = width),
+            StrokePoint(x = tipX, y = tipY, pressure = 0.65f, width = width),
+            StrokePoint(x = rx, y = ry, pressure = 0.65f, width = width),
+            StrokePoint(x = tipX, y = tipY, pressure = 0.65f, width = width)
+        )
+    }
+
+    /**
+     * Instantly snaps a stroke drawn with ActiveTool.SHAPE on pen-up (no long-press required).
+     * Returns Pair(finalPoints, isClosedShape).
+     */
+    fun finalizeShapeToolPoints(
+        rawPoints: List<StrokePoint>,
+        mode: com.usefulnote.app.model.ShapeToolMode,
+        arrowMode: com.usefulnote.app.model.ShapeArrowMode,
+        baseWidth: Float
+    ): Pair<List<StrokePoint>, Boolean> {
+        if (rawPoints.size < 2) return rawPoints to false
+        val start = rawPoints.first()
+        val end = rawPoints.last()
+        return when (mode) {
+            com.usefulnote.app.model.ShapeToolMode.RECTANGLE ->
+                buildDragRectPoints(start.x, start.y, end.x, end.y, baseWidth) to true
+
+            com.usefulnote.app.model.ShapeToolMode.ELLIPSE ->
+                buildDragEllipsePoints(start.x, start.y, end.x, end.y, baseWidth) to true
+
+            com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW -> {
+                if (arrowMode == com.usefulnote.app.model.ShapeArrowMode.NONE) {
+                    val rec = recognize(rawPoints, baseWidth)
+                    if (rec != null) {
+                        return rec.points to isClosedShape(rec.kind)
+                    }
+                }
+                val chord = hypot(end.x - start.x, end.y - start.y).coerceAtLeast(1f)
+                var maxDev = 0f
+                var furthest = rawPoints[rawPoints.size / 2]
+                val dx = end.x - start.x
+                val dy = end.y - start.y
+                val lenSq = (dx * dx + dy * dy).coerceAtLeast(1e-4f)
+                for (pt in rawPoints) {
+                    val t = (((pt.x - start.x) * dx + (pt.y - start.y) * dy) / lenSq).coerceIn(0f, 1f)
+                    val d = hypot(pt.x - (start.x + t * dx), pt.y - (start.y + t * dy))
+                    if (d > maxDev) {
+                        maxDev = d
+                        furthest = pt
+                    }
+                }
+                val body = if (maxDev / chord < 0.14f) {
+                    generateLinePoints(start.x, start.y, end.x, end.y, baseWidth)
+                } else {
+                    val ctrlX = 2f * furthest.x - 0.5f * (start.x + end.x)
+                    val ctrlY = 2f * furthest.y - 0.5f * (start.y + end.y)
+                    val steps = 32
+                    (0..steps).map { i ->
+                        val t = i.toFloat() / steps
+                        val omt = 1f - t
+                        StrokePoint(
+                            x = omt * omt * start.x + 2f * omt * t * ctrlX + t * t * end.x,
+                            y = omt * omt * start.y + 2f * omt * t * ctrlY + t * t * end.y,
+                            pressure = 0.65f,
+                            width = baseWidth
+                        )
+                    }
+                }
+                val wingLen = (baseWidth * 4.2f).coerceIn(11f, 26f)
+                val finalPts = mutableListOf<StrokePoint>()
+                if (arrowMode == com.usefulnote.app.model.ShapeArrowMode.BOTH && body.size >= 4) {
+                    val sTip = body.first()
+                    val sFrom = body[3.coerceAtMost(body.lastIndex)]
+                    finalPts.addAll(arrowWingPoints(sTip.x, sTip.y, sFrom.x, sFrom.y, wingLen, baseWidth))
+                }
+                finalPts.addAll(body)
+                if ((arrowMode == com.usefulnote.app.model.ShapeArrowMode.END || arrowMode == com.usefulnote.app.model.ShapeArrowMode.BOTH) && body.size >= 4) {
+                    val eTip = body.last()
+                    val eFrom = body[(body.lastIndex - 3).coerceAtLeast(0)]
+                    finalPts.addAll(arrowWingPoints(eTip.x, eTip.y, eFrom.x, eFrom.y, wingLen, baseWidth))
+                }
+                finalPts to false
+            }
         }
     }
 }
