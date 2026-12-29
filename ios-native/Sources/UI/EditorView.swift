@@ -17,6 +17,8 @@ struct EditorView: View {
     @State private var showSettingsSheet = false
     @State private var showLassoPopover = false
     @State private var showTextPopover = false
+    @State private var textSelectedRange = NSRange(location: 0, length: 0)
+    @State private var textFormatRevision: Int = 0
     @State private var showPageTemplateSheet = false
     @State private var showClearPageConfirm = false
     @State private var showSaveStickerAlert = false
@@ -976,19 +978,118 @@ struct EditorView: View {
         .frame(width: 270)
     }
 
+    private func adjustTextSpans(oldText: String, newText: String, spans: [TextStyleSpan]) -> [TextStyleSpan] {
+        guard !spans.isEmpty else { return [] }
+        let oldNs = oldText as NSString
+        let newNs = newText as NSString
+        let oldLen = oldNs.length
+        let newLen = newNs.length
+        let delta = newLen - oldLen
+        var prefix = 0
+        let minLen = min(oldLen, newLen)
+        while prefix < minLen && oldNs.character(at: prefix) == newNs.character(at: prefix) {
+            prefix += 1
+        }
+        var oldEnd = oldLen
+        var newEnd = newLen
+        while oldEnd > prefix && newEnd > prefix && oldNs.character(at: oldEnd - 1) == newNs.character(at: newEnd - 1) {
+            oldEnd -= 1
+            newEnd -= 1
+        }
+        return spans.compactMap { sp in
+            var s = sp.start
+            var e = sp.end
+            if e <= prefix {
+                // completely before edit
+            } else if s >= oldEnd {
+                s += delta
+                e += delta
+            } else {
+                if s > prefix { s = min(newEnd, s) }
+                if e >= oldEnd { e += delta } else { e = min(newEnd, e) }
+            }
+            s = max(0, min(newLen, s))
+            e = max(0, min(newLen, e))
+            guard e > s else { return nil }
+            var copy = sp
+            copy.start = s
+            copy.end = e
+            return copy
+        }
+    }
+
     private func updateTextStyle(_ mutate: (inout TextStyleSettings) -> Void) {
+        let before = store.textSettings
         mutate(&store.textSettings)
+        let after = store.textSettings
+
+        let fontChanged = before.fontFamily != after.fontFamily
+        let sizeChanged = before.fontSizePt != after.fontSizePt
+        let colorChanged = before.colorArgb != after.colorArgb
+        let boldChanged = before.isBold != after.isBold
+        let italicChanged = before.isItalic != after.isItalic
+        let underlineChanged = before.isUnderline != after.isUnderline
+        let hasCharChange = fontChanged || sizeChanged || colorChanged || boldChanged || italicChanged || underlineChanged
+
         if var tb = store.editingTextBox {
-            tb.fontFamily = store.textSettings.fontFamily
-            tb.fontSizePt = store.textSettings.fontSizePt
-            tb.colorArgb = store.textSettings.colorArgb
-            tb.isBold = store.textSettings.isBold
-            tb.isItalic = store.textSettings.isItalic
-            tb.isUnderline = store.textSettings.isUnderline
-            tb.textAlign = store.textSettings.textAlign
-            tb.listStyle = store.textSettings.listStyle
-            tb.isVertical = store.textSettings.isVertical
+            let nsLen = (tb.text as NSString).length
+            let selStart = max(0, min(nsLen, textSelectedRange.location))
+            let selEnd = max(selStart, min(nsLen, textSelectedRange.location + textSelectedRange.length))
+            if selEnd > selStart && hasCharChange {
+                // Apply ONLY to the blue selected text range!
+                let span = TextStyleSpan(
+                    start: selStart,
+                    end: selEnd,
+                    fontFamily: fontChanged ? after.fontFamily : nil,
+                    fontSizePt: sizeChanged ? after.fontSizePt : nil,
+                    colorArgb: colorChanged ? after.colorArgb : nil,
+                    isBold: boldChanged ? after.isBold : nil,
+                    isItalic: italicChanged ? after.isItalic : nil,
+                    isUnderline: underlineChanged ? after.isUnderline : nil
+                )
+                tb.spans.append(span)
+            } else {
+                // No range selected -> apply to the entire text box
+                if fontChanged { tb.fontFamily = after.fontFamily }
+                if sizeChanged { tb.fontSizePt = after.fontSizePt }
+                if colorChanged { tb.colorArgb = after.colorArgb }
+                if boldChanged { tb.isBold = after.isBold }
+                if italicChanged { tb.isItalic = after.isItalic }
+                if underlineChanged { tb.isUnderline = after.isUnderline }
+                tb.textAlign = after.textAlign
+                tb.listStyle = after.listStyle
+                tb.isVertical = after.isVertical
+                if hasCharChange && !tb.spans.isEmpty {
+                    tb.spans = tb.spans.compactMap { sp in
+                        var s = sp
+                        if fontChanged { s.fontFamily = nil }
+                        if sizeChanged { s.fontSizePt = nil }
+                        if colorChanged { s.colorArgb = nil }
+                        if boldChanged { s.isBold = nil }
+                        if italicChanged { s.isItalic = nil }
+                        if underlineChanged { s.isUnderline = nil }
+                        let hasAny = s.fontFamily != nil || s.fontSizePt != nil || s.colorArgb != nil || s.isBold != nil || s.isItalic != nil || s.isUnderline != nil
+                        return hasAny ? s : nil
+                    }
+                }
+            }
             store.editingTextBox = tb
+            textFormatRevision &+= 1
+        } else if let selId = store.selectedTextBoxId {
+            // Also allow styling a selected TextBox directly
+            store.mutateCurrentPage { p in
+                if let idx = p.textBoxes.firstIndex(where: { $0.id == selId }) {
+                    if fontChanged { p.textBoxes[idx].fontFamily = after.fontFamily }
+                    if sizeChanged { p.textBoxes[idx].fontSizePt = after.fontSizePt }
+                    if colorChanged { p.textBoxes[idx].colorArgb = after.colorArgb }
+                    if boldChanged { p.textBoxes[idx].isBold = after.isBold }
+                    if italicChanged { p.textBoxes[idx].isItalic = after.isItalic }
+                    if underlineChanged { p.textBoxes[idx].isUnderline = after.isUnderline }
+                    p.textBoxes[idx].textAlign = after.textAlign
+                    p.textBoxes[idx].listStyle = after.listStyle
+                    p.textBoxes[idx].isVertical = after.isVertical
+                }
+            }
         }
     }
 
@@ -1152,7 +1253,19 @@ struct EditorView: View {
                 }
 
                 if store.editingTextBox != nil {
-                    Button { store.commitEditingTextBox() } label: {
+                    if textSelectedRange.length > 0 {
+                        Text("選択中")
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Color.accentColor.opacity(0.18))
+                            .foregroundStyle(Color.accentColor)
+                            .clipShape(Capsule())
+                    }
+                    Button {
+                        textSelectedRange = NSRange(location: 0, length: 0)
+                        store.commitEditingTextBox()
+                    } label: {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(Color.accentColor)
                     }
@@ -1170,37 +1283,23 @@ struct EditorView: View {
 
     private func inlineTextEditorCard(width: CGFloat, minHeight: CGFloat) -> some View {
         let tb = store.editingTextBox ?? TextBoxItem(text: "", x: 0, y: 0)
-        let design: Font.Design = tb.fontFamily == "SERIF" ? .serif : (tb.fontFamily == "ROUNDED" ? .rounded : (tb.fontFamily == "MONOSPACE" ? .monospaced : .default))
-        let baseFont: Font = {
-            let f = Font.system(size: CGFloat(tb.fontSizePt), weight: tb.isBold ? .bold : .regular, design: design)
-            return tb.isItalic ? f.italic() : f
-        }()
-        let editorHeight = max(minHeight, CGFloat(max(2, tb.text.components(separatedBy: "\n").count)) * CGFloat(tb.fontSizePt * 1.45) + 24)
-        let textBinding = Binding(
-            get: { store.editingTextBox?.text ?? "" },
-            set: { newVal in
-                guard var cur = store.editingTextBox else { return }
-                cur.text = newVal
-                store.editingTextBox = cur
-            }
-        )
+        let editorHeight = max(minHeight, CGFloat(max(2, tb.text.components(separatedBy: "\n").count)) * CGFloat(tb.fontSizePt * 1.45) + 28)
         return VStack(spacing: 4) {
-            Group {
-                if #available(iOS 16.0, *) {
-                    TextEditor(text: textBinding)
-                        .font(baseFont)
-                        .underline(tb.isUnderline)
-                        .foregroundStyle(tb.colorArgb.swiftUIColor)
-                        .scrollContentBackground(.hidden)
-                } else {
-                    TextEditor(text: textBinding)
-                        .font(baseFont)
-                        .foregroundStyle(tb.colorArgb.swiftUIColor)
+            RichInlineTextView(
+                item: tb,
+                formatRevision: textFormatRevision,
+                selectedRange: $textSelectedRange,
+                onTextChanged: { newVal in
+                    guard var cur = store.editingTextBox else { return }
+                    let oldVal = cur.text
+                    cur.spans = adjustTextSpans(oldText: oldVal, newText: newVal, spans: cur.spans)
+                    cur.text = newVal
+                    store.editingTextBox = cur
                 }
-            }
-            .padding(6)
+            )
+            .padding(4)
             .frame(width: width, height: editorHeight)
-            .background(Color(.systemBackground).opacity(0.88))
+            .background(Color(.systemBackground).opacity(0.92))
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(style: StrokeStyle(lineWidth: 1.8, dash: [5, 3]))
@@ -2057,6 +2156,84 @@ private struct ApplePencilSqueezePaletteView: View {
                 .background(isSel ? Color.accentColor : Color(.secondarySystemBackground))
                 .foregroundStyle(isSel ? Color.white : Color.primary)
                 .clipShape(Circle())
+        }
+    }
+}
+
+private struct RichInlineTextView: UIViewRepresentable {
+    var item: TextBoxItem
+    var formatRevision: Int
+    @Binding var selectedRange: NSRange
+    var onTextChanged: (String) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.delegate = context.coordinator
+        tv.backgroundColor = .clear
+        tv.isScrollEnabled = true
+        tv.textContainerInset = UIEdgeInsets(top: 4, left: 4, bottom: 4, right: 4)
+        tv.attributedText = PageRenderer.buildAttributedString(for: item, includeListPrefixes: false)
+        context.coordinator.lastFormatRevision = formatRevision
+        context.coordinator.lastItemId = item.id
+        DispatchQueue.main.async {
+            tv.becomeFirstResponder()
+        }
+        return tv
+    }
+
+    func updateUIView(_ tv: UITextView, context: Context) {
+        context.coordinator.parent = self
+        // Never overwrite while Japanese IME composition is active
+        if tv.markedTextRange != nil { return }
+
+        let needsTextSync = tv.text != item.text
+        let needsFormatSync = context.coordinator.lastFormatRevision != formatRevision || context.coordinator.lastItemId != item.id
+        if needsTextSync || needsFormatSync {
+            let savedRange = tv.selectedRange
+            context.coordinator.isUpdatingFromSwiftUI = true
+            tv.attributedText = PageRenderer.buildAttributedString(for: item, includeListPrefixes: false)
+            let maxLen = (tv.text as NSString).length
+            let safeLoc = max(0, min(maxLen, savedRange.location))
+            let safeLen = max(0, min(maxLen - safeLoc, savedRange.length))
+            tv.selectedRange = NSRange(location: safeLoc, length: safeLen)
+            context.coordinator.isUpdatingFromSwiftUI = false
+            context.coordinator.lastFormatRevision = formatRevision
+            context.coordinator.lastItemId = item.id
+        }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: RichInlineTextView
+        var isUpdatingFromSwiftUI = false
+        var lastFormatRevision: Int = -1
+        var lastItemId: String = ""
+
+        init(parent: RichInlineTextView) {
+            self.parent = parent
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            guard !isUpdatingFromSwiftUI else { return }
+            if textView.markedTextRange != nil { return }
+            let newText = textView.text ?? ""
+            parent.onTextChanged(newText)
+            DispatchQueue.main.async {
+                self.parent.selectedRange = textView.selectedRange
+            }
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            guard !isUpdatingFromSwiftUI else { return }
+            let rng = textView.selectedRange
+            DispatchQueue.main.async {
+                if self.parent.selectedRange != rng {
+                    self.parent.selectedRange = rng
+                }
+            }
         }
     }
 }

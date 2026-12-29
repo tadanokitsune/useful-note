@@ -764,12 +764,12 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             setNeedsDisplay()
 
         case .TEXT:
-            if let existing = page.textBoxes.reversed().first(where: { $0.bounds.cgRect.contains(pt) }) {
+            if let existing = page.textBoxes.reversed().first(where: { $0.bounds.cgRect.insetBy(dx: -8, dy: -8).contains(pt) }) {
                 store.selectedTextBoxId = existing.id
                 store.selection = LassoSelection()
                 isDraggingTextBox = true
                 draggingTextBoxId = existing.id
-                textBoxWasAlreadySelected = false
+                textBoxWasAlreadySelected = true
                 textBoxDidDrag = false
                 textBoxDragStartPt = pt
                 textBoxDragLastPt = pt
@@ -1050,6 +1050,16 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                 store.persistCurrentNotebook()
             } else if wasAlready, let tbId = tbId, let page = activePage,
                       let tb = page.textBoxes.first(where: { $0.id == tbId }) {
+                store.textSettings.fontFamily = tb.fontFamily
+                store.textSettings.fontSizePt = tb.fontSizePt
+                store.textSettings.colorArgb = tb.colorArgb
+                store.textSettings.isBold = tb.isBold
+                store.textSettings.isItalic = tb.isItalic
+                store.textSettings.isUnderline = tb.isUnderline
+                store.textSettings.textAlign = tb.textAlign
+                store.textSettings.listStyle = tb.listStyle
+                store.textSettings.isVertical = tb.isVertical
+                updateSelectedTextBoxViewRect(for: tb)
                 store.editingTextBox = tb
             }
             setNeedsDisplay()

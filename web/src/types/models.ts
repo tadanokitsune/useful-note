@@ -77,6 +77,17 @@ export interface PastedImage {
   dataUrl?: string; // Web convenience cache (stripped or kept alongside blob store)
 }
 
+export interface TextStyleSpan {
+  start: number;
+  end: number;
+  fontFamily?: 'SYSTEM' | 'SERIF' | 'ROUNDED' | 'MONOSPACE';
+  fontSizePt?: number;
+  colorArgb?: number;
+  isBold?: boolean;
+  isItalic?: boolean;
+  isUnderline?: boolean;
+}
+
 export interface TextBoxItem {
   id: string;
   text: string;
@@ -91,6 +102,7 @@ export interface TextBoxItem {
   isUnderline?: boolean;
   textAlign?: 'LEFT' | 'CENTER' | 'RIGHT';
   listStyle?: 'NONE' | 'BULLET' | 'NUMBERED' | 'CHECKLIST';
+  spans?: TextStyleSpan[];
   isVertical?: boolean;
   linkUrl?: string | null;
   groupId?: string | null;

@@ -305,23 +305,102 @@ object StrokeRenderer {
                 typeface = android.graphics.Typeface.create(baseTypeface, tfStyle)
                 isUnderlineText = hasLink || tb.isUnderline
             }
-            val displayText = if (tb.listStyle != "NONE") {
-                tb.text.split("\n").mapIndexed { idx, line ->
-                    val tr = line.trim()
-                    if (tr.isEmpty()) line
-                    else when (tb.listStyle) {
-                        "BULLET" -> if (tr.startsWith("• ") || tr.startsWith("・")) line else "• $line"
-                        "NUMBERED" -> {
-                            val pref = "${idx + 1}. "
-                            if (tr.startsWith(pref)) line else "$pref$line"
-                        }
-                        "CHECKLIST" -> if (tr.startsWith("☐ ") || tr.startsWith("☑ ")) line else "☐ $line"
-                        else -> line
+            val rawLines = tb.text.split("\n")
+            val prefixByLine = rawLines.mapIndexed { idx, line ->
+                val tr = line.trim()
+                if (tr.isEmpty() || tb.listStyle == "NONE") ""
+                else when (tb.listStyle) {
+                    "BULLET" -> if (tr.startsWith("• ") || tr.startsWith("・")) "" else "• "
+                    "NUMBERED" -> {
+                        val pref = "${idx + 1}. "
+                        if (tr.startsWith(pref)) "" else pref
                     }
-                }.joinToString("\n")
-            } else {
-                tb.text
+                    "CHECKLIST" -> if (tr.startsWith("☐ ") || tr.startsWith("☑ ")) "" else "☐ "
+                    else -> ""
+                }
             }
+            val displayText = rawLines.mapIndexed { idx, line -> prefixByLine[idx] + line }.joinToString("\n")
+
+            // Map raw text UTF-16 index -> displayText UTF-16 index accounting for prepended list prefixes
+            val rawToDisplay = IntArray(tb.text.length + 1)
+            run {
+                var rIdx = 0
+                var dIdx = 0
+                rawLines.forEachIndexed { lineIdx, line ->
+                    dIdx += prefixByLine[lineIdx].length
+                    for (c in 0 until line.length) {
+                        rawToDisplay[rIdx] = dIdx
+                        rIdx++
+                        dIdx++
+                    }
+                    rawToDisplay[rIdx] = dIdx
+                    if (lineIdx < rawLines.lastIndex) {
+                        rIdx++ // '\n'
+                        dIdx++
+                    }
+                }
+            }
+
+            val spannable = android.text.SpannableString(displayText)
+            for (sp in tb.spans) {
+                val rs = sp.start.coerceIn(0, tb.text.length)
+                val re = sp.end.coerceIn(0, tb.text.length)
+                if (re <= rs) continue
+                val ds = rawToDisplay[rs].coerceIn(0, displayText.length)
+                val de = rawToDisplay[re].coerceIn(0, displayText.length)
+                if (de <= ds) continue
+                val effBold = sp.isBold ?: tb.isBold
+                val effItalic = sp.isItalic ?: tb.isItalic
+                val effStyle = when {
+                    effBold && effItalic -> android.graphics.Typeface.BOLD_ITALIC
+                    effBold -> android.graphics.Typeface.BOLD
+                    effItalic -> android.graphics.Typeface.ITALIC
+                    else -> android.graphics.Typeface.NORMAL
+                }
+                if (sp.isBold != null || sp.isItalic != null) {
+                    spannable.setSpan(
+                        android.text.style.StyleSpan(effStyle),
+                        ds, de,
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                if (sp.fontFamily != null) {
+                    val fam = when (sp.fontFamily) {
+                        "SERIF" -> "serif"
+                        "MONOSPACE", "MONO" -> "monospace"
+                        else -> "sans-serif"
+                    }
+                    spannable.setSpan(
+                        android.text.style.TypefaceSpan(fam),
+                        ds, de,
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                val spSize = sp.fontSizePt
+                if (spSize != null) {
+                    spannable.setSpan(
+                        android.text.style.AbsoluteSizeSpan(spSize.toInt().coerceIn(6, 96), false),
+                        ds, de,
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                val spColor = sp.colorArgb
+                if (spColor != null && !hasLink) {
+                    spannable.setSpan(
+                        android.text.style.ForegroundColorSpan(spColor),
+                        ds, de,
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                if (sp.isUnderline == true) {
+                    spannable.setSpan(
+                        android.text.style.UnderlineSpan(),
+                        ds, de,
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+
             val alignment = when (tb.textAlign) {
                 "CENTER" -> android.text.Layout.Alignment.ALIGN_CENTER
                 "RIGHT" -> android.text.Layout.Alignment.ALIGN_OPPOSITE
@@ -329,7 +408,7 @@ object StrokeRenderer {
             }
             val layoutWidth = tb.width.toInt().coerceAtLeast(32)
             val layout = android.text.StaticLayout.Builder
-                .obtain(displayText, 0, displayText.length, textPaint, layoutWidth)
+                .obtain(spannable, 0, spannable.length, textPaint, layoutWidth)
                 .setAlignment(alignment)
                 .setLineSpacing(0f, 1.25f)
                 .build()

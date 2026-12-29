@@ -349,12 +349,11 @@ enum PageRenderer {
         }.joined(separator: "\n")
     }
 
-    static func drawTextBox(in ctx: CGContext, item: TextBoxItem) {
-        UIGraphicsPushContext(ctx)
-        let sz = CGFloat(item.fontSizePt)
-        let weight: UIFont.Weight = item.isBold ? .bold : .regular
+    static func makeUIFont(family: String, sizePt: Double, isBold: Bool, isItalic: Bool) -> UIFont {
+        let sz = CGFloat(max(6, min(96, sizePt)))
+        let weight: UIFont.Weight = isBold ? .bold : .regular
         let design: UIFontDescriptor.SystemDesign
-        switch item.fontFamily {
+        switch family {
         case "SERIF": design = .serif
         case "ROUNDED": design = .rounded
         case "MONOSPACE": design = .monospaced
@@ -363,11 +362,14 @@ enum PageRenderer {
         let baseFont = UIFont.systemFont(ofSize: sz, weight: weight)
         var desc = baseFont.fontDescriptor.withDesign(design) ?? baseFont.fontDescriptor
         var traits = desc.symbolicTraits
-        if item.isBold { traits.insert(.traitBold) }
-        if item.isItalic { traits.insert(.traitItalic) }
+        if isBold { traits.insert(.traitBold) }
+        if isItalic { traits.insert(.traitItalic) }
         if let styled = desc.withSymbolicTraits(traits) { desc = styled }
-        let font = UIFont(descriptor: desc, size: sz)
+        return UIFont(descriptor: desc, size: sz)
+    }
 
+    static func buildAttributedString(for item: TextBoxItem, includeListPrefixes: Bool) -> NSMutableAttributedString {
+        let font = makeUIFont(family: item.fontFamily, sizePt: item.fontSizePt, isBold: item.isBold, isItalic: item.isItalic)
         let color = item.linkUrl != nil ? UIColor.systemBlue : item.colorArgb.uiColor
         let para = NSMutableParagraphStyle()
         switch item.textAlign {
@@ -375,38 +377,118 @@ enum PageRenderer {
         case "RIGHT": para.alignment = .right
         default: para.alignment = .left
         }
-        var attrs: [NSAttributedString.Key: Any] = [
+        var baseAttrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: color,
             .paragraphStyle: para
         ]
         if item.linkUrl != nil || item.isUnderline {
-            attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            baseAttrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
         }
 
-        let displayText = formatListText(item.text, listStyle: item.listStyle)
+        let rawLines = item.text.components(separatedBy: "\n")
+        let prefixes: [String] = rawLines.enumerated().map { idx, line in
+            guard includeListPrefixes && item.listStyle != "NONE" else { return "" }
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { return "" }
+            switch item.listStyle {
+            case "BULLET":
+                return (trimmed.hasPrefix("• ") || trimmed.hasPrefix("・")) ? "" : "• "
+            case "NUMBERED":
+                let prefix = "\(idx + 1). "
+                return trimmed.hasPrefix(prefix) ? "" : prefix
+            case "CHECKLIST":
+                return (trimmed.hasPrefix("☐ ") || trimmed.hasPrefix("☑ ")) ? "" : "☐ "
+            default:
+                return ""
+            }
+        }
+        let displayText = zip(prefixes, rawLines).map { $0 + $1 }.joined(separator: "\n")
+        let attr = NSMutableAttributedString(string: displayText, attributes: baseAttrs)
 
+        let rawUtf16Len = (item.text as NSString).length
+        let dispUtf16Len = (displayText as NSString).length
+        if !item.spans.isEmpty && rawUtf16Len > 0 {
+            var rawToDisp = [Int](repeating: 0, count: rawUtf16Len + 1)
+            var rIdx = 0
+            var dIdx = 0
+            for (lineIdx, line) in rawLines.enumerated() {
+                dIdx += (prefixes[lineIdx] as NSString).length
+                let lineLen = (line as NSString).length
+                for _ in 0..<lineLen {
+                    if rIdx <= rawUtf16Len { rawToDisp[rIdx] = dIdx }
+                    rIdx += 1
+                    dIdx += 1
+                }
+                if rIdx <= rawUtf16Len { rawToDisp[rIdx] = dIdx }
+                if lineIdx < rawLines.count - 1 {
+                    rIdx += 1
+                    dIdx += 1
+                }
+            }
+            for sp in item.spans {
+                let rs = max(0, min(rawUtf16Len, sp.start))
+                let re = max(0, min(rawUtf16Len, sp.end))
+                guard re > rs else { continue }
+                let ds = max(0, min(dispUtf16Len, rawToDisp[rs]))
+                let de = max(0, min(dispUtf16Len, rawToDisp[re]))
+                guard de > ds else { continue }
+                let range = NSRange(location: ds, length: de - ds)
+                if sp.fontFamily != nil || sp.fontSizePt != nil || sp.isBold != nil || sp.isItalic != nil {
+                    let spFont = makeUIFont(
+                        family: sp.fontFamily ?? item.fontFamily,
+                        sizePt: sp.fontSizePt ?? item.fontSizePt,
+                        isBold: sp.isBold ?? item.isBold,
+                        isItalic: sp.isItalic ?? item.isItalic
+                    )
+                    attr.addAttribute(.font, value: spFont, range: range)
+                }
+                if let c = sp.colorArgb, item.linkUrl == nil {
+                    attr.addAttribute(.foregroundColor, value: c.uiColor, range: range)
+                }
+                if let ul = sp.isUnderline {
+                    if ul || item.linkUrl != nil {
+                        attr.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+                    } else {
+                        attr.removeAttribute(.underlineStyle, range: range)
+                    }
+                }
+            }
+        }
+        return attr
+    }
+
+    static func drawTextBox(in ctx: CGContext, item: TextBoxItem) {
+        UIGraphicsPushContext(ctx)
+        let attr = buildAttributedString(for: item, includeListPrefixes: true)
         if item.isVertical {
             let charStep = CGFloat(item.fontSizePt * 1.15)
             let colStep = CGFloat(item.fontSizePt * 1.45)
             var colX = CGFloat(item.x + item.width) - colStep
             var curY = CGFloat(item.y)
-            for ch in displayText {
+            let displayText = attr.string
+            let nsStr = displayText as NSString
+            var idx = 0
+            while idx < nsStr.length {
+                let rng = nsStr.rangeOfComposedCharacterSequence(at: idx)
+                let ch = nsStr.substring(with: rng)
                 if ch == "\n" {
                     colX -= colStep
                     curY = CGFloat(item.y)
+                    idx = rng.location + rng.length
                     continue
                 }
-                let s = String(ch) as NSString
-                s.draw(at: CGPoint(x: colX, y: curY), withAttributes: attrs)
+                let sub = attr.attributedSubstring(from: rng)
+                sub.draw(at: CGPoint(x: colX, y: curY))
                 curY += charStep
                 if curY + charStep > CGFloat(item.y + item.height) {
                     colX -= colStep
                     curY = CGFloat(item.y)
                 }
+                idx = rng.location + rng.length
             }
         } else {
-            (displayText as NSString).draw(in: item.bounds.cgRect, withAttributes: attrs)
+            attr.draw(in: item.bounds.cgRect)
         }
         UIGraphicsPopContext()
     }

@@ -271,11 +271,13 @@ fun EditorScreen(
     var showStickerSheet by remember { mutableStateOf(false) }
     var showSaveStickerDialog by remember { mutableStateOf(false) }
     var showLayerMenu by remember { mutableStateOf(false) }
+    val latestState by androidx.compose.runtime.rememberUpdatedState(state)
     var editingTextBox by remember { mutableStateOf<com.usefulnote.app.model.TextBoxItem?>(null) }
+    var inlineTextFieldValue by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
     var inlineEditorViewPos by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var emptyLongPressMenu by remember { mutableStateOf<Triple<Float, Float, Pair<Float, Float>>?>(null) }
     var showTextPopover by remember { mutableStateOf(false) }
-    var textFontFamily by remember { mutableStateOf("SANS") }
+    var textFontFamily by remember { mutableStateOf("SYSTEM") }
     var textFontSize by remember { mutableFloatStateOf(16f) }
     var textColor by remember { mutableIntStateOf(state.penSettings.colorArgb) }
     var textIsBold by remember { mutableStateOf(false) }
@@ -299,10 +301,134 @@ fun EditorScreen(
     var exportSelectedPageIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var showPasteMenu by remember { mutableStateOf(false) }
 
+    fun adjustAndroidTextSpans(
+        oldText: String,
+        newText: String,
+        spans: List<com.usefulnote.app.model.TextStyleSpan>
+    ): List<com.usefulnote.app.model.TextStyleSpan> {
+        if (spans.isEmpty()) return emptyList()
+        val oldLen = oldText.length
+        val newLen = newText.length
+        val delta = newLen - oldLen
+        var prefix = 0
+        val minLen = minOf(oldLen, newLen)
+        while (prefix < minLen && oldText[prefix] == newText[prefix]) prefix++
+        var oldEnd = oldLen
+        var newEnd = newLen
+        while (oldEnd > prefix && newEnd > prefix && oldText[oldEnd - 1] == newText[newEnd - 1]) {
+            oldEnd--
+            newEnd--
+        }
+        return spans.mapNotNull { sp ->
+            var s = sp.start
+            var e = sp.end
+            if (e <= prefix) {
+                // before edit
+            } else if (s >= oldEnd) {
+                s += delta
+                e += delta
+            } else {
+                if (s > prefix) s = minOf(newEnd, s)
+                if (e >= oldEnd) e += delta else e = minOf(newEnd, e)
+            }
+            s = s.coerceIn(0, newLen)
+            e = e.coerceIn(0, newLen)
+            if (e > s) sp.copy(start = s, end = e) else null
+        }
+    }
+
+    fun openInlineTextBox(tb: com.usefulnote.app.model.TextBoxItem, viewPos: Pair<Float, Float>?) {
+        textFontFamily = tb.fontFamily
+        textFontSize = tb.fontSizePt
+        textColor = tb.colorArgb
+        textIsBold = tb.isBold
+        textIsItalic = tb.isItalic
+        textIsUnderline = tb.isUnderline
+        textIsVertical = tb.isVertical
+        textListStyle = tb.listStyle
+        editingTextBox = tb
+        inlineTextFieldValue = androidx.compose.ui.text.input.TextFieldValue(
+            text = tb.text,
+            selection = androidx.compose.ui.text.TextRange(tb.text.length)
+        )
+        inlineEditorViewPos = viewPos
+    }
+
+    fun applyAndroidTextStyle(
+        fontFamily: String? = null,
+        fontSizePt: Float? = null,
+        colorArgb: Int? = null,
+        isBold: Boolean? = null,
+        isItalic: Boolean? = null,
+        isUnderline: Boolean? = null,
+        isVertical: Boolean? = null,
+        listStyle: String? = null
+    ) {
+        if (fontFamily != null) textFontFamily = fontFamily
+        if (fontSizePt != null) textFontSize = fontSizePt
+        if (colorArgb != null) textColor = colorArgb
+        if (isBold != null) textIsBold = isBold
+        if (isItalic != null) textIsItalic = isItalic
+        if (isUnderline != null) textIsUnderline = isUnderline
+        if (isVertical != null) textIsVertical = isVertical
+        if (listStyle != null) textListStyle = listStyle
+
+        val cur = editingTextBox ?: return
+        val hasCharChange = fontFamily != null || fontSizePt != null || colorArgb != null ||
+            isBold != null || isItalic != null || isUnderline != null
+        val sel = inlineTextFieldValue.selection
+        val selStart = sel.min.coerceIn(0, cur.text.length)
+        val selEnd = sel.max.coerceIn(selStart, cur.text.length)
+
+        if (selEnd > selStart && hasCharChange) {
+            // Apply ONLY to the blue selected text range!
+            val newSpan = com.usefulnote.app.model.TextStyleSpan(
+                start = selStart,
+                end = selEnd,
+                fontFamily = fontFamily,
+                fontSizePt = fontSizePt,
+                colorArgb = colorArgb,
+                isBold = isBold,
+                isItalic = isItalic,
+                isUnderline = isUnderline
+            )
+            editingTextBox = cur.copy(spans = cur.spans + newSpan)
+        } else {
+            // No range selected -> apply to the entire TextBox
+            val cleanedSpans = if (hasCharChange && cur.spans.isNotEmpty()) {
+                cur.spans.mapNotNull { sp ->
+                    val updated = sp.copy(
+                        fontFamily = if (fontFamily != null) null else sp.fontFamily,
+                        fontSizePt = if (fontSizePt != null) null else sp.fontSizePt,
+                        colorArgb = if (colorArgb != null) null else sp.colorArgb,
+                        isBold = if (isBold != null) null else sp.isBold,
+                        isItalic = if (isItalic != null) null else sp.isItalic,
+                        isUnderline = if (isUnderline != null) null else sp.isUnderline
+                    )
+                    if (updated.fontFamily != null || updated.fontSizePt != null || updated.colorArgb != null ||
+                        updated.isBold != null || updated.isItalic != null || updated.isUnderline != null
+                    ) updated else null
+                }
+            } else cur.spans
+            editingTextBox = cur.copy(
+                fontFamily = fontFamily ?: cur.fontFamily,
+                fontSizePt = fontSizePt ?: cur.fontSizePt,
+                colorArgb = colorArgb ?: cur.colorArgb,
+                isBold = isBold ?: cur.isBold,
+                isItalic = isItalic ?: cur.isItalic,
+                isUnderline = isUnderline ?: cur.isUnderline,
+                isVertical = isVertical ?: cur.isVertical,
+                listStyle = listStyle ?: cur.listStyle,
+                spans = cleanedSpans
+            )
+        }
+    }
+
     fun commitInlineTextBox() {
         val current = editingTextBox ?: return
         editingTextBox = null
         inlineEditorViewPos = null
+        inlineTextFieldValue = androidx.compose.ui.text.input.TextFieldValue("")
         if (current.text.isNotBlank() || page.textBoxes.any { it.id == current.id }) {
             onSaveTextBoxItem(current)
         }
@@ -310,7 +436,7 @@ fun EditorScreen(
 
     fun startNewInlineTextBox(pageX: Float, pageY: Float, viewX: Float?, viewY: Float?) {
         commitInlineTextBox()
-        editingTextBox = com.usefulnote.app.model.TextBoxItem(
+        val tb = com.usefulnote.app.model.TextBoxItem(
             text = "",
             x = pageX,
             y = pageY,
@@ -324,7 +450,7 @@ fun EditorScreen(
             isUnderline = textIsUnderline,
             listStyle = textListStyle
         )
-        inlineEditorViewPos = if (viewX != null && viewY != null) viewX to viewY else null
+        openInlineTextBox(tb, if (viewX != null && viewY != null) viewX to viewY else null)
     }
 
     LaunchedEffect(state.statusBanner) {
@@ -374,12 +500,12 @@ fun EditorScreen(
                 emptyLongPressMenu = Triple(viewX, viewY, pageX to pageY)
             }
             override fun onTextBoxSelected(textBox: com.usefulnote.app.model.TextBoxItem) {
-                if (state.lassoSelection.textBoxIds == setOf(textBox.id) &&
-                    state.lassoSelection.strokeIds.isEmpty() &&
-                    state.lassoSelection.imageIds.isEmpty()
-                ) {
-                    editingTextBox = textBox
-                    inlineEditorViewPos = lassoViewRect?.let { it.left to it.top }
+                val st = latestState
+                val alreadySelected = st.lassoSelection.textBoxIds == setOf(textBox.id) &&
+                    st.lassoSelection.strokeIds.isEmpty() &&
+                    st.lassoSelection.imageIds.isEmpty()
+                if (st.activeTool == ActiveTool.TEXT || alreadySelected) {
+                    openInlineTextBox(textBox, lassoViewRect?.let { it.left to it.top })
                 } else {
                     onSelectTextBoxById(textBox.id)
                 }
@@ -554,13 +680,10 @@ fun EditorScreen(
                                 ) {
                                     Text("テキスト設定", style = MaterialTheme.typography.titleSmall)
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf("SANS" to "ゴシック", "SERIF" to "明朝", "MONO" to "等幅", "ROUNDED" to "丸").forEach { (key, lbl) ->
+                                        listOf("SYSTEM" to "ゴシック", "SERIF" to "明朝", "MONOSPACE" to "等幅", "ROUNDED" to "丸").forEach { (key, lbl) ->
                                             FilterChip(
                                                 selected = textFontFamily == key,
-                                                onClick = {
-                                                    textFontFamily = key
-                                                    editingTextBox = editingTextBox?.copy(fontFamily = key)
-                                                },
+                                                onClick = { applyAndroidTextStyle(fontFamily = key) },
                                                 label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
                                             )
                                         }
@@ -569,44 +692,29 @@ fun EditorScreen(
                                         Text("サイズ: ${textFontSize.roundToInt()} pt", style = MaterialTheme.typography.labelMedium)
                                         Slider(
                                             value = textFontSize,
-                                            onValueChange = { sz ->
-                                                textFontSize = sz
-                                                editingTextBox = editingTextBox?.copy(fontSizePt = sz)
-                                            },
+                                            onValueChange = { sz -> applyAndroidTextStyle(fontSizePt = sz) },
                                             valueRange = 8f..40f
                                         )
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         FilterChip(
                                             selected = textIsBold,
-                                            onClick = {
-                                                textIsBold = !textIsBold
-                                                editingTextBox = editingTextBox?.copy(isBold = textIsBold)
-                                            },
+                                            onClick = { applyAndroidTextStyle(isBold = !textIsBold) },
                                             label = { Text("B", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
                                         )
                                         FilterChip(
                                             selected = textIsItalic,
-                                            onClick = {
-                                                textIsItalic = !textIsItalic
-                                                editingTextBox = editingTextBox?.copy(isItalic = textIsItalic)
-                                            },
+                                            onClick = { applyAndroidTextStyle(isItalic = !textIsItalic) },
                                             label = { Text("I", fontStyle = androidx.compose.ui.text.font.FontStyle.Italic) }
                                         )
                                         FilterChip(
                                             selected = textIsUnderline,
-                                            onClick = {
-                                                textIsUnderline = !textIsUnderline
-                                                editingTextBox = editingTextBox?.copy(isUnderline = textIsUnderline)
-                                            },
+                                            onClick = { applyAndroidTextStyle(isUnderline = !textIsUnderline) },
                                             label = { Text("U", textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline) }
                                         )
                                         FilterChip(
                                             selected = textIsVertical,
-                                            onClick = {
-                                                textIsVertical = !textIsVertical
-                                                editingTextBox = editingTextBox?.copy(isVertical = textIsVertical)
-                                            },
+                                            onClick = { applyAndroidTextStyle(isVertical = !textIsVertical) },
                                             label = { Text("縦", style = MaterialTheme.typography.labelSmall) }
                                         )
                                     }
@@ -614,10 +722,7 @@ fun EditorScreen(
                                         listOf("NONE" to "なし", "BULLET" to "• 点", "NUMBERED" to "1. 数字", "CHECKLIST" to "☐").forEach { (key, lbl) ->
                                             FilterChip(
                                                 selected = textListStyle == key,
-                                                onClick = {
-                                                    textListStyle = key
-                                                    editingTextBox = editingTextBox?.copy(listStyle = key)
-                                                },
+                                                onClick = { applyAndroidTextStyle(listStyle = key) },
                                                 label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
                                             )
                                         }
@@ -637,10 +742,7 @@ fun EditorScreen(
                                                         color = if (textColor == argb) MaterialTheme.colorScheme.primary else Color(0x44000000),
                                                         shape = CircleShape
                                                     )
-                                                    .clickable {
-                                                        textColor = argb
-                                                        editingTextBox = editingTextBox?.copy(colorArgb = argb)
-                                                    }
+                                                    .clickable { applyAndroidTextStyle(colorArgb = argb) }
                                             )
                                         }
                                     }
@@ -1539,15 +1641,16 @@ fun EditorScreen(
                 val showFloatingTextBar = !isPresentationMode && !isReadOnlyMode &&
                     (state.activeTool == ActiveTool.TEXT || editingTextBox != null)
                 if (showFloatingTextBar) {
-                    val activeFont = editingTextBox?.fontFamily ?: textFontFamily
-                    val activeSize = editingTextBox?.fontSizePt ?: textFontSize
-                    val activeColor = editingTextBox?.colorArgb ?: textColor
-                    val activeBold = editingTextBox?.isBold ?: textIsBold
-                    val activeItalic = editingTextBox?.isItalic ?: textIsItalic
-                    val activeUnderline = editingTextBox?.isUnderline ?: textIsUnderline
-                    val activeList = editingTextBox?.listStyle ?: textListStyle
-                    val fontLabels = mapOf("SANS" to "ゴシック", "SERIF" to "明朝", "MONO" to "等幅", "ROUNDED" to "丸")
-                    val fontOrder = listOf("SANS", "SERIF", "MONO", "ROUNDED")
+                    val activeFont = textFontFamily
+                    val activeSize = textFontSize
+                    val activeColor = textColor
+                    val activeBold = textIsBold
+                    val activeItalic = textIsItalic
+                    val activeUnderline = textIsUnderline
+                    val activeList = textListStyle
+                    val hasRangeSelection = editingTextBox != null && !inlineTextFieldValue.selection.collapsed
+                    val fontLabels = mapOf("SYSTEM" to "ゴシック", "SERIF" to "明朝", "MONOSPACE" to "等幅", "ROUNDED" to "丸")
+                    val fontOrder = listOf("SYSTEM", "SERIF", "MONOSPACE", "ROUNDED")
 
                     Surface(
                         shape = RoundedCornerShape(22.dp),
@@ -1568,9 +1671,9 @@ fun EditorScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                 modifier = Modifier.clickable {
-                                    val nextFont = fontOrder[(fontOrder.indexOf(activeFont) + 1) % fontOrder.size]
-                                    textFontFamily = nextFont
-                                    editingTextBox = editingTextBox?.copy(fontFamily = nextFont)
+                                    val idx = fontOrder.indexOf(activeFont).coerceAtLeast(0)
+                                    val nextFont = fontOrder[(idx + 1) % fontOrder.size]
+                                    applyAndroidTextStyle(fontFamily = nextFont)
                                 }
                             ) {
                                 Text(
@@ -1582,8 +1685,7 @@ fun EditorScreen(
                             IconButton(
                                 onClick = {
                                     val nextSz = (activeSize - 2f).coerceIn(8f, 40f)
-                                    textFontSize = nextSz
-                                    editingTextBox = editingTextBox?.copy(fontSizePt = nextSz)
+                                    applyAndroidTextStyle(fontSizePt = nextSz)
                                 },
                                 modifier = Modifier.size(30.dp)
                             ) { Text("−", style = MaterialTheme.typography.titleSmall) }
@@ -1591,8 +1693,7 @@ fun EditorScreen(
                             IconButton(
                                 onClick = {
                                     val nextSz = (activeSize + 2f).coerceIn(8f, 40f)
-                                    textFontSize = nextSz
-                                    editingTextBox = editingTextBox?.copy(fontSizePt = nextSz)
+                                    applyAndroidTextStyle(fontSizePt = nextSz)
                                 },
                                 modifier = Modifier.size(30.dp)
                             ) { Text("＋", style = MaterialTheme.typography.titleSmall) }
@@ -1601,11 +1702,7 @@ fun EditorScreen(
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = if (activeBold) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                modifier = Modifier.clickable {
-                                    val v = !activeBold
-                                    textIsBold = v
-                                    editingTextBox = editingTextBox?.copy(isBold = v)
-                                }
+                                modifier = Modifier.clickable { applyAndroidTextStyle(isBold = !activeBold) }
                             ) {
                                 Text(
                                     "B",
@@ -1617,11 +1714,7 @@ fun EditorScreen(
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = if (activeItalic) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                modifier = Modifier.clickable {
-                                    val v = !activeItalic
-                                    textIsItalic = v
-                                    editingTextBox = editingTextBox?.copy(isItalic = v)
-                                }
+                                modifier = Modifier.clickable { applyAndroidTextStyle(isItalic = !activeItalic) }
                             ) {
                                 Text(
                                     "I",
@@ -1633,11 +1726,7 @@ fun EditorScreen(
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = if (activeUnderline) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                modifier = Modifier.clickable {
-                                    val v = !activeUnderline
-                                    textIsUnderline = v
-                                    editingTextBox = editingTextBox?.copy(isUnderline = v)
-                                }
+                                modifier = Modifier.clickable { applyAndroidTextStyle(isUnderline = !activeUnderline) }
                             ) {
                                 Text(
                                     "U",
@@ -1654,8 +1743,7 @@ fun EditorScreen(
                                     color = if (activeList == styleKey) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                                     modifier = Modifier.clickable {
                                         val next = if (activeList == styleKey) "NONE" else styleKey
-                                        textListStyle = next
-                                        editingTextBox = editingTextBox?.copy(listStyle = next)
+                                        applyAndroidTextStyle(listStyle = next)
                                     }
                                 ) {
                                     Text(
@@ -1678,11 +1766,22 @@ fun EditorScreen(
                                             color = if (activeColor == argb) MaterialTheme.colorScheme.primary else Color(0x44000000),
                                             shape = CircleShape
                                         )
-                                        .clickable {
-                                            textColor = argb
-                                            editingTextBox = editingTextBox?.copy(colorArgb = argb)
-                                        }
+                                        .clickable { applyAndroidTextStyle(colorArgb = argb) }
                                 )
+                            }
+
+                            if (hasRangeSelection) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        "選択中",
+                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
 
                             if (editingTextBox != null) {
@@ -1712,11 +1811,44 @@ fun EditorScreen(
                     val rawY = inlineEditorViewPos?.second ?: (canvasContainerSize.height * 0.25f)
                     val clampedX = rawX.coerceIn(16f, (canvasContainerSize.width - editorWpx - 16f).coerceAtLeast(16f))
                     val clampedY = rawY.coerceIn(topOffsetPx, (canvasContainerSize.height * 0.52f).coerceAtLeast(topOffsetPx))
-                    val composeFont = when (activeTb.fontFamily) {
+                    fun resolveComposeFont(fam: String) = when (fam) {
                         "SERIF" -> androidx.compose.ui.text.font.FontFamily.Serif
-                        "MONO" -> androidx.compose.ui.text.font.FontFamily.Monospace
+                        "MONOSPACE", "MONO" -> androidx.compose.ui.text.font.FontFamily.Monospace
                         "ROUNDED" -> androidx.compose.ui.text.font.FontFamily.Cursive
                         else -> androidx.compose.ui.text.font.FontFamily.SansSerif
+                    }
+                    val composeFont = resolveComposeFont(activeTb.fontFamily)
+                    val spanVisualTransformation = remember(activeTb.spans, activeTb.fontFamily, activeTb.fontSizePt, activeTb.colorArgb, activeTb.isBold, activeTb.isItalic, activeTb.isUnderline) {
+                        androidx.compose.ui.text.input.VisualTransformation { rawAnnotated ->
+                            if (activeTb.spans.isEmpty()) {
+                                androidx.compose.ui.text.input.TransformedText(rawAnnotated, androidx.compose.ui.text.input.OffsetMapping.Identity)
+                            } else {
+                                val built = androidx.compose.ui.text.buildAnnotatedString {
+                                    append(rawAnnotated.text)
+                                    for (sp in activeTb.spans) {
+                                        val s = sp.start.coerceIn(0, rawAnnotated.text.length)
+                                        val e = sp.end.coerceIn(s, rawAnnotated.text.length)
+                                        if (e > s) {
+                                            addStyle(
+                                                style = androidx.compose.ui.text.SpanStyle(
+                                                    color = sp.colorArgb?.let { Color(it) } ?: Color.Unspecified,
+                                                    fontSize = sp.fontSizePt?.let {
+                                                        androidx.compose.ui.unit.TextUnit(it.coerceIn(11f, 36f), androidx.compose.ui.unit.TextUnitType.Sp)
+                                                    } ?: androidx.compose.ui.unit.TextUnit.Unspecified,
+                                                    fontFamily = sp.fontFamily?.let { resolveComposeFont(it) },
+                                                    fontWeight = sp.isBold?.let { if (it) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal },
+                                                    fontStyle = sp.isItalic?.let { if (it) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal },
+                                                    textDecoration = sp.isUnderline?.let { if (it) androidx.compose.ui.text.style.TextDecoration.Underline else androidx.compose.ui.text.style.TextDecoration.None }
+                                                ),
+                                                start = s,
+                                                end = e
+                                            )
+                                        }
+                                    }
+                                }
+                                androidx.compose.ui.text.input.TransformedText(built, androidx.compose.ui.text.input.OffsetMapping.Identity)
+                            }
+                        }
                     }
                     // Dismiss / commit scrim when tapping outside the inline editor
                     Box(
@@ -1745,8 +1877,9 @@ fun EditorScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             androidx.compose.foundation.text.BasicTextField(
-                                value = activeTb.text,
-                                onValueChange = { newVal ->
+                                value = inlineTextFieldValue,
+                                onValueChange = { newTfv ->
+                                    val newVal = newTfv.text
                                     val trimmedNew = newVal.trim()
                                     val isPastedUrl = Regex("""^https?://[^\s]+$""", RegexOption.IGNORE_CASE).matches(trimmedNew)
                                     if (isPastedUrl && activeTb.text.isNotBlank() &&
@@ -1754,9 +1887,14 @@ fun EditorScreen(
                                     ) {
                                         editingTextBox = activeTb.copy(linkUrl = trimmedNew)
                                     } else {
-                                        editingTextBox = activeTb.copy(text = newVal)
+                                        inlineTextFieldValue = newTfv
+                                        if (newVal != activeTb.text) {
+                                            val updatedSpans = adjustAndroidTextSpans(activeTb.text, newVal, activeTb.spans)
+                                            editingTextBox = activeTb.copy(text = newVal, spans = updatedSpans)
+                                        }
                                     }
                                 },
+                                visualTransformation = spanVisualTransformation,
                                 textStyle = androidx.compose.ui.text.TextStyle(
                                     color = Color(activeTb.colorArgb),
                                     fontSize = androidx.compose.ui.unit.TextUnit(
@@ -1959,7 +2097,10 @@ fun EditorScreen(
                             ) {
                                 val selTb = page.textBoxes.firstOrNull { it.id == state.lassoSelection.textBoxIds.first() }
                                 if (selTb != null) {
-                                    IconButton(onClick = { editingTextBox = selTb }, modifier = Modifier.size(36.dp)) {
+                                    IconButton(
+                                        onClick = { openInlineTextBox(selTb, lassoViewRect?.let { it.left to it.top }) },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
                                         Icon(Icons.Default.Edit, contentDescription = "編集", modifier = Modifier.size(18.dp))
                                     }
                                     selTb.resolvedLinkTarget()?.let { link ->

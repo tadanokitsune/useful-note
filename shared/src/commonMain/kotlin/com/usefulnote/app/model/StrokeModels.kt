@@ -202,6 +202,18 @@ data class PastedImage(
 }
 
 @Serializable
+data class TextStyleSpan(
+    val start: Int,
+    val end: Int,
+    val fontFamily: String? = null,
+    val fontSizePt: Float? = null,
+    val colorArgb: Int? = null,
+    val isBold: Boolean? = null,
+    val isItalic: Boolean? = null,
+    val isUnderline: Boolean? = null
+)
+
+@Serializable
 data class TextBoxItem(
     val id: String = platformRandomUuid(),
     val text: String,
@@ -218,6 +230,7 @@ data class TextBoxItem(
     val isUnderline: Boolean = false,
     val textAlign: String = "LEFT",
     val listStyle: String = "NONE",
+    val spans: List<TextStyleSpan> = emptyList(),
     val linkUrl: String? = null,
     val isLinkCard: Boolean = false,
     val linkSubtitle: String? = null,

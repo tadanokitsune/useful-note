@@ -235,8 +235,10 @@ export default function App() {
     isUnderline: boolean;
     isVertical: boolean;
     listStyle: 'NONE' | 'BULLET' | 'NUMBERED' | 'CHECKLIST';
+    spans: import('./types/models').TextStyleSpan[];
     linkUrl: string;
   } | null>(null);
+  const [textSelection, setTextSelection] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
   const [emptyLongPressMenu, setEmptyLongPressMenu] = useState<{
     viewX: number;
     viewY: number;
@@ -1377,15 +1379,103 @@ export default function App() {
     }
   };
 
+  const adjustWebTextSpans = (
+    oldText: string,
+    newText: string,
+    spans: import('./types/models').TextStyleSpan[]
+  ): import('./types/models').TextStyleSpan[] => {
+    if (!spans.length) return [];
+    const oldLen = oldText.length;
+    const newLen = newText.length;
+    const delta = newLen - oldLen;
+    let prefix = 0;
+    const minLen = Math.min(oldLen, newLen);
+    while (prefix < minLen && oldText[prefix] === newText[prefix]) prefix++;
+    let oldEnd = oldLen;
+    let newEnd = newLen;
+    while (oldEnd > prefix && newEnd > prefix && oldText[oldEnd - 1] === newText[newEnd - 1]) {
+      oldEnd--;
+      newEnd--;
+    }
+    const out: import('./types/models').TextStyleSpan[] = [];
+    for (const sp of spans) {
+      let s = sp.start;
+      let e = sp.end;
+      if (e <= prefix) {
+        // before edit
+      } else if (s >= oldEnd) {
+        s += delta;
+        e += delta;
+      } else {
+        if (s > prefix) s = Math.min(newEnd, s);
+        if (e >= oldEnd) e += delta;
+        else e = Math.min(newEnd, e);
+      }
+      s = Math.max(0, Math.min(newLen, s));
+      e = Math.max(0, Math.min(newLen, e));
+      if (e > s) out.push({ ...sp, start: s, end: e });
+    }
+    return out;
+  };
+
   const applyTextStylePatch = (patch: Partial<typeof textStyle>) => {
     setTextStyle((prev) => ({ ...prev, ...patch }));
-    setEditingText((prev) => (prev ? { ...prev, ...patch } : prev));
+    const hasCharChange =
+      patch.fontFamily !== undefined ||
+      patch.fontSizePt !== undefined ||
+      patch.colorArgb !== undefined ||
+      patch.isBold !== undefined ||
+      patch.isItalic !== undefined ||
+      patch.isUnderline !== undefined;
+    setEditingText((prev) => {
+      if (!prev) return prev;
+      const selStart = Math.max(0, Math.min(prev.text.length, textSelection.start));
+      const selEnd = Math.max(selStart, Math.min(prev.text.length, textSelection.end));
+      if (selEnd > selStart && hasCharChange) {
+        const span: import('./types/models').TextStyleSpan = {
+          start: selStart,
+          end: selEnd,
+          ...(patch.fontFamily !== undefined ? { fontFamily: patch.fontFamily } : {}),
+          ...(patch.fontSizePt !== undefined ? { fontSizePt: patch.fontSizePt } : {}),
+          ...(patch.colorArgb !== undefined ? { colorArgb: patch.colorArgb } : {}),
+          ...(patch.isBold !== undefined ? { isBold: patch.isBold } : {}),
+          ...(patch.isItalic !== undefined ? { isItalic: patch.isItalic } : {}),
+          ...(patch.isUnderline !== undefined ? { isUnderline: patch.isUnderline } : {}),
+        };
+        return { ...prev, spans: [...prev.spans, span] };
+      }
+      // No range selected -> apply to entire text box and clear conflicting span overrides
+      const cleanedSpans = hasCharChange
+        ? prev.spans
+            .map((sp) => {
+              const next = { ...sp };
+              if (patch.fontFamily !== undefined) delete next.fontFamily;
+              if (patch.fontSizePt !== undefined) delete next.fontSizePt;
+              if (patch.colorArgb !== undefined) delete next.colorArgb;
+              if (patch.isBold !== undefined) delete next.isBold;
+              if (patch.isItalic !== undefined) delete next.isItalic;
+              if (patch.isUnderline !== undefined) delete next.isUnderline;
+              return next;
+            })
+            .filter(
+              (s) =>
+                s.fontFamily !== undefined ||
+                s.fontSizePt !== undefined ||
+                s.colorArgb !== undefined ||
+                s.isBold !== undefined ||
+                s.isItalic !== undefined ||
+                s.isUnderline !== undefined
+            )
+        : prev.spans;
+      return { ...prev, ...patch, spans: cleanedSpans };
+    });
   };
 
   const commitInlineText = () => {
     if (!editingText) return;
     const target = editingText;
     setEditingText(null);
+    setTextSelection({ start: 0, end: 0 });
     const trimmed = target.text.trim();
     if (!trimmed) {
       if (target.existing) {
@@ -1414,6 +1504,7 @@ export default function App() {
                 isUnderline: target.isUnderline,
                 isVertical: target.isVertical,
                 listStyle: target.listStyle,
+                spans: target.spans,
                 linkUrl: target.linkUrl.trim() || null,
               }
             : tb
@@ -1437,6 +1528,7 @@ export default function App() {
             isUnderline: target.isUnderline,
             isVertical: target.isVertical,
             listStyle: target.listStyle,
+            spans: target.spans,
             linkUrl: target.linkUrl.trim() || null,
           },
         ],
@@ -2996,7 +3088,7 @@ export default function App() {
                   onSelectionRotated={handleSelectionRotated}
                   onSelectionCleared={() => setLassoSelection(null)}
                   onTextTap={(x, y, existing, viewX, viewY) => {
-                    if (existing) {
+                    if (existing && activeTool !== 'TEXT') {
                       const alreadySelected =
                         lassoSelection &&
                         lassoSelection.textBoxIds.length === 1 &&
@@ -3020,6 +3112,7 @@ export default function App() {
                         return;
                       }
                     }
+                    setTextSelection({ start: 0, end: 0 });
                     setEditingText({
                       existing,
                       x: existing ? existing.x : x,
@@ -3035,6 +3128,7 @@ export default function App() {
                       isUnderline: existing?.isUnderline ?? textStyle.isUnderline,
                       isVertical: existing?.isVertical ?? textStyle.isVertical,
                       listStyle: existing?.listStyle ?? textStyle.listStyle,
+                      spans: existing?.spans ? [...existing.spans] : [],
                       linkUrl: existing?.linkUrl ?? '',
                     });
                   }}
@@ -3274,6 +3368,21 @@ export default function App() {
                           onClick={() => applyTextStylePatch({ colorArgb: argb })}
                         />
                       ))}
+                      {editingText && textSelection.end > textSelection.start && (
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: '2px 7px',
+                            borderRadius: 10,
+                            background: 'rgba(37,99,235,0.14)',
+                            color: '#2563eb',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          選択中
+                        </span>
+                      )}
                       {editingText && (
                         <button
                           className="btn-primary small"
@@ -3289,16 +3398,22 @@ export default function App() {
 
                 {/* Inline Direct TextBox Editor overlaid right on the canvas */}
                 {editingText && (() => {
-                  const cssFont =
-                    editingText.fontFamily === 'SERIF'
+                  const cssFontFor = (fam?: string) =>
+                    fam === 'SERIF'
                       ? 'Georgia, "Noto Serif JP", serif'
-                      : editingText.fontFamily === 'MONOSPACE'
+                      : fam === 'MONOSPACE'
                         ? 'ui-monospace, SFMono-Regular, Menlo, monospace'
-                        : editingText.fontFamily === 'ROUNDED'
+                        : fam === 'ROUNDED'
                           ? '"Hiragino Maru Gothic ProN", "M PLUS Rounded 1c", sans-serif'
                           : 'system-ui, -apple-system, sans-serif';
+                  const cssFont = cssFontFor(editingText.fontFamily);
                   const leftPx = Math.max(16, Math.min(window.innerWidth - 280, editingText.viewX ?? 120));
                   const topPx = Math.max(58, Math.min(window.innerHeight - 240, editingText.viewY ?? 140));
+                  const syncSel = (el: HTMLTextAreaElement) => {
+                    const s = el.selectionStart ?? 0;
+                    const en = el.selectionEnd ?? 0;
+                    setTextSelection((prev) => (prev.start === s && prev.end === en ? prev : { start: s, end: en }));
+                  };
                   return (
                     <>
                       <div
@@ -3333,6 +3448,10 @@ export default function App() {
                                   ? '☐ チェックリストを入力...'
                                   : 'テキストを入力...'
                           }
+                          onSelect={(e) => syncSel(e.currentTarget)}
+                          onKeyUp={(e) => syncSel(e.currentTarget)}
+                          onMouseUp={(e) => syncSel(e.currentTarget)}
+                          onTouchEnd={(e) => syncSel(e.currentTarget)}
                           onChange={(e) => {
                             const val = e.target.value;
                             const trimmed = val.trim();
@@ -3340,8 +3459,10 @@ export default function App() {
                             if (isUrl && editingText.text.trim() && !/^https?:\/\/\S+$/i.test(editingText.text.trim())) {
                               setEditingText({ ...editingText, linkUrl: trimmed });
                             } else {
-                              setEditingText({ ...editingText, text: val });
+                              const nextSpans = adjustWebTextSpans(editingText.text, val, editingText.spans);
+                              setEditingText({ ...editingText, text: val, spans: nextSpans });
                             }
+                            syncSel(e.currentTarget);
                           }}
                           style={{
                             width: '100%',
@@ -3358,6 +3479,53 @@ export default function App() {
                             lineHeight: 1.4,
                           }}
                         />
+                        {editingText.spans.length > 0 && editingText.text.length > 0 && (
+                          <div
+                            style={{
+                              marginTop: 4,
+                              padding: '4px 6px',
+                              borderRadius: 6,
+                              background: 'rgba(15,23,42,0.04)',
+                              whiteSpace: 'pre-wrap',
+                              wordBreak: 'break-word',
+                              lineHeight: 1.4,
+                            }}
+                          >
+                            {Array.from(editingText.text).map((ch, idx) => {
+                              let fam: string = editingText.fontFamily;
+                              let sz = editingText.fontSizePt;
+                              let col = editingText.colorArgb;
+                              let b = editingText.isBold;
+                              let it = editingText.isItalic;
+                              let ul = editingText.isUnderline;
+                              for (const sp of editingText.spans) {
+                                if (idx >= sp.start && idx < sp.end) {
+                                  if (sp.fontFamily !== undefined) fam = sp.fontFamily;
+                                  if (sp.fontSizePt !== undefined) sz = sp.fontSizePt;
+                                  if (sp.colorArgb !== undefined) col = sp.colorArgb;
+                                  if (sp.isBold !== undefined) b = sp.isBold;
+                                  if (sp.isItalic !== undefined) it = sp.isItalic;
+                                  if (sp.isUnderline !== undefined) ul = sp.isUnderline;
+                                }
+                              }
+                              return (
+                                <span
+                                  key={idx}
+                                  style={{
+                                    fontFamily: cssFontFor(fam),
+                                    fontSize: Math.max(10, Math.min(32, sz)),
+                                    color: argbToHex(col),
+                                    fontWeight: b ? 700 : 400,
+                                    fontStyle: it ? 'italic' : 'normal',
+                                    textDecoration: ul ? 'underline' : 'none',
+                                  }}
+                                >
+                                  {ch}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
                           <span style={{ fontSize: 10, color: '#64748b' }}>
                             {editingText.isVertical ? '縦書き ' : ''}
@@ -3437,6 +3605,7 @@ export default function App() {
                           const m = emptyLongPressMenu;
                           setEmptyLongPressMenu(null);
                           setActiveTool('TEXT');
+                          setTextSelection({ start: 0, end: 0 });
                           setEditingText({
                             x: m.pageX,
                             y: m.pageY,
@@ -3451,6 +3620,7 @@ export default function App() {
                             isUnderline: textStyle.isUnderline,
                             isVertical: textStyle.isVertical,
                             listStyle: textStyle.listStyle,
+                            spans: [],
                             linkUrl: '',
                           });
                         }}
@@ -3502,7 +3672,8 @@ export default function App() {
                             <button
                               className="icon-btn"
                               title="編集"
-                              onClick={() =>
+                              onClick={() => {
+                                setTextSelection({ start: 0, end: 0 });
                                 setEditingText({
                                   existing: selTb,
                                   x: selTb.x,
@@ -3518,9 +3689,10 @@ export default function App() {
                                   isUnderline: selTb.isUnderline ?? false,
                                   isVertical: selTb.isVertical ?? false,
                                   listStyle: selTb.listStyle ?? 'NONE',
+                                  spans: selTb.spans ? [...selTb.spans] : [],
                                   linkUrl: selTb.linkUrl ?? '',
-                                })
-                              }
+                                });
+                              }}
                             >
                               <Edit3 size={15} />
                             </button>

@@ -440,22 +440,23 @@ function formatListText(raw: string, listStyle?: string): string {
     .join('\n');
 }
 
+function resolveCssFontFamily(fontFamily?: string): string {
+  return fontFamily === 'SERIF'
+    ? '"Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif'
+    : fontFamily === 'MONOSPACE'
+    ? 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+    : fontFamily === 'ROUNDED'
+    ? '"Hiragino Maru Gothic ProN", "Yu Gothic", "Rounded Mplus 1c", sans-serif'
+    : '"Noto Sans JP", "Hiragino Sans", "Yu Gothic", "Meiryo", -apple-system, BlinkMacSystemFont, sans-serif';
+}
+
 function drawTextBox(ctx: CanvasRenderingContext2D, tb: TextBoxItem): void {
   if (!tb.text) return;
   ctx.save();
   const hasLink = Boolean(tb.linkUrl && tb.linkUrl.trim());
+  const baseFamily = resolveCssFontFamily(tb.fontFamily);
   ctx.fillStyle = hasLink ? '#2563eb' : argbToRgba(tb.colorArgb, 1);
-  const weight = tb.isBold ? '700 ' : '';
-  const italic = tb.isItalic ? 'italic ' : '';
-  const family =
-    tb.fontFamily === 'SERIF'
-      ? '"Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif'
-      : tb.fontFamily === 'MONOSPACE'
-      ? 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
-      : tb.fontFamily === 'ROUNDED'
-      ? '"Hiragino Maru Gothic ProN", "Yu Gothic", "Rounded Mplus 1c", sans-serif'
-      : '"Noto Sans JP", "Hiragino Sans", "Yu Gothic", "Meiryo", -apple-system, BlinkMacSystemFont, sans-serif';
-  ctx.font = `${italic}${weight}${tb.fontSizePt}px ${family}`;
+  ctx.font = `${tb.isItalic ? 'italic ' : ''}${tb.isBold ? '700 ' : ''}${tb.fontSizePt}px ${baseFamily}`;
   ctx.textBaseline = 'top';
 
   const displayText = formatListText(tb.text, tb.listStyle);
@@ -470,7 +471,7 @@ function drawTextBox(ctx: CanvasRenderingContext2D, tb: TextBoxItem): void {
         ctx.fillText(line[i], cx, tb.y + i * charStep);
       }
     });
-  } else {
+  } else if (!tb.spans || tb.spans.length === 0) {
     const lines = displayText.split('\n');
     const lineH = tb.fontSizePt * 1.35;
     const boxW = tb.maxWidthPt ?? 220;
@@ -490,6 +491,86 @@ function drawTextBox(ctx: CanvasRenderingContext2D, tb: TextBoxItem): void {
         ctx.lineTo(startX + w, ly + tb.fontSizePt + 1.5);
         ctx.stroke();
       }
+    });
+  } else {
+    // Rich per-span run rendering
+    const rawLines = tb.text.split('\n');
+    ctx.textAlign = 'left';
+    let rawOffset = 0;
+    let curY = tb.y;
+    rawLines.forEach((line, idx) => {
+      const tr = line.trim();
+      let prefix = '';
+      if (tr && tb.listStyle && tb.listStyle !== 'NONE') {
+        if (tb.listStyle === 'BULLET' && !tr.startsWith('• ') && !tr.startsWith('・')) prefix = '• ';
+        else if (tb.listStyle === 'NUMBERED' && !tr.startsWith(`${idx + 1}. `)) prefix = `${idx + 1}. `;
+        else if (tb.listStyle === 'CHECKLIST' && !tr.startsWith('☐ ') && !tr.startsWith('☑ ')) prefix = '☐ ';
+      }
+
+      // Resolve style per character in this line and coalesce into contiguous runs
+      type CharStyle = { fontFamily: string; fontSizePt: number; colorArgb: number; isBold: boolean; isItalic: boolean; isUnderline: boolean };
+      const runs: { text: string; style: CharStyle }[] = [];
+      const baseStyle: CharStyle = {
+        fontFamily: tb.fontFamily ?? 'SYSTEM',
+        fontSizePt: tb.fontSizePt,
+        colorArgb: tb.colorArgb,
+        isBold: !!tb.isBold,
+        isItalic: !!tb.isItalic,
+        isUnderline: !!tb.isUnderline || hasLink,
+      };
+      if (prefix) {
+        runs.push({ text: prefix, style: baseStyle });
+      }
+      for (let i = 0; i < line.length; i++) {
+        const absIdx = rawOffset + i;
+        const st: CharStyle = { ...baseStyle };
+        for (const sp of tb.spans!) {
+          if (absIdx >= sp.start && absIdx < sp.end) {
+            if (sp.fontFamily !== undefined) st.fontFamily = sp.fontFamily;
+            if (sp.fontSizePt !== undefined) st.fontSizePt = sp.fontSizePt;
+            if (sp.colorArgb !== undefined && !hasLink) st.colorArgb = sp.colorArgb;
+            if (sp.isBold !== undefined) st.isBold = sp.isBold;
+            if (sp.isItalic !== undefined) st.isItalic = sp.isItalic;
+            if (sp.isUnderline !== undefined) st.isUnderline = sp.isUnderline || hasLink;
+          }
+        }
+        const prev = runs[runs.length - 1];
+        if (
+          prev &&
+          prev.style.fontFamily === st.fontFamily &&
+          prev.style.fontSizePt === st.fontSizePt &&
+          prev.style.colorArgb === st.colorArgb &&
+          prev.style.isBold === st.isBold &&
+          prev.style.isItalic === st.isItalic &&
+          prev.style.isUnderline === st.isUnderline
+        ) {
+          prev.text += line[i];
+        } else {
+          runs.push({ text: line[i], style: st });
+        }
+      }
+
+      let maxLineSz = tb.fontSizePt;
+      for (const r of runs) if (r.style.fontSizePt > maxLineSz) maxLineSz = r.style.fontSizePt;
+      let curX = tb.x;
+      for (const r of runs) {
+        ctx.font = `${r.style.isItalic ? 'italic ' : ''}${r.style.isBold ? '700 ' : ''}${r.style.fontSizePt}px ${resolveCssFontFamily(r.style.fontFamily)}`;
+        ctx.fillStyle = hasLink ? '#2563eb' : argbToRgba(r.style.colorArgb, 1);
+        const yOff = (maxLineSz - r.style.fontSizePt) * 0.82;
+        ctx.fillText(r.text, curX, curY + yOff);
+        const w = ctx.measureText(r.text).width;
+        if (r.style.isUnderline) {
+          ctx.strokeStyle = hasLink ? '#2563eb' : argbToRgba(r.style.colorArgb, 1);
+          ctx.lineWidth = Math.max(0.8, r.style.fontSizePt * 0.06);
+          ctx.beginPath();
+          ctx.moveTo(curX, curY + yOff + r.style.fontSizePt + 1.5);
+          ctx.lineTo(curX + w, curY + yOff + r.style.fontSizePt + 1.5);
+          ctx.stroke();
+        }
+        curX += w;
+      }
+      curY += maxLineSz * 1.35;
+      rawOffset += line.length + 1;
     });
   }
   ctx.restore();

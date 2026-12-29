@@ -457,6 +457,17 @@ struct PastedImage: Codable, Identifiable, Equatable {
     }
 }
 
+struct TextStyleSpan: Codable, Equatable, Hashable {
+    var start: Int
+    var end: Int
+    var fontFamily: String? = nil
+    var fontSizePt: Double? = nil
+    var colorArgb: Int32? = nil
+    var isBold: Bool? = nil
+    var isItalic: Bool? = nil
+    var isUnderline: Bool? = nil
+}
+
 struct TextBoxItem: Codable, Identifiable, Equatable {
     var id: String = UUID().uuidString
     var text: String
@@ -472,6 +483,7 @@ struct TextBoxItem: Codable, Identifiable, Equatable {
     var fontFamily: String = "SYSTEM"
     var textAlign: String = "LEFT"
     var listStyle: String = "NONE"
+    var spans: [TextStyleSpan] = []
     var isVertical: Bool = false
     var linkUrl: String? = nil
     var groupId: String? = nil
@@ -492,6 +504,7 @@ struct TextBoxItem: Codable, Identifiable, Equatable {
         fontFamily: String = "SYSTEM",
         textAlign: String = "LEFT",
         listStyle: String = "NONE",
+        spans: [TextStyleSpan] = [],
         isVertical: Bool = false,
         linkUrl: String? = nil,
         groupId: String? = nil,
@@ -502,6 +515,7 @@ struct TextBoxItem: Codable, Identifiable, Equatable {
         self.colorArgb = colorArgb; self.isBold = isBold
         self.isItalic = isItalic; self.isUnderline = isUnderline
         self.fontFamily = fontFamily; self.textAlign = textAlign; self.listStyle = listStyle
+        self.spans = spans
         self.isVertical = isVertical
         self.linkUrl = linkUrl; self.groupId = groupId; self.zIndex = zIndex
     }
@@ -522,6 +536,7 @@ struct TextBoxItem: Codable, Identifiable, Equatable {
         fontFamily = try c.decodeIfPresent(String.self, forKey: .fontFamily) ?? "SYSTEM"
         textAlign = try c.decodeIfPresent(String.self, forKey: .textAlign) ?? "LEFT"
         listStyle = try c.decodeIfPresent(String.self, forKey: .listStyle) ?? "NONE"
+        spans = try c.decodeIfPresent([TextStyleSpan].self, forKey: .spans) ?? []
         isVertical = try c.decodeIfPresent(Bool.self, forKey: .isVertical) ?? false
         linkUrl = try c.decodeIfPresent(String.self, forKey: .linkUrl)
         groupId = try c.decodeIfPresent(String.self, forKey: .groupId)
