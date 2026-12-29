@@ -1553,7 +1553,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
 
     // MARK: - CoreGraphics Draw
 
-    private func pageContentKey(nbId: String, nbUpdatedAt: Int64, page p: PageData, isCur: Bool, store: NotebookStore) -> String {
+    private func pageContentKey(nbId: String, nbUpdatedAt: Int64, page p: PageData, isCur: Bool, store: AppStore) -> String {
         var h = Hasher()
         h.combine(nbId)
         h.combine(nbUpdatedAt)
