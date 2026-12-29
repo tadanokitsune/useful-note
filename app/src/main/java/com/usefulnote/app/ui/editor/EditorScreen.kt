@@ -255,7 +255,7 @@ fun EditorScreen(
     onApplyPdfHighlight: () -> Unit = {},
     onApplyPdfUnderline: () -> Unit = {},
     onSearchPdfTextWeb: (String) -> Unit = {},
-    onExport: (ExportFormat, ExportScope, ExportAction, Boolean, Boolean, Boolean, Set<Int>) -> Unit
+    onExport: (ExportFormat, ExportScope, ExportAction, Boolean, Boolean, Boolean, Set<Int>, String, Boolean, Boolean) -> Unit
 ) {
     val notebook = state.currentNotebook ?: return
     val page = state.currentPage ?: return
@@ -297,6 +297,9 @@ fun EditorScreen(
     var rulerVisible by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
     var isPresentationMode by remember { mutableStateOf(false) }
+    var presentationMirrorMode by remember { mutableStateOf(PresentationMirrorMode.PRESENTER_PAGE) }
+    var showPresentationMirrorDialog by remember { mutableStateOf(false) }
+    val hideEditorChrome = isPresentationMode && presentationMirrorMode != PresentationMirrorMode.FULL_SCREEN
     var isReadOnlyMode by remember { mutableStateOf(false) }
     var isEyedropperMode by remember { mutableStateOf(false) }
     var showBookmarkDialog by remember { mutableStateOf(false) }
@@ -919,10 +922,7 @@ fun EditorScreen(
                 label = "プレゼン",
                 selected = isPresentationMode,
                 onClick = {
-                    showPageSidebar = false
-                    onSelectionCleared()
-                    isPresentationMode = true
-                    fitToScreenVersion++
+                    showPresentationMirrorDialog = true
                 }
             )
 
@@ -965,7 +965,7 @@ fun EditorScreen(
 
     Scaffold(
         topBar = {
-            if (!isFullscreen && !isPresentationMode) {
+            if (!isFullscreen && !hideEditorChrome) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1207,7 +1207,7 @@ fun EditorScreen(
             }
         },
         bottomBar = {
-            if (!isFullscreen && !isPresentationMode && !isReadOnlyMode && state.preferences.bottomToolbarMode && !state.isZoomBoxVisible) {
+            if (!isFullscreen && !hideEditorChrome && !isReadOnlyMode && state.preferences.bottomToolbarMode && !state.isZoomBoxVisible) {
                 Surface(
                     tonalElevation = 4.dp,
                     shadowElevation = 6.dp
@@ -1255,7 +1255,7 @@ fun EditorScreen(
                             view.inputMode = state.preferences.inputMode
                             view.fingerRole = state.preferences.fingerRole
                             view.autoFillClosedShapes = state.preferences.autoFillClosedShapes
-                            view.isZoomLocked = state.preferences.zoomLockEnabled
+                            view.isZoomLocked = state.preferences.zoomLockEnabled || (isPresentationMode && presentationMirrorMode == PresentationMirrorMode.FULL_PAGE)
                             view.stabilizationConfig = state.currentStabilization
                             view.holdToSnapEnabled = state.preferences.holdToSnapEnabled
                             view.holdToSnapDelayMs = state.preferences.holdToSnapDelayMs
@@ -1344,7 +1344,7 @@ fun EditorScreen(
                                     view.inputMode = state.preferences.inputMode
                                     view.fingerRole = state.preferences.fingerRole
                                     view.autoFillClosedShapes = state.preferences.autoFillClosedShapes
-                                    view.isZoomLocked = state.preferences.zoomLockEnabled
+                                    view.isZoomLocked = state.preferences.zoomLockEnabled || (isPresentationMode && presentationMirrorMode == PresentationMirrorMode.FULL_PAGE)
                                     view.stabilizationConfig = state.currentStabilization
                                     view.holdToSnapEnabled = state.preferences.holdToSnapEnabled
                                     view.holdToSnapDelayMs = state.preferences.holdToSnapDelayMs
@@ -1584,6 +1584,17 @@ fun EditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            IconButton(
+                                onClick = { showPresentationMirrorDialog = true },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    presentationMirrorMode.icon,
+                                    contentDescription = "ミラーリング設定",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             IconButton(
                                 onClick = { onSelectPage(state.currentPageIndex - 1) },
                                 enabled = state.currentPageIndex > 0,
@@ -2632,6 +2643,8 @@ fun EditorScreen(
 
     if (showExportDialog) {
         ExportDialog(
+            notebookTitle = notebook.title,
+            currentPageNumber = state.currentPageIndex + 1,
             hasLassoSelection = !state.lassoSelection.isEmpty,
             selectedPageCount = exportSelectedPageIndices.size,
             initialScope = exportInitialScope,
@@ -2639,10 +2652,41 @@ fun EditorScreen(
             pageCount = notebook.pages.size,
             isExporting = state.isExporting,
             onDismiss = { showExportDialog = false },
-            onExecuteExport = { fmt, scope, action, includeBg, includeAnn, asZip ->
+            onExecuteExport = { fmt, scope, action, includeBg, includeAnn, asZip, customName, pdfFlat, pdfOcr ->
                 showExportDialog = false
-                onExport(fmt, scope, action, includeBg, includeAnn, asZip, exportSelectedPageIndices)
+                onExport(fmt, scope, action, includeBg, includeAnn, asZip, exportSelectedPageIndices, customName, pdfFlat, pdfOcr)
             }
+        )
+    }
+
+    if (showPresentationMirrorDialog) {
+        PresentationMirrorDialog(
+            currentMode = presentationMirrorMode,
+            isPresenting = isPresentationMode,
+            onSelectMode = { mode ->
+                presentationMirrorMode = mode
+                if (mode == PresentationMirrorMode.FULL_PAGE) {
+                    fitToScreenVersion++
+                }
+                if (!isPresentationMode) {
+                    showPageSidebar = false
+                    onSelectionCleared()
+                    isPresentationMode = true
+                }
+            },
+            onTogglePresentation = {
+                if (isPresentationMode) {
+                    isPresentationMode = false
+                } else {
+                    showPageSidebar = false
+                    onSelectionCleared()
+                    isPresentationMode = true
+                    if (presentationMirrorMode == PresentationMirrorMode.FULL_PAGE) {
+                        fitToScreenVersion++
+                    }
+                }
+            },
+            onDismiss = { showPresentationMirrorDialog = false }
         )
     }
 

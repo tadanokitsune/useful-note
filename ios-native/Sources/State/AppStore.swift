@@ -15,6 +15,38 @@ struct PdfGestureSelection: Identifiable, Equatable {
     let rectPt: RectBounds
 }
 
+enum PresentationMirrorMode: String, CaseIterable, Identifiable {
+    case fullScreen
+    case presenterPage
+    case fullPage
+
+    var id: String { rawValue }
+
+    var titleJa: String {
+        switch self {
+        case .fullScreen: return "画面全体をミラーリング"
+        case .presenterPage: return "講演者が見るページをミラーリング"
+        case .fullPage: return "ページ全体をミラーリング"
+        }
+    }
+
+    var subtitleJa: String {
+        switch self {
+        case .fullScreen: return "聴衆に講演者が見ている画面がそのまま表示されます"
+        case .presenterPage: return "聴衆にはツールバー等の不要なUIは表示されません"
+        case .fullPage: return "聴衆には不要なUIや拡大/縮小は表示されません"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .fullScreen: return "display"
+        case .presenterPage: return "rectangle.on.rectangle"
+        case .fullPage: return "doc.richtext"
+        }
+    }
+}
+
 @MainActor
 final class AppStore: ObservableObject {
     let repository = NotebookRepository.shared
@@ -38,6 +70,7 @@ final class AppStore: ObservableObject {
 
     @Published var isReadOnly: Bool = false
     @Published var isPresentation: Bool = false
+    @Published var presentationMirrorMode: PresentationMirrorMode = .presenterPage
     @Published var isDualView: Bool = false
     @Published var dualSecondaryPageIndex: Int = 0
     @Published var isZoomBoxOpen: Bool = false

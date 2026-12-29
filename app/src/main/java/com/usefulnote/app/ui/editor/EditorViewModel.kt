@@ -2153,6 +2153,9 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         includeAnnotations: Boolean = true,
         packAsZip: Boolean = false,
         selectedPageIndices: Set<Int> = emptySet(),
+        customFileName: String? = null,
+        pdfFlattened: Boolean = true,
+        includeSearchableOcr: Boolean = true,
         onResult: (ExportResult) -> Unit
     ) {
         val state = _uiState.value
@@ -2169,7 +2172,10 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
                 selectedPageIndices = selectedPageIndices,
                 includePaperBackground = includePaperBackground,
                 includeAnnotations = includeAnnotations,
-                packAsZip = packAsZip
+                packAsZip = packAsZip,
+                customFileName = customFileName,
+                pdfFlattened = pdfFlattened,
+                includeSearchableOcr = includeSearchableOcr
             )
             _uiState.update { it.copy(isExporting = false) }
             showBanner(result.message)

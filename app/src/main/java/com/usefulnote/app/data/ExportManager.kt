@@ -46,13 +46,16 @@ enum class ExportScope(val labelJa: String) {
 enum class ExportAction(val labelJa: String) {
     DOWNLOAD("ダウンロード保存"),
     COPY("クリップボードにコピー"),
-    SHARE("共有")
+    SHARE("共有"),
+    PRINT("プリント")
 }
 
 data class ExportResult(
     val success: Boolean,
     val message: String,
-    val shareIntent: Intent? = null
+    val shareIntent: Intent? = null,
+    val printFile: File? = null,
+    val printJobName: String? = null
 )
 
 /**
@@ -100,12 +103,22 @@ class ExportManager(
         selectedPageIndices: Set<Int> = emptySet(),
         includePaperBackground: Boolean = true,
         includeAnnotations: Boolean = true,
-        packAsZip: Boolean = false
+        packAsZip: Boolean = false,
+        customFileName: String? = null,
+        pdfFlattened: Boolean = true,
+        includeSearchableOcr: Boolean = true
     ): ExportResult = withContext(Dispatchers.IO) {
         runCatching {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val safeTitle = notebook.title.replace(Regex("[^\\p{L}\\p{N}_-]"), "_").ifBlank { "note" }
-            val fileName = "${safeTitle}_${timestamp}.${format.extension}"
+            val rawBase = customFileName?.trim()?.takeIf { it.isNotEmpty() } ?: notebook.title
+            val safeTitle = rawBase.replace(Regex("[/\\\\:*?\"<>|]"), "_").ifBlank { "note" }
+            val effectiveFormat = if (action == ExportAction.PRINT) ExportFormat.PDF else format
+            val fileName = if (!customFileName.isNullOrBlank()) {
+                val lower = safeTitle.lowercase(Locale.US)
+                if (lower.endsWith(".${effectiveFormat.extension}")) safeTitle else "${safeTitle}.${effectiveFormat.extension}"
+            } else {
+                "${safeTitle}_${timestamp}.${effectiveFormat.extension}"
+            }
             val tempFile = File(exportCacheDir, fileName)
 
             val targetIndices: List<Int> = when (scope) {
@@ -119,8 +132,8 @@ class ExportManager(
             }
 
             // Multi-page image export (individual files OR bundled ZIP)
-            if (format != ExportFormat.PDF && scope != ExportScope.LASSO_SELECTION && targetIndices.size > 1) {
-                val compressFormat = if (format == ExportFormat.JPEG) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
+            if (effectiveFormat != ExportFormat.PDF && scope != ExportScope.LASSO_SELECTION && targetIndices.size > 1) {
+                val compressFormat = if (effectiveFormat == ExportFormat.JPEG) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
                 val renderedFiles = mutableListOf<Pair<String, File>>()
                 for (pIdx in targetIndices) {
                     val page = notebook.pages[pIdx]
@@ -133,9 +146,9 @@ class ExportManager(
                         page = pToRender,
                         pdfBackground = pdfBg,
                         scaleFactor = 3.0f,
-                        includePaperBackground = includePaperBackground || format == ExportFormat.JPEG
+                        includePaperBackground = includePaperBackground || effectiveFormat == ExportFormat.JPEG
                     )
-                    val pageFileName = "${safeTitle}_P${(pIdx + 1).toString().padStart(2, '0')}_${timestamp}.${format.extension}"
+                    val pageFileName = "${safeTitle}_P${(pIdx + 1).toString().padStart(2, '0')}.${effectiveFormat.extension}"
                     val outFile = File(exportCacheDir, pageFileName)
                     FileOutputStream(outFile).use { fos -> bmp.compress(compressFormat, 95, fos) }
                     bmp.recycle()
@@ -143,7 +156,7 @@ class ExportManager(
                 }
 
                 if (packAsZip) {
-                    val zipName = "${safeTitle}_${timestamp}.zip"
+                    val zipName = "${safeTitle}.zip"
                     val zipFile = File(exportCacheDir, zipName)
                     ZipOutputStream(FileOutputStream(zipFile)).use { zos ->
                         for ((entryName, file) in renderedFiles) {
@@ -165,7 +178,7 @@ class ExportManager(
                             }
                             ExportResult(true, "ZIP (${renderedFiles.size}枚) をクリップボードにコピーしました")
                         }
-                        ExportAction.SHARE -> {
+                        ExportAction.SHARE, ExportAction.PRINT -> {
                             val uri = fileProviderUri(zipFile)
                             val intent = Intent(Intent.ACTION_SEND).apply {
                                 type = "application/zip"
@@ -180,9 +193,9 @@ class ExportManager(
                     return@runCatching when (action) {
                         ExportAction.DOWNLOAD -> {
                             renderedFiles.forEach { (name, file) ->
-                                saveToMediaStore(file, name, format)
+                                saveToMediaStore(file, name, effectiveFormat)
                             }
-                            ExportResult(true, "${renderedFiles.size}枚の${format.labelJa}画像を保存しました (Pictures/UfulNote)")
+                            ExportResult(true, "${renderedFiles.size}枚の${effectiveFormat.labelJa}画像を保存しました (Pictures/UfulNote)")
                         }
                         ExportAction.COPY -> {
                             val first = renderedFiles.first()
@@ -193,24 +206,32 @@ class ExportManager(
                             }
                             ExportResult(true, "Androidのクリップボードは1枚ずつのため1枚目をコピーしました（一括は保存またはZIPをご利用ください）")
                         }
-                        ExportAction.SHARE -> {
+                        ExportAction.SHARE, ExportAction.PRINT -> {
                             val uris = ArrayList<Uri>(renderedFiles.map { fileProviderUri(it.second) })
                             val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                                type = format.mimeType
+                                type = effectiveFormat.mimeType
                                 putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
                                 putExtra(Intent.EXTRA_SUBJECT, notebook.title)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                            ExportResult(true, "${renderedFiles.size}枚の画像を共有します", shareIntent = Intent.createChooser(intent, "${format.labelJa}を共有"))
+                            ExportResult(true, "${renderedFiles.size}枚の画像を共有します", shareIntent = Intent.createChooser(intent, "${effectiveFormat.labelJa}を共有"))
                         }
                     }
                 }
             }
 
-            when (format) {
+            when (effectiveFormat) {
                 ExportFormat.PDF -> {
                     val pagesToExport = targetIndices.map { notebook.pages[it] }
-                    writePdfFile(notebook.id, pagesToExport, tempFile, includePaperBackground, includeAnnotations)
+                    writePdfFile(
+                        notebookId = notebook.id,
+                        pages = pagesToExport,
+                        outFile = tempFile,
+                        includePaperBackground = includePaperBackground,
+                        includeAnnotations = includeAnnotations,
+                        pdfFlattened = pdfFlattened && action != ExportAction.PRINT,
+                        includeSearchableOcr = includeSearchableOcr && action != ExportAction.PRINT
+                    )
                 }
 
                 ExportFormat.JPEG, ExportFormat.PNG -> {
@@ -268,7 +289,7 @@ class ExportManager(
 
             when (action) {
                 ExportAction.DOWNLOAD -> {
-                    val savedPath = saveToMediaStore(tempFile, fileName, format)
+                    val savedPath = saveToMediaStore(tempFile, fileName, effectiveFormat)
                     ExportResult(true, "保存しました: $savedPath")
                 }
 
@@ -279,19 +300,23 @@ class ExportManager(
                         val clip = ClipData.newUri(context.contentResolver, fileName, uri)
                         clipboard.setPrimaryClip(clip)
                     }
-                    ExportResult(true, "${format.labelJa}をクリップボードにコピーしました")
+                    ExportResult(true, "${effectiveFormat.labelJa}をクリップボードにコピーしました")
                 }
 
                 ExportAction.SHARE -> {
                     val uri = fileProviderUri(tempFile)
                     val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = format.mimeType
+                        type = effectiveFormat.mimeType
                         putExtra(Intent.EXTRA_STREAM, uri)
                         putExtra(Intent.EXTRA_SUBJECT, notebook.title)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    val chooser = Intent.createChooser(intent, "${format.labelJa}を共有")
+                    val chooser = Intent.createChooser(intent, "${effectiveFormat.labelJa}を共有")
                     ExportResult(true, "共有シートを開きます", shareIntent = chooser)
+                }
+
+                ExportAction.PRINT -> {
+                    ExportResult(true, "プリント画面を開きます", printFile = tempFile, printJobName = safeTitle)
                 }
             }
         }.getOrElse { e ->
@@ -304,28 +329,69 @@ class ExportManager(
         pages: List<PageData>,
         outFile: File,
         includePaperBackground: Boolean,
-        includeAnnotations: Boolean
+        includeAnnotations: Boolean,
+        pdfFlattened: Boolean = true,
+        includeSearchableOcr: Boolean = true
     ) {
         val document = PdfDocument()
         try {
             pages.forEachIndexed { idx, page ->
-                val pageInfo = PdfDocument.PageInfo.Builder(
-                    page.widthPt.roundToInt().coerceAtLeast(72),
-                    page.heightPt.roundToInt().coerceAtLeast(72),
-                    idx + 1
-                ).create()
+                val pw = page.widthPt.roundToInt().coerceAtLeast(72)
+                val ph = page.heightPt.roundToInt().coerceAtLeast(72)
+                val pageInfo = PdfDocument.PageInfo.Builder(pw, ph, idx + 1).create()
                 val pdfPage = document.startPage(pageInfo)
                 val pdfBg = page.pdfFileName?.let { fn ->
                     page.pdfPageIndex?.let { pIdx -> pdfImporter.renderPdfPage(notebookId, fn, pIdx, 3.0f) }
                 }
                 val pageToRender = preparePageForExport(page, includePaperBackground, includeAnnotations)
-                StrokeRenderer.renderPage(
-                    canvas = pdfPage.canvas,
-                    page = pageToRender,
-                    pdfBackground = pdfBg,
-                    imageProvider = { repository.getImageBitmapSync(notebookId, it) },
-                    includePaperBackground = true
-                )
+                if (pdfFlattened) {
+                    val bmp = renderPageBitmap(
+                        notebookId = notebookId,
+                        page = pageToRender,
+                        pdfBackground = pdfBg,
+                        scaleFactor = 2.5f,
+                        includePaperBackground = true
+                    )
+                    pdfPage.canvas.drawBitmap(
+                        bmp,
+                        null,
+                        android.graphics.RectF(0f, 0f, pw.toFloat(), ph.toFloat()),
+                        android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+                    )
+                    bmp.recycle()
+                } else {
+                    StrokeRenderer.renderPage(
+                        canvas = pdfPage.canvas,
+                        page = pageToRender,
+                        pdfBackground = pdfBg,
+                        imageProvider = { repository.getImageBitmapSync(notebookId, it) },
+                        includePaperBackground = true
+                    )
+                }
+
+                if (includeSearchableOcr && includeAnnotations) {
+                    val ocrLines = buildList {
+                        val rec = page.recognizedText.trim()
+                        if (rec.isNotEmpty()) addAll(rec.lines())
+                        page.textBoxes.forEach { tb ->
+                            val t = tb.text.trim()
+                            if (t.isNotEmpty()) addAll(t.lines())
+                        }
+                    }
+                    if (ocrLines.isNotEmpty()) {
+                        val invisiblePaint = android.graphics.Paint().apply {
+                            color = android.graphics.Color.TRANSPARENT
+                            textSize = 9f
+                        }
+                        var y = 16f
+                        for (line in ocrLines) {
+                            if (y > ph - 12f) break
+                            pdfPage.canvas.drawText(line, 12f, y, invisiblePaint)
+                            y += 12f
+                        }
+                    }
+                }
+
                 document.finishPage(pdfPage)
             }
             FileOutputStream(outFile).use { fos ->

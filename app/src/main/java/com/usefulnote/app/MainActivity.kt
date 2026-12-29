@@ -395,9 +395,61 @@ class MainActivity : ComponentActivity() {
                                 viewModel.showBanner("辞書・Web検索を開けませんでした")
                             }
                         },
-                        onExport = { fmt, scope, action, includeBg, includeAnn, asZip, selectedPages ->
-                            viewModel.exportNote(fmt, scope, action, includeBg, includeAnn, asZip, selectedPages) { result ->
+                        onExport = { fmt, scope, action, includeBg, includeAnn, asZip, selectedPages, customFileName, pdfFlattened, includeSearchableOcr ->
+                            viewModel.exportNote(
+                                format = fmt,
+                                scope = scope,
+                                action = action,
+                                includePaperBackground = includeBg,
+                                includeAnnotations = includeAnn,
+                                packAsZip = asZip,
+                                selectedPageIndices = selectedPages,
+                                customFileName = customFileName,
+                                pdfFlattened = pdfFlattened,
+                                includeSearchableOcr = includeSearchableOcr
+                            ) { result ->
                                 result.shareIntent?.let { startActivity(it) }
+                                result.printFile?.let { file ->
+                                    val pm = getSystemService(android.content.Context.PRINT_SERVICE) as? android.print.PrintManager
+                                    val jobName = result.printJobName ?: "UfulNote"
+                                    pm?.print(jobName, object : android.print.PrintDocumentAdapter() {
+                                        override fun onLayout(
+                                            oldAttributes: android.print.PrintAttributes?,
+                                            newAttributes: android.print.PrintAttributes?,
+                                            cancellationSignal: android.os.CancellationSignal?,
+                                            callback: LayoutResultCallback?,
+                                            extras: android.os.Bundle?
+                                        ) {
+                                            if (cancellationSignal?.isCanceled == true) {
+                                                callback?.onLayoutCancelled()
+                                                return
+                                            }
+                                            val info = android.print.PrintDocumentInfo.Builder("$jobName.pdf")
+                                                .setContentType(android.print.PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                                                .setPageCount(android.print.PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                                                .build()
+                                            callback?.onLayoutFinished(info, true)
+                                        }
+
+                                        override fun onWrite(
+                                            pages: Array<out android.print.PageRange>?,
+                                            destination: android.os.ParcelFileDescriptor?,
+                                            cancellationSignal: android.os.CancellationSignal?,
+                                            callback: WriteResultCallback?
+                                        ) {
+                                            try {
+                                                file.inputStream().use { input ->
+                                                    java.io.FileOutputStream(destination?.fileDescriptor).use { output ->
+                                                        input.copyTo(output)
+                                                    }
+                                                }
+                                                callback?.onWriteFinished(arrayOf(android.print.PageRange.ALL_PAGES))
+                                            } catch (e: Exception) {
+                                                callback?.onWriteFailed(e.message)
+                                            }
+                                        }
+                                    }, null)
+                                }
                             }
                         }
                     )

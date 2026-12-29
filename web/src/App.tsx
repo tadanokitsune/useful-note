@@ -43,6 +43,10 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  Printer,
+  Monitor,
+  FileText,
   FolderPlus,
   Star,
   BookOpen,
@@ -106,6 +110,7 @@ import { recognizeCanvasText } from './engine/OcrEngine';
 import {
   captureLassoRegionHiRes,
   exportPagesAsPdf,
+  printNotebookPages,
   renderPageToHiResCanvas,
   triggerDownload,
 } from './engine/ExportEngine';
@@ -184,6 +189,9 @@ export default function App() {
   const [isDualView, setIsDualView] = useState(false);
   const [secondaryPageIdx, setSecondaryPageIdx] = useState(0);
   const [isPresentation, setIsPresentation] = useState(false);
+  const [presentationMirrorMode, setPresentationMirrorMode] = useState<'FULL_SCREEN' | 'PRESENTER_PAGE' | 'FULL_PAGE'>('PRESENTER_PAGE');
+  const [showPresentationModal, setShowPresentationModal] = useState(false);
+  const hideEditorChrome = isPresentation && presentationMirrorMode !== 'FULL_SCREEN';
   const [isReadOnly, setIsReadOnly] = useState(false);
   const [isEyedropper, setIsEyedropper] = useState(false);
   const [fitTrigger, setFitTrigger] = useState(0);
@@ -194,8 +202,13 @@ export default function App() {
   const [showSidebar, setShowSidebar] = useState(false);
   const [showTabDropdown, setShowTabDropdown] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [exportStep, setExportStep] = useState<'menu' | 'detail'>('menu');
   const [exportFormat, setExportFormat] = useState<'PDF' | 'PNG' | 'JPEG'>('PDF');
   const [exportScope, setExportScope] = useState<'CURRENT' | 'ALL'>('ALL');
+  const [exportFileName, setExportFileName] = useState('');
+  const [exportPdfFlattened, setExportPdfFlattened] = useState(true);
+  const [exportPdfSearchableOcr, setExportPdfSearchableOcr] = useState(true);
+  const [exportShowOptions, setExportShowOptions] = useState(true);
   const [exportIncludeBg, setExportIncludeBg] = useState(true);
   const [exportIncludeAnnotations, setExportIncludeAnnotations] = useState(true);
   const [exportAsZip, setExportAsZip] = useState(false);
@@ -755,16 +768,22 @@ export default function App() {
         exportScope === 'ALL' && currentNotebook.pages.length > 1
           ? currentNotebook.pages.map((_, i) => i)
           : [currentPageIdx];
+      const baseName = (exportFileName.trim() || currentNotebook.title).replace(/[/\\:*?"<>|]/g, '_');
 
       if (exportFormat === 'PDF') {
         const preparedNb: Notebook = {
           ...currentNotebook,
           pages: currentNotebook.pages.map(preparePageForExport),
         };
-        const bytes = await exportPagesAsPdf(preparedNb, targetIndices, imageMap, exportIncludeBg);
+        const bytes = await exportPagesAsPdf(preparedNb, targetIndices, imageMap, exportIncludeBg, {
+          flattened: exportPdfFlattened,
+          includeSearchableOcr: exportPdfSearchableOcr,
+          title: baseName,
+        });
+        const pdfName = baseName.toLowerCase().endsWith('.pdf') ? baseName : `${baseName}.pdf`;
         triggerDownload(
           new Blob([bytes as unknown as BlobPart], { type: 'application/pdf' }),
-          `${currentNotebook.title}.pdf`
+          pdfName
         );
       } else {
         const mime = exportFormat === 'PNG' ? 'image/png' : 'image/jpeg';
@@ -780,12 +799,12 @@ export default function App() {
             if (blob) {
               const buf = new Uint8Array(await blob.arrayBuffer());
               const num = String(idx + 1).padStart(2, '0');
-              zipEntries.push({ name: `${currentNotebook.title}_P${num}.${ext}`, data: buf });
+              zipEntries.push({ name: `${baseName}_P${num}.${ext}`, data: buf });
             }
           }
           if (zipEntries.length > 0) {
             const zipBlob = createZipBlob(zipEntries);
-            triggerDownload(zipBlob, `${currentNotebook.title}_images.zip`);
+            triggerDownload(zipBlob, `${baseName}_images.zip`);
           }
         } else {
           for (const idx of targetIndices) {
@@ -793,8 +812,11 @@ export default function App() {
             const hiRes = await renderPageToHiResCanvas(pg, imageMap, includePaper, targetIndices.length > 1 ? 2.5 : 3.5);
             const blob = await new Promise<Blob | null>((res) => hiRes.toBlob(res, mime, 0.95));
             if (blob) {
-              const num = targetIndices.length > 1 ? String(idx + 1).padStart(2, '0') : String(idx + 1);
-              triggerDownload(blob, `${currentNotebook.title}_P${num}.${ext}`);
+              const fileName =
+                targetIndices.length === 1
+                  ? `${baseName}.${ext}`
+                  : `${baseName}_P${String(idx + 1).padStart(2, '0')}.${ext}`;
+              triggerDownload(blob, fileName);
             }
           }
         }
@@ -803,6 +825,22 @@ export default function App() {
       showBanner('書き出しが完了しました');
     } catch (err) {
       showBanner(`書き出しエラー: ${(err as Error).message}`);
+    }
+  };
+
+  const handlePrint = async () => {
+    if (!currentNotebook) return;
+    setShowExportModal(false);
+    showBanner('印刷の準備をしています...');
+    try {
+      const preparedNb: Notebook = {
+        ...currentNotebook,
+        pages: currentNotebook.pages.map(preparePageForExport),
+      };
+      const indices = currentNotebook.pages.map((_, i) => i);
+      await printNotebookPages(preparedNb, indices, imageMap, exportIncludeBg);
+    } catch (err) {
+      showBanner(`印刷エラー: ${(err as Error).message}`);
     }
   };
 
@@ -2328,7 +2366,7 @@ export default function App() {
       ) : (
         /* ==================== EDITOR SCREEN ==================== */
         <>
-          {!isPresentation && (
+          {!hideEditorChrome && (
             <>
               <header className="editor-header">
                 <div className="row-gap">
@@ -2457,14 +2495,21 @@ export default function App() {
                     <Eye size={17} />
                   </button>
                   <button
-                    className="icon-btn"
-                    onClick={() => setIsPresentation(true)}
+                    className={`icon-btn ${isPresentation ? 'active' : ''}`}
+                    onClick={() => setShowPresentationModal(true)}
                     title={t('presentation')}
                   >
                     <Presentation size={17} />
                   </button>
                   {renderCloudStatusWidget()}
-                  <button className="icon-btn" onClick={() => setShowExportModal(true)} title={t('export')}>
+                  <button
+                    className="icon-btn"
+                    onClick={() => {
+                      setExportStep('menu');
+                      setShowExportModal(true);
+                    }}
+                    title={t('export')}
+                  >
                     <Download size={17} />
                   </button>
                   <div style={{ position: 'relative' }}>
@@ -4132,6 +4177,14 @@ export default function App() {
               <button
                 className="icon-btn"
                 style={{ color: '#fff' }}
+                title="プレゼンテーション設定"
+                onClick={() => setShowPresentationModal(true)}
+              >
+                <Monitor size={17} />
+              </button>
+              <button
+                className="icon-btn"
+                style={{ color: '#fff' }}
                 disabled={currentPageIdx <= 0}
                 onClick={() => setCurrentPageIdx((i) => Math.max(0, i - 1))}
               >
@@ -4520,90 +4573,413 @@ export default function App() {
         />
       )}
 
-      {/* Export Modal */}
+      {/* Export / Print 2-Step Modal */}
       {showExportModal && currentNotebook && (
         <div className="modal-backdrop" onClick={() => setShowExportModal(false)}>
-          <div className="modal-card small" onClick={(e) => e.stopPropagation()}>
-            <h3>{t('export_title')}</h3>
-            <div className="modal-body">
-              <div className="form-row">
-                <label>{t('export_format')}</label>
-                <div className="chip-row">
-                  {(['PDF', 'PNG', 'JPEG'] as const).map((fmt) => (
-                    <button key={fmt} className={`chip ${exportFormat === fmt ? 'active' : ''}`} onClick={() => setExportFormat(fmt)}>
-                      {fmt}
-                    </button>
-                  ))}
+          <div className="modal-card small" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
+            {exportStep === 'menu' ? (
+              <>
+                <h3 style={{ marginBottom: 12 }}>書き出す</h3>
+                <div
+                  style={{
+                    background: 'var(--bg-elevated, #f8fafc)',
+                    borderRadius: 16,
+                    border: '1px solid var(--border, #e2e8f0)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExportScope('CURRENT');
+                      setExportFileName(`${currentNotebook.title}_P${currentPageIdx + 1}`);
+                      setExportStep('detail');
+                    }}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 12,
+                      padding: '14px 16px',
+                      background: 'transparent',
+                      border: 'none',
+                      borderBottom: '1px solid var(--border, #e2e8f0)',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      color: 'inherit',
+                      fontSize: 15,
+                    }}
+                  >
+                    <FileText size={19} />
+                    <span style={{ flex: 1 }}>このページを書き出す</span>
+                    <ChevronRight size={16} style={{ opacity: 0.45 }} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExportScope('ALL');
+                      setExportFileName(currentNotebook.title);
+                      setExportStep('detail');
+                    }}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 12,
+                      padding: '14px 16px',
+                      background: 'transparent',
+                      border: 'none',
+                      borderBottom: '1px solid var(--border, #e2e8f0)',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      color: 'inherit',
+                      fontSize: 15,
+                    }}
+                  >
+                    <BookOpen size={19} />
+                    <span style={{ flex: 1 }}>すべてを書き出す</span>
+                    <ChevronRight size={16} style={{ opacity: 0.45 }} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrint}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 12,
+                      padding: '14px 16px',
+                      background: 'transparent',
+                      border: 'none',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      color: 'inherit',
+                      fontSize: 15,
+                    }}
+                  >
+                    <Printer size={19} />
+                    <span style={{ flex: 1 }}>プリント</span>
+                    <ChevronRight size={16} style={{ opacity: 0.45 }} />
+                  </button>
                 </div>
-              </div>
-              {currentNotebook.pages.length > 1 && (
-                <div className="form-row">
-                  <label>対象範囲</label>
-                  <div className="chip-row">
+                <div className="modal-actions" style={{ marginTop: 14 }}>
+                  <button className="btn-secondary" onClick={() => setShowExportModal(false)}>
+                    {t('cancel')}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => setExportStep('menu')}
+                    title="戻る"
+                  >
+                    <ArrowLeft size={17} />
+                  </button>
+                  <h3 style={{ margin: 0 }}>
+                    {exportScope === 'ALL' ? 'すべてを書き出す' : 'このページを書き出す'}
+                  </h3>
+                </div>
+                <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {/* Format selector cards */}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                     <button
-                      className={`chip ${exportScope === 'CURRENT' ? 'active' : ''}`}
-                      onClick={() => setExportScope('CURRENT')}
+                      type="button"
+                      onClick={() => setExportFormat('PDF')}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'flex-start',
+                        justifyContent: 'space-between',
+                        minHeight: 88,
+                        padding: 12,
+                        borderRadius: 14,
+                        cursor: 'pointer',
+                        border: exportFormat === 'PDF' ? '2px solid #c83e2b' : '1px solid var(--border, #cbd5e1)',
+                        background: exportFormat === 'PDF' ? 'rgba(200, 62, 43, 0.1)' : 'var(--bg-elevated, #f8fafc)',
+                        color: exportFormat === 'PDF' ? '#c83e2b' : 'inherit',
+                      }}
                     >
-                      現在のページ
+                      <div style={{ textAlign: 'left' }}>
+                        <div style={{ fontWeight: 700, fontSize: 15 }}>PDF</div>
+                        <div style={{ fontSize: 11, opacity: 0.8 }}>
+                          {exportPdfFlattened ? 'フラット化済み' : '高精細（編集可）'}
+                        </div>
+                      </div>
+                      <div style={{ alignSelf: 'flex-end' }}>
+                        <FileText size={22} />
+                      </div>
                     </button>
+
                     <button
-                      className={`chip ${exportScope === 'ALL' ? 'active' : ''}`}
-                      onClick={() => setExportScope('ALL')}
+                      type="button"
+                      onClick={() => {
+                        if (exportFormat === 'PDF') setExportFormat('PNG');
+                      }}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'flex-start',
+                        justifyContent: 'space-between',
+                        minHeight: 88,
+                        padding: 12,
+                        borderRadius: 14,
+                        cursor: 'pointer',
+                        border: exportFormat !== 'PDF' ? '2px solid var(--accent, #2563eb)' : '1px solid var(--border, #cbd5e1)',
+                        background: exportFormat !== 'PDF' ? 'rgba(37, 99, 235, 0.1)' : 'var(--bg-elevated, #f8fafc)',
+                        color: exportFormat !== 'PDF' ? 'var(--accent, #2563eb)' : 'inherit',
+                      }}
                     >
-                      全{currentNotebook.pages.length}ページ
+                      <div style={{ textAlign: 'left' }}>
+                        <div style={{ fontWeight: 700, fontSize: 15 }}>イメージ</div>
+                        <div style={{ fontSize: 11, opacity: 0.8 }}>
+                          {exportFormat === 'JPEG' ? 'JPEG' : 'PNG'}
+                        </div>
+                      </div>
+                      <div style={{ alignSelf: 'flex-end' }}>
+                        <ImageIcon size={22} />
+                      </div>
                     </button>
                   </div>
+
+                  <p className="muted" style={{ fontSize: 12, textAlign: 'center', margin: 0 }}>
+                    {exportFormat === 'PDF'
+                      ? exportPdfFlattened
+                        ? 'ページ内容を1つのレイヤーとして固定し、他のビューアでも崩れにくく保存します。'
+                        : '高解像度PDFとして保存します。'
+                      : '高画質な画像ファイル（PNG / JPEG）として書き出します。'}
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => setExportShowOptions((v) => !v)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 4,
+                      background: 'transparent',
+                      border: 'none',
+                      color: 'var(--accent, #2563eb)',
+                      cursor: 'pointer',
+                      fontSize: 13,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {exportShowOptions ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                    <span>{exportShowOptions ? 'オプションを隠す' : 'オプションを表示'}</span>
+                  </button>
+
+                  {exportShowOptions && (
+                    <>
+                      <div className="form-row" style={{ margin: 0 }}>
+                        <label>ファイル名</label>
+                        <input
+                          type="text"
+                          value={exportFileName}
+                          onChange={(e) => setExportFileName(e.target.value)}
+                          placeholder="ファイル名を入力"
+                        />
+                      </div>
+
+                      <div
+                        style={{
+                          background: 'var(--bg-elevated, #f8fafc)',
+                          borderRadius: 14,
+                          border: '1px solid var(--border, #e2e8f0)',
+                          padding: '6px 12px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                        }}
+                      >
+                        <label className="switch-row" style={{ margin: 0 }}>
+                          <span><strong>ページ背景を含める</strong></span>
+                          <input
+                            type="checkbox"
+                            checked={exportIncludeBg}
+                            onChange={(e) => setExportIncludeBg(e.target.checked)}
+                          />
+                        </label>
+                        <label className="switch-row" style={{ margin: 0 }}>
+                          <span><strong>注釈を含める</strong></span>
+                          <input
+                            type="checkbox"
+                            checked={exportIncludeAnnotations}
+                            onChange={(e) => setExportIncludeAnnotations(e.target.checked)}
+                          />
+                        </label>
+                        {exportFormat === 'PDF' ? (
+                          <>
+                            <div
+                              onClick={() => setExportPdfFlattened((v) => !v)}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                padding: '6px 0',
+                                cursor: 'pointer',
+                                fontSize: 13,
+                              }}
+                            >
+                              <strong>PDFデータフォーマット</strong>
+                              <span style={{ color: 'var(--accent, #2563eb)', fontWeight: 600 }}>
+                                {exportPdfFlattened ? 'フラット化済み' : '高精細（編集可）'}
+                              </span>
+                            </div>
+                            <label className="switch-row" style={{ margin: 0 }}>
+                              <span><strong>手書き認識をオンにする</strong></span>
+                              <input
+                                type="checkbox"
+                                checked={exportPdfSearchableOcr}
+                                onChange={(e) => setExportPdfSearchableOcr(e.target.checked)}
+                              />
+                            </label>
+                          </>
+                        ) : (
+                          <>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
+                              <strong style={{ fontSize: 13 }}>画像形式</strong>
+                              <div className="chip-row">
+                                {(['PNG', 'JPEG'] as const).map((fmt) => (
+                                  <button
+                                    key={fmt}
+                                    className={`chip ${exportFormat === fmt ? 'active' : ''}`}
+                                    onClick={() => setExportFormat(fmt)}
+                                  >
+                                    {fmt}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            {exportScope === 'ALL' && currentNotebook.pages.length > 1 && (
+                              <label className="switch-row" style={{ margin: 0 }}>
+                                <span><strong>まとめて ZIP で出力</strong></span>
+                                <input
+                                  type="checkbox"
+                                  checked={exportAsZip}
+                                  onChange={(e) => setExportAsZip(e.target.checked)}
+                                />
+                              </label>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </>
+                  )}
                 </div>
-              )}
-              {exportFormat !== 'PDF' && exportScope === 'ALL' && currentNotebook.pages.length > 1 && (
-                <label className="switch-row">
-                  <span>
-                    <strong>まとめて ZIP で出力</strong>
-                    <small className="muted block">OFF の場合は全ページの画像を1枚ずつダウンロード</small>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={exportAsZip}
-                    onChange={(e) => setExportAsZip(e.target.checked)}
-                  />
-                </label>
-              )}
-              <label className="switch-row">
-                <span>
-                  <strong>罫線・方眼・用紙背景を含める</strong>
-                  <small className="muted block">OFF にすると白紙背景で出力します</small>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={exportIncludeBg}
-                  onChange={(e) => setExportIncludeBg(e.target.checked)}
-                />
-              </label>
-              <label className="switch-row">
-                <span>
-                  <strong>手書き注釈・貼付画像・テキストを含める</strong>
-                  <small className="muted block">OFF にすると元のPDF・用紙のみ出力します</small>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={exportIncludeAnnotations}
-                  onChange={(e) => setExportIncludeAnnotations(e.target.checked)}
-                />
-              </label>
-            </div>
-            <div className="modal-actions">
-              <button className="btn-secondary" onClick={() => setShowExportModal(false)}>
-                {t('cancel')}
-              </button>
-              {exportFormat !== 'PDF' && (
-                <button className="btn-secondary" onClick={handleCopyExportImage}>
-                  コピー
+                <div className="modal-actions" style={{ marginTop: 14 }}>
+                  <button className="btn-secondary" onClick={() => setShowExportModal(false)}>
+                    {t('cancel')}
+                  </button>
+                  {exportFormat !== 'PDF' && (
+                    <button className="btn-secondary" onClick={handleCopyExportImage}>
+                      コピー
+                    </button>
+                  )}
+                  <button className="btn-primary" onClick={handleExport}>
+                    {exportFormat !== 'PDF' && exportScope === 'ALL' && currentNotebook.pages.length > 1 && exportAsZip
+                      ? 'ZIP 書き出し'
+                      : '書き出す'}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Presentation Mode Mirroring Modal */}
+      {showPresentationModal && currentNotebook && (
+        <div className="modal-backdrop" onClick={() => setShowPresentationModal(false)}>
+          <div className="modal-card small" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
+            <h3 style={{ marginBottom: 12 }}>プレゼンテーションモード</h3>
+            <div
+              style={{
+                background: 'var(--bg-elevated, #f8fafc)',
+                borderRadius: 16,
+                border: '1px solid var(--border, #e2e8f0)',
+                overflow: 'hidden',
+              }}
+            >
+              {(
+                [
+                  {
+                    id: 'FULL_SCREEN',
+                    title: '画面全体をミラーリング',
+                    desc: '聴衆に講演者が見ている画面がそのまま表示されます',
+                  },
+                  {
+                    id: 'PRESENTER_PAGE',
+                    title: '講演者が見るページをミラーリング',
+                    desc: '聴衆にはツールバー等の不要なUIは表示されません',
+                  },
+                  {
+                    id: 'FULL_PAGE',
+                    title: 'ページ全体をミラーリング',
+                    desc: '聴衆には不要なUIや拡大/縮小は表示されません',
+                  },
+                ] as const
+              ).map((item, idx, arr) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setPresentationMirrorMode(item.id);
+                    if (item.id === 'FULL_PAGE') {
+                      setFitTrigger((v) => v + 1);
+                    }
+                    if (!isPresentation) {
+                      setIsPresentation(true);
+                    }
+                  }}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                    padding: '13px 16px',
+                    background: 'transparent',
+                    border: 'none',
+                    borderBottom: idx < arr.length - 1 ? '1px solid var(--border, #e2e8f0)' : 'none',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    color: 'inherit',
+                  }}
+                >
+                  <Monitor size={19} style={{ flexShrink: 0 }} />
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 600, fontSize: 14 }}>{item.title}</div>
+                    <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>{item.desc}</div>
+                  </div>
+                  {presentationMirrorMode === item.id && (
+                    <Check size={18} style={{ color: 'var(--accent, #2563eb)', flexShrink: 0 }} />
+                  )}
                 </button>
-              )}
-              <button className="btn-primary" onClick={handleExport}>
-                {exportFormat !== 'PDF' && exportScope === 'ALL' && currentNotebook.pages.length > 1 && exportAsZip
-                  ? 'ZIP ダウンロード'
-                  : t('download')}
+              ))}
+            </div>
+            <div className="modal-actions" style={{ marginTop: 14 }}>
+              <button className="btn-secondary" onClick={() => setShowPresentationModal(false)}>
+                閉じる
+              </button>
+              <button
+                className={isPresentation ? 'btn-danger' : 'btn-primary'}
+                onClick={() => {
+                  if (isPresentation) {
+                    setIsPresentation(false);
+                  } else {
+                    if (presentationMirrorMode === 'FULL_PAGE') {
+                      setFitTrigger((v) => v + 1);
+                    }
+                    setIsPresentation(true);
+                  }
+                  setShowPresentationModal(false);
+                }}
+              >
+                {isPresentation ? 'プレゼンを終了' : 'プレゼンを開始'}
               </button>
             </div>
           </div>
@@ -4958,7 +5334,7 @@ export default function App() {
       )}
 
       {/* Bottom Toolbar when Thumb Mode is ON */}
-      {currentNotebook && !isPresentation && preferences.bottomToolbarMode && (
+      {currentNotebook && !hideEditorChrome && preferences.bottomToolbarMode && (
         <div className="editor-toolbar" style={{ borderTop: '1px solid var(--border)', borderBottom: 'none' }}>
           {(preferences.toolOrder?.length
             ? preferences.toolOrder

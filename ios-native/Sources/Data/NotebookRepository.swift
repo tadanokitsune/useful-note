@@ -448,34 +448,99 @@ final class NotebookRepository {
         _ nb: Notebook,
         pageIndices: [Int]? = nil,
         includePaperBackground: Bool = true,
-        includeAnnotations: Bool = true
+        includeAnnotations: Bool = true,
+        customFileName: String? = nil,
+        flattened: Bool = true,
+        includeSearchableOcr: Bool = true
     ) -> URL? {
         let indices = pageIndices ?? Array(0..<nb.pages.count)
         guard !indices.isEmpty else { return nil }
-        let safeTitle = nb.title.replacingOccurrences(of: "/", with: "_")
-        let outUrl = fm.temporaryDirectory.appendingPathComponent("\(safeTitle).pdf")
+        let rawName = (customFileName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? nb.title
+        let safeTitle = rawName.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        let finalName = safeTitle.lowercased().hasSuffix(".pdf") ? safeTitle : "\(safeTitle).pdf"
+        let outUrl = fm.temporaryDirectory.appendingPathComponent(finalName)
         let first = nb.pages[indices[0]]
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: first.widthPt, height: first.heightPt))
         do {
             try renderer.writePDF(to: outUrl) { pdfCtx in
                 for idx in indices where idx >= 0 && idx < nb.pages.count {
                     let page = preparedPage(nb.pages[idx], includeAnnotations: includeAnnotations)
-                    pdfCtx.beginPage(withBounds: CGRect(x: 0, y: 0, width: page.widthPt, height: page.heightPt), pageInfo: [:])
-                    let pdfPage = self.loadPdfPage(notebookId: nb.id, page: page)
-                    PageRenderer.drawPage(
-                        in: pdfCtx.cgContext,
-                        page: page,
-                        pdfPage: pdfPage,
-                        imageProvider: { self.loadImage(notebookId: nb.id, fileName: $0) },
-                        includePaperBackground: includePaperBackground,
-                        includeMaskTapes: false
-                    )
+                    let pageRect = CGRect(x: 0, y: 0, width: page.widthPt, height: page.heightPt)
+                    pdfCtx.beginPage(withBounds: pageRect, pageInfo: [:])
+                    if flattened {
+                        if let flatImg = self.renderPageImage(
+                            nb,
+                            pageIndex: idx,
+                            scale: 2.5,
+                            includePaperBackground: includePaperBackground,
+                            includeAnnotations: includeAnnotations
+                        ) {
+                            flatImg.draw(in: pageRect)
+                        }
+                    } else {
+                        let pdfPage = self.loadPdfPage(notebookId: nb.id, page: page)
+                        PageRenderer.drawPage(
+                            in: pdfCtx.cgContext,
+                            page: page,
+                            pdfPage: pdfPage,
+                            imageProvider: { self.loadImage(notebookId: nb.id, fileName: $0) },
+                            includePaperBackground: includePaperBackground,
+                            includeMaskTapes: false
+                        )
+                    }
+
+                    // Embed invisible searchable OCR / text layer when enabled
+                    if includeSearchableOcr && includeAnnotations {
+                        var searchableParts: [String] = []
+                        let ocr = nb.pages[idx].recognizedText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !ocr.isEmpty { searchableParts.append(ocr) }
+                        let tbTexts = nb.pages[idx].textBoxes.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                        if !tbTexts.isEmpty { searchableParts.append(tbTexts.joined(separator: "\n")) }
+                        let combined = searchableParts.joined(separator: "\n")
+                        if !combined.isEmpty {
+                            let attrs: [NSAttributedString.Key: Any] = [
+                                .font: UIFont.systemFont(ofSize: 9),
+                                .foregroundColor: UIColor.clear
+                            ]
+                            (combined as NSString).draw(
+                                in: pageRect.insetBy(dx: 12, dy: 12),
+                                withAttributes: attrs
+                            )
+                        }
+                    }
                 }
             }
             return outUrl
         } catch {
             return nil
         }
+    }
+
+    func printNotebook(
+        _ nb: Notebook,
+        pageIndices: [Int]? = nil,
+        includePaperBackground: Bool = true,
+        includeAnnotations: Bool = true,
+        customFileName: String? = nil
+    ) -> Bool {
+        guard let pdfUrl = exportNotebookAsPdf(
+            nb,
+            pageIndices: pageIndices,
+            includePaperBackground: includePaperBackground,
+            includeAnnotations: includeAnnotations,
+            customFileName: customFileName,
+            flattened: false,
+            includeSearchableOcr: false
+        ), let pdfData = try? Data(contentsOf: pdfUrl) else { return false }
+        guard UIPrintInteractionController.canPrint(pdfData) else { return false }
+        let pc = UIPrintInteractionController.shared
+        let info = UIPrintInfo(dictionary: nil)
+        info.outputType = .general
+        info.jobName = customFileName?.isEmpty == false ? customFileName! : nb.title
+        pc.printInfo = info
+        pc.printingItem = pdfData
+        pc.present(animated: true, completionHandler: nil)
+        return true
     }
 
     func renderPageImage(
@@ -512,10 +577,12 @@ final class NotebookRepository {
         packAsZip: Bool,
         scale: CGFloat = 2.5,
         includePaperBackground: Bool = true,
-        includeAnnotations: Bool = true
+        includeAnnotations: Bool = true,
+        customFileName: String? = nil
     ) -> [URL] {
         let indices = pageIndices ?? Array(0..<nb.pages.count)
-        let safeTitle = nb.title.replacingOccurrences(of: "/", with: "_")
+        let rawName = (customFileName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? nb.title
+        let safeTitle = rawName.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
         let ext = asJpeg ? "jpg" : "png"
         var entries: [(name: String, data: Data)] = []
         var urls: [URL] = []
@@ -530,7 +597,7 @@ final class NotebookRepository {
             ) else { continue }
             let data = asJpeg ? img.jpegData(compressionQuality: 0.92) : img.pngData()
             guard let d = data else { continue }
-            let name = String(format: "%@_P%02d.%@", safeTitle, idx + 1, ext)
+            let name = indices.count == 1 ? "\(safeTitle).\(ext)" : String(format: "%@_P%02d.%@", safeTitle, idx + 1, ext)
             entries.append((name, d))
             if !packAsZip {
                 let url = fm.temporaryDirectory.appendingPathComponent(name)

@@ -500,7 +500,8 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     }
 
     @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {
-        guard let store = store, !store.preferences.zoomLockEnabled else { return }
+        guard let store = store, !store.preferences.zoomLockEnabled,
+              !(store.isPresentation && store.presentationMirrorMode == .fullPage) else { return }
         if g.state == .began {
             stopMomentumScroll()
             cancelActiveStroke()

@@ -86,13 +86,19 @@ export async function exportPagesAsPdf(
   notebook: Notebook,
   pageIndices: number[],
   imageMap: Map<string, HTMLImageElement>,
-  includePaperBackground: boolean
+  includePaperBackground: boolean,
+  options?: { flattened?: boolean; includeSearchableOcr?: boolean; title?: string }
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
+  if (options?.title) {
+    pdfDoc.setTitle(options.title);
+  }
+  const ocrKeywords: string[] = [];
+  const scale = options?.flattened === false ? 3.5 : 2.5;
   for (const idx of pageIndices) {
     const page = notebook.pages[idx];
     if (!page) continue;
-    const hiResCanvas = await renderPageToHiResCanvas(page, imageMap, includePaperBackground, 3.0);
+    const hiResCanvas = await renderPageToHiResCanvas(page, imageMap, includePaperBackground, scale);
     const pngDataUrl = hiResCanvas.toDataURL('image/png');
     const pngBytes = await fetch(pngDataUrl).then((r) => r.arrayBuffer());
     const embedded = await pdfDoc.embedPng(pngBytes);
@@ -103,8 +109,72 @@ export async function exportPagesAsPdf(
       width: page.widthPt,
       height: page.heightPt,
     });
+    if (options?.includeSearchableOcr !== false) {
+      if (page.recognizedText?.trim()) ocrKeywords.push(page.recognizedText.trim());
+      for (const tb of page.textBoxes || []) {
+        if (tb.text?.trim()) ocrKeywords.push(tb.text.trim());
+      }
+    }
+  }
+  if (ocrKeywords.length > 0) {
+    pdfDoc.setSubject(ocrKeywords.join(' ').slice(0, 2000));
+    pdfDoc.setKeywords(ocrKeywords.slice(0, 40));
   }
   return pdfDoc.save();
+}
+
+export async function printNotebookPages(
+  notebook: Notebook,
+  pageIndices: number[],
+  imageMap: Map<string, HTMLImageElement>,
+  includePaperBackground: boolean
+): Promise<void> {
+  const dataUrls: string[] = [];
+  for (const idx of pageIndices) {
+    const page = notebook.pages[idx];
+    if (!page) continue;
+    const canvas = await renderPageToHiResCanvas(page, imageMap, includePaperBackground, 2.5);
+    dataUrls.push(canvas.toDataURL('image/png'));
+  }
+  if (dataUrls.length === 0) return;
+
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentDocument || iframe.contentWindow?.document;
+  if (!doc) {
+    iframe.remove();
+    return;
+  }
+  const imgsHtml = dataUrls
+    .map((src) => `<div class="print-page"><img src="${src}" /></div>`)
+    .join('');
+  doc.open();
+  doc.write(`<!doctype html><html><head><title>${notebook.title}</title><style>
+    @page { margin: 0; }
+    html, body { margin: 0; padding: 0; background: #fff; }
+    .print-page { page-break-after: always; break-after: page; display: flex; justify-content: center; align-items: center; width: 100vw; height: 100vh; }
+    .print-page:last-child { page-break-after: auto; break-after: auto; }
+    .print-page img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  </style></head><body>${imgsHtml}</body></html>`);
+  doc.close();
+
+  await new Promise<void>((resolve) => {
+    setTimeout(() => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      setTimeout(() => {
+        iframe.remove();
+        resolve();
+      }, 1500);
+    }, 350);
+  });
 }
 
 export function triggerDownload(blob: Blob, filename: string): void {

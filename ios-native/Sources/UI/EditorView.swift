@@ -8,8 +8,17 @@ struct EditorView: View {
     @State private var showPenPopover = false
     @State private var showEraserPopover = false
     @State private var showStickerPopover = false
+    @State private var showExportMenuSheet = false
     @State private var showExportSheet = false
+    @State private var showPresentationSheet = false
     @State private var showMarginSheet = false
+    @State private var exportScopeAll = true
+    @State private var exportIsPdf = true
+    @State private var exportImageAsJpeg = false
+    @State private var exportPdfFlattened = true
+    @State private var exportPdfSearchableOcr = true
+    @State private var exportShowOptions = true
+    @State private var exportFileName = ""
     @State private var exportIncludePaper = true
     @State private var shareItems: [Any] = []
     @State private var showShareSheet = false
@@ -40,10 +49,14 @@ struct EditorView: View {
     @State private var isSidebarSelectMode = false
     @State private var selectedPageIndices: Set<Int> = []
 
+    private var hideEditorChrome: Bool {
+        store.isPresentation && store.presentationMirrorMode != .fullScreen
+    }
+
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                if !store.isPresentation {
+                if !hideEditorChrome {
                     editorHeader
                     if !store.preferences.bottomToolbarMode {
                         editorToolbar
@@ -383,13 +396,19 @@ struct EditorView: View {
                         .zIndex(35)
                     }
 
-                    // Presentation Mode Exit Pill
+                    // Presentation Mode Exit Pill + Mirror Mode Switcher
                     if store.isPresentation {
                         VStack {
                             Spacer()
                             HStack {
                                 Spacer()
                                 HStack(spacing: 12) {
+                                    Button {
+                                        showPresentationSheet = true
+                                    } label: {
+                                        Image(systemName: store.presentationMirrorMode.systemImage)
+                                    }
+                                    Divider().frame(height: 16)
                                     Button {
                                         store.selectPage(max(0, store.currentPageIndex - 1))
                                     } label: { Image(systemName: "chevron.left") }
@@ -416,12 +435,14 @@ struct EditorView: View {
                     }
                 }
 
-                if !store.isPresentation && store.preferences.bottomToolbarMode {
+                if !hideEditorChrome && store.preferences.bottomToolbarMode {
                     editorToolbar
                 }
             }
         }
+        .sheet(isPresented: $showExportMenuSheet) { exportMenuSheetView }
         .sheet(isPresented: $showExportSheet) { exportSheetView }
+        .sheet(isPresented: $showPresentationSheet) { presentationModeSheetView }
         .sheet(isPresented: $showMarginSheet) { MarginExpandSheet(store: store) }
         .sheet(isPresented: $showPhotoPicker) {
             PhotoLibraryPicker { img in
@@ -562,9 +583,9 @@ struct EditorView: View {
                 }
             }
 
-            // Direct Export Button (always visible in header!)
+            // Direct Export Button (opens 2-step Export / Print menu)
             Button {
-                showExportSheet = true
+                showExportMenuSheet = true
             } label: {
                 Image(systemName: "square.and.arrow.up")
                     .font(.system(size: 16, weight: .semibold))
@@ -590,7 +611,7 @@ struct EditorView: View {
                 Button { store.isReadOnly.toggle() } label: {
                     Label(store.isReadOnly ? "編集モードに戻る" : store.tr("read_only"), systemImage: "eye")
                 }
-                Button { store.isPresentation = true } label: {
+                Button { showPresentationSheet = true } label: {
                     Label(store.tr("presentation"), systemImage: "play.rectangle")
                 }
                 Menu {
@@ -1758,137 +1779,508 @@ struct EditorView: View {
         .shadow(color: .black.opacity(0.18), radius: 12, x: 4)
     }
 
-    // MARK: - Export Sheet (PDF / Current Page PDF / PNG / JPEG / Copy)
+    // MARK: - Step 1: Quick Export / Print Menu Sheet
+
+    private var exportMenuSheetView: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("書き出す")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+
+                    VStack(spacing: 0) {
+                        Button {
+                            guard let nb = store.currentNotebook else { return }
+                            exportScopeAll = false
+                            exportFileName = "\(nb.title)_P\(store.currentPageIndex + 1)"
+                            showExportMenuSheet = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                showExportSheet = true
+                            }
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: "doc.badge.arrow.up")
+                                    .font(.system(size: 19, weight: .medium))
+                                    .frame(width: 26)
+                                Text("このページを書き出す")
+                                    .font(.body)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 15)
+                        }
+
+                        Divider().padding(.leading, 56)
+
+                        Button {
+                            guard let nb = store.currentNotebook else { return }
+                            exportScopeAll = true
+                            exportRangeStart = 1
+                            exportRangeEnd = nb.pages.count
+                            exportFileName = nb.title
+                            showExportMenuSheet = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                showExportSheet = true
+                            }
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: "book.closed")
+                                    .font(.system(size: 19, weight: .medium))
+                                    .frame(width: 26)
+                                Text("すべてを書き出す")
+                                    .font(.body)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 15)
+                        }
+
+                        Divider().padding(.leading, 56)
+
+                        Button {
+                            guard let nb = store.currentNotebook else { return }
+                            showExportMenuSheet = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                let ok = store.repository.printNotebook(
+                                    nb,
+                                    includePaperBackground: exportIncludePaper,
+                                    includeAnnotations: exportIncludeAnnotations
+                                )
+                                if !ok {
+                                    store.showBanner("プリントを開始できませんでした")
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: "printer")
+                                    .font(.system(size: 19, weight: .medium))
+                                    .frame(width: 26)
+                                Text("プリント")
+                                    .font(.body)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 15)
+                        }
+                    }
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                .padding(18)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("書き出す")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(store.tr("close")) { showExportMenuSheet = false }
+                }
+            }
+        }
+    }
+
+    // MARK: - Step 2: Export Detail Sheet (PDF / Image + Options)
+
+    private func executeDetailedExport() {
+        guard let nb = store.currentNotebook else { return }
+        let maxP = max(1, nb.pages.count)
+        let indices: [Int]
+        if exportScopeAll {
+            let s = max(1, min(maxP, exportRangeStart)) - 1
+            let e = max(s, min(maxP, exportRangeEnd) - 1)
+            indices = Array(s...e)
+        } else {
+            indices = [store.currentPageIndex]
+        }
+
+        if exportIsPdf {
+            if let pdfUrl = store.repository.exportNotebookAsPdf(
+                nb,
+                pageIndices: indices,
+                includePaperBackground: exportIncludePaper,
+                includeAnnotations: exportIncludeAnnotations,
+                customFileName: exportFileName,
+                flattened: exportPdfFlattened,
+                includeSearchableOcr: exportPdfSearchableOcr
+            ) {
+                shareItems = [pdfUrl]
+                showExportSheet = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
+            }
+        } else {
+            let urls = store.repository.exportPagesAsImages(
+                nb,
+                pageIndices: indices,
+                asJpeg: exportImageAsJpeg,
+                packAsZip: indices.count > 1 && exportImagesAsZip,
+                scale: indices.count == 1 ? 3.0 : 2.5,
+                includePaperBackground: exportIncludePaper,
+                includeAnnotations: exportIncludeAnnotations,
+                customFileName: exportFileName
+            )
+            if !urls.isEmpty {
+                shareItems = urls
+                showExportSheet = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
+            }
+        }
+    }
 
     private var exportSheetView: some View {
         NavigationView {
-            Form {
-                Section("書き出し設定") {
-                    Toggle("罫線・方眼・用紙背景を含める（OFFで白紙）", isOn: $exportIncludePaper)
-                    Toggle("手書き注釈・貼付画像・テキストを含める", isOn: $exportIncludeAnnotations)
-                }
-                Section("PDF 書き出し") {
-                    Button {
-                        if let nb = store.currentNotebook,
-                           let pdfUrl = store.repository.exportNotebookAsPdf(nb, includePaperBackground: exportIncludePaper, includeAnnotations: exportIncludeAnnotations) {
-                            shareItems = [pdfUrl]
-                            showExportSheet = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
-                        }
-                    } label: {
-                        Label("全ページを PDF で書き出し・共有", systemImage: "doc.richtext")
-                    }
-                    Button {
-                        if let nb = store.currentNotebook,
-                           let pdfUrl = store.repository.exportNotebookAsPdf(nb, pageIndices: [store.currentPageIndex], includePaperBackground: exportIncludePaper, includeAnnotations: exportIncludeAnnotations) {
-                            shareItems = [pdfUrl]
-                            showExportSheet = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
-                        }
-                    } label: {
-                        Label("現在のページのみ PDF で共有", systemImage: "doc")
-                    }
-                    if let nb = store.currentNotebook, nb.pages.count > 1 {
-                        let maxP = nb.pages.count
-                        Stepper("開始ページ: P.\(min(maxP, max(1, exportRangeStart)))", value: $exportRangeStart, in: 1...maxP)
-                        Stepper("終了ページ: P.\(min(maxP, max(exportRangeStart, exportRangeEnd)))", value: $exportRangeEnd, in: max(1, exportRangeStart)...maxP)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    // Format selector cards (PDF / Image)
+                    HStack(spacing: 12) {
                         Button {
-                            let s = max(1, min(maxP, exportRangeStart)) - 1
-                            let e = max(s, min(maxP, exportRangeEnd) - 1)
-                            if let pdfUrl = store.repository.exportNotebookAsPdf(nb, pageIndices: Array(s...e), includePaperBackground: exportIncludePaper, includeAnnotations: exportIncludeAnnotations) {
-                                shareItems = [pdfUrl]
-                                showExportSheet = false
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
-                            }
+                            withAnimation(.easeInOut(duration: 0.15)) { exportIsPdf = true }
                         } label: {
-                            Label("P.\(min(maxP, max(1, exportRangeStart)))〜P.\(min(maxP, max(exportRangeStart, exportRangeEnd))) を PDF で共有", systemImage: "doc.on.doc")
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("PDF")
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(exportIsPdf ? Color(red: 0.78, green: 0.24, blue: 0.16) : .primary)
+                                Text(exportPdfFlattened ? "フラット化済み" : "ベクター（編集可）")
+                                    .font(.caption)
+                                    .foregroundStyle(exportIsPdf ? Color(red: 0.78, green: 0.24, blue: 0.16).opacity(0.85) : .secondary)
+                                Spacer(minLength: 10)
+                                HStack {
+                                    Spacer()
+                                    Image(systemName: "doc.richtext")
+                                        .font(.system(size: 24))
+                                        .foregroundStyle(exportIsPdf ? Color(red: 0.78, green: 0.24, blue: 0.16) : .secondary)
+                                }
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(exportIsPdf ? Color(red: 0.78, green: 0.24, blue: 0.16).opacity(0.11) : Color(.secondarySystemGroupedBackground))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(exportIsPdf ? Color(red: 0.78, green: 0.24, blue: 0.16) : Color.secondary.opacity(0.22), lineWidth: exportIsPdf ? 1.8 : 1)
+                            )
                         }
-                    }
-                }
-                Section("画像書き出し・コピー") {
-                    Button {
-                        if let nb = store.currentNotebook,
-                           let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper, includeAnnotations: exportIncludeAnnotations) {
-                            shareItems = [img]
-                            showExportSheet = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
-                        }
-                    } label: {
-                        Label("現在のページを高画質 PNG で共有", systemImage: "photo")
-                    }
-                    Button {
-                        if let nb = store.currentNotebook,
-                           let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper, includeAnnotations: exportIncludeAnnotations),
-                           let jpgData = img.jpegData(compressionQuality: 0.92) {
-                            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(nb.title)_P\(store.currentPageIndex + 1).jpg")
-                            try? jpgData.write(to: url)
-                            shareItems = [url]
-                            showExportSheet = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
-                        }
-                    } label: {
-                        Label("現在のページを JPEG で共有", systemImage: "photo.fill")
-                    }
-                    Button {
-                        if let nb = store.currentNotebook,
-                           let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper, includeAnnotations: exportIncludeAnnotations) {
-                            UIPasteboard.general.image = img
-                            showExportSheet = false
-                            store.showBanner("現在のページをクリップボードにコピーしました")
-                        }
-                    } label: {
-                        Label("現在のページをクリップボードにコピー", systemImage: "doc.on.clipboard")
-                    }
-                    if let nb = store.currentNotebook, nb.pages.count > 1 {
-                        Toggle("全ページ画像をまとめて ZIP で出力", isOn: $exportImagesAsZip)
+                        .buttonStyle(.plain)
+
                         Button {
-                            let urls = store.repository.exportPagesAsImages(
-                                nb,
-                                asJpeg: false,
-                                packAsZip: exportImagesAsZip,
-                                scale: 2.5,
-                                includePaperBackground: exportIncludePaper,
-                                includeAnnotations: exportIncludeAnnotations
-                            )
-                            if !urls.isEmpty {
-                                shareItems = urls
-                                showExportSheet = false
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
-                            }
+                            withAnimation(.easeInOut(duration: 0.15)) { exportIsPdf = false }
                         } label: {
-                            Label(
-                                exportImagesAsZip ? "全\(nb.pages.count)ページを PNG (ZIP) で共有" : "全\(nb.pages.count)ページを PNG (\(nb.pages.count)枚) で共有",
-                                systemImage: exportImagesAsZip ? "doc.zipper" : "photo.on.rectangle.angled"
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("イメージ")
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(!exportIsPdf ? Color.accentColor : .primary)
+                                Text(exportImageAsJpeg ? "JPEG" : "PNG")
+                                    .font(.caption)
+                                    .foregroundStyle(!exportIsPdf ? Color.accentColor.opacity(0.85) : .secondary)
+                                Spacer(minLength: 10)
+                                HStack {
+                                    Spacer()
+                                    Image(systemName: "photo")
+                                        .font(.system(size: 24))
+                                        .foregroundStyle(!exportIsPdf ? Color.accentColor : .secondary)
+                                }
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(!exportIsPdf ? Color.accentColor.opacity(0.11) : Color(.secondarySystemGroupedBackground))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(!exportIsPdf ? Color.accentColor : Color.secondary.opacity(0.22), lineWidth: !exportIsPdf ? 1.8 : 1)
                             )
                         }
-                        Button {
-                            let urls = store.repository.exportPagesAsImages(
-                                nb,
-                                asJpeg: true,
-                                packAsZip: exportImagesAsZip,
-                                scale: 2.5,
-                                includePaperBackground: exportIncludePaper,
-                                includeAnnotations: exportIncludeAnnotations
-                            )
-                            if !urls.isEmpty {
-                                shareItems = urls
-                                showExportSheet = false
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
+                        .buttonStyle(.plain)
+                    }
+
+                    Text(
+                        exportIsPdf
+                        ? (exportPdfFlattened
+                           ? "ページ内容を1つのレイヤーとして固定し、他のビューアでも崩れにくく保存します。"
+                           : "手書きやテキストをベクターデータとして保持したまま高精細PDFとして保存します。")
+                        : "高画質な画像ファイル（PNG / JPEG）として書き出します。"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .multilineTextAlignment(.center)
+
+                    // Collapsible options toggle
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) { exportShowOptions.toggle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: exportShowOptions ? "chevron.up" : "chevron.down")
+                                .font(.caption.weight(.semibold))
+                            Text(exportShowOptions ? "オプションを隠す" : "オプションを表示")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .foregroundStyle(Color.accentColor)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.plain)
+
+                    if exportShowOptions {
+                        // Filename field
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("ファイル名")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+                            TextField("ファイル名を入力", text: $exportFileName)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .background(Color(.secondarySystemGroupedBackground))
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+
+                        // Options grouped card
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("オプション")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+
+                            VStack(spacing: 0) {
+                                Toggle("ページ背景を含める", isOn: $exportIncludePaper)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 12)
+
+                                Divider().padding(.leading, 16)
+
+                                Toggle("注釈を含める", isOn: $exportIncludeAnnotations)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 12)
+
+                                if exportIsPdf {
+                                    Divider().padding(.leading, 16)
+
+                                    HStack {
+                                        Text("PDFデータフォーマット")
+                                        Spacer()
+                                        Menu {
+                                            Button {
+                                                exportPdfFlattened = true
+                                            } label: {
+                                                Label("フラット化済み", systemImage: exportPdfFlattened ? "checkmark" : "")
+                                            }
+                                            Button {
+                                                exportPdfFlattened = false
+                                            } label: {
+                                                Label("ベクター（編集可）", systemImage: !exportPdfFlattened ? "checkmark" : "")
+                                            }
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Text(exportPdfFlattened ? "フラット化済み" : "ベクター（編集可）")
+                                                    .foregroundStyle(.secondary)
+                                                Image(systemName: "chevron.right")
+                                                    .font(.caption.weight(.semibold))
+                                                    .foregroundStyle(.tertiary)
+                                            }
+                                        }
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 13)
+
+                                    Divider().padding(.leading, 16)
+
+                                    Toggle("手書き認識をオンにする", isOn: $exportPdfSearchableOcr)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 12)
+                                } else {
+                                    Divider().padding(.leading, 16)
+
+                                    HStack {
+                                        Text("画像フォーマット")
+                                        Spacer()
+                                        Picker("", selection: $exportImageAsJpeg) {
+                                            Text("PNG").tag(false)
+                                            Text("JPEG").tag(true)
+                                        }
+                                        .pickerStyle(.segmented)
+                                        .frame(width: 140)
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 10)
+
+                                    if exportScopeAll, let nb = store.currentNotebook, nb.pages.count > 1 {
+                                        Divider().padding(.leading, 16)
+                                        Toggle("まとめて ZIP で出力", isOn: $exportImagesAsZip)
+                                            .padding(.horizontal, 16)
+                                            .padding(.vertical, 12)
+                                    }
+                                }
+
+                                if exportScopeAll, let nb = store.currentNotebook, nb.pages.count > 1 {
+                                    let maxP = nb.pages.count
+                                    Divider().padding(.leading, 16)
+                                    Stepper("開始ページ: P.\(min(maxP, max(1, exportRangeStart)))", value: $exportRangeStart, in: 1...maxP)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 10)
+                                    Divider().padding(.leading, 16)
+                                    Stepper("終了ページ: P.\(min(maxP, max(exportRangeStart, exportRangeEnd)))", value: $exportRangeEnd, in: max(1, exportRangeStart)...maxP)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 10)
+                                }
                             }
-                        } label: {
-                            Label(
-                                exportImagesAsZip ? "全\(nb.pages.count)ページを JPEG (ZIP) で共有" : "全\(nb.pages.count)ページを JPEG (\(nb.pages.count)枚) で共有",
-                                systemImage: exportImagesAsZip ? "doc.zipper" : "photo.stack"
-                            )
+                            .background(Color(.secondarySystemGroupedBackground))
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                     }
+
+                    // Primary Export button + optional Clipboard Copy for single image
+                    VStack(spacing: 10) {
+                        Button {
+                            executeDetailedExport()
+                        } label: {
+                            HStack {
+                                Image(systemName: "square.and.arrow.up")
+                                Text("書き出す")
+                                    .fontWeight(.semibold)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                        if !exportIsPdf && !exportScopeAll {
+                            Button {
+                                if let nb = store.currentNotebook,
+                                   let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper, includeAnnotations: exportIncludeAnnotations) {
+                                    UIPasteboard.general.image = img
+                                    showExportSheet = false
+                                    store.showBanner("現在のページをクリップボードにコピーしました")
+                                }
+                            } label: {
+                                Label("クリップボードにコピー", systemImage: "doc.on.clipboard")
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                            }
+                            .buttonStyle(.bordered)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                    }
+                    .padding(.top, 4)
                 }
+                .padding(18)
             }
-            .navigationTitle(store.tr("export"))
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle(exportScopeAll ? "すべてを書き出す" : "このページを書き出す")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(store.tr("close")) { showExportSheet = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("書き出す") { executeDetailedExport() }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+    }
+
+    // MARK: - Presentation Mode Mirroring Sheet
+
+    private var presentationModeSheetView: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("プレゼンテーションモード")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+
+                    VStack(spacing: 0) {
+                        ForEach(Array(PresentationMirrorMode.allCases.enumerated()), id: \.element.id) { idx, mode in
+                            Button {
+                                store.presentationMirrorMode = mode
+                                if mode == .fullPage {
+                                    store.fitResetTrigger += 1
+                                }
+                                if !store.isPresentation {
+                                    store.isPresentation = true
+                                }
+                            } label: {
+                                HStack(alignment: .center, spacing: 14) {
+                                    Image(systemName: mode.systemImage)
+                                        .font(.system(size: 20, weight: .medium))
+                                        .frame(width: 28)
+                                        .foregroundStyle(.primary)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(mode.titleJa)
+                                            .font(.body.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .multilineTextAlignment(.leading)
+                                        Text(mode.subtitleJa)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .multilineTextAlignment(.leading)
+                                    }
+                                    Spacer(minLength: 8)
+                                    if store.presentationMirrorMode == mode {
+                                        Image(systemName: "checkmark")
+                                            .font(.body.weight(.semibold))
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 14)
+                            }
+                            .buttonStyle(.plain)
+
+                            if idx < PresentationMirrorMode.allCases.count - 1 {
+                                Divider().padding(.leading, 58)
+                            }
+                        }
+                    }
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                    Button {
+                        if store.isPresentation {
+                            store.isPresentation = false
+                        } else {
+                            if store.presentationMirrorMode == .fullPage {
+                                store.fitResetTrigger += 1
+                            }
+                            store.isPresentation = true
+                        }
+                        showPresentationSheet = false
+                    } label: {
+                        Text(store.isPresentation ? "プレゼンテーションを終了" : "プレゼンテーションを開始")
+                            .fontWeight(.semibold)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(store.isPresentation ? .red : .accentColor)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .padding(18)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("プレゼンテーション")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(store.tr("close")) { showPresentationSheet = false }
                 }
             }
         }
