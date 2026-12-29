@@ -413,15 +413,10 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
 
     private func scheduleSharpRedraw() {
         sharpRedrawTimer?.invalidate()
-        sharpRedrawTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: false) { [weak self] _ in
-            guard let self = self else { return }
-            self.isPinchingViewport = false
-            self.syncViewportToStoreIfNeeded(force: true)
-            self.setNeedsDisplay()
-        }
-        if let t = sharpRedrawTimer {
-            RunLoop.main.add(t, forMode: .common)
-        }
+        sharpRedrawTimer = nil
+        isPinchingViewport = false
+        syncViewportToStoreIfNeeded(force: true)
+        setNeedsDisplay()
     }
 
     private func syncViewportToStoreIfNeeded(force: Bool) {
@@ -1773,7 +1768,20 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             let desiredScale = max(0.5, viewScale * screenScale)
             let desiredPx = maxPageDim * desiredScale
             let canUseNativeTile = desiredPx <= 3200.0
-            let useGestureFastTile = isActivelyGesturingViewport && pageTileCache[p.id] != nil
+            let contentKey = pageContentKey(nbId: nb.id, nbUpdatedAt: nb.updatedAt, page: p, isCur: isCur, store: store)
+
+            // Evict stale tile immediately if page contents changed (prevents erased strokes ghosting on pan/zoom!)
+            if let existing = pageTileCache[p.id], existing.contentKey != contentKey {
+                pageTileCache.removeValue(forKey: p.id)
+            }
+
+            let validCachedEntry = pageTileCache[p.id]
+            // Never stretch a low-res tile >1.35x during zoom — fall back to crisp culled vector rendering!
+            let isTileSharpEnoughForGesture: Bool = {
+                guard let e = validCachedEntry else { return false }
+                return desiredScale <= e.renderScale * 1.35
+            }()
+            let useGestureFastTile = isActivelyGesturingViewport && isTileSharpEnoughForGesture
 
             if (isCur && isInteractiveMutation) || bounds.width <= 10 || bounds.height <= 10 || (!canUseNativeTile && !useGestureFastTile) {
                 if isCur && isInteractiveMutation {
@@ -1793,62 +1801,52 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                 )
             } else {
                 let targetRenderScale = min(desiredScale, 3200.0 / maxPageDim)
-                ctx.interpolationQuality = isActivelyGesturingViewport ? .low : .high
+                ctx.interpolationQuality = .high
 
                 let tileImage: UIImage
-                if useGestureFastTile, var fastEntry = pageTileCache[p.id] {
+                if useGestureFastTile, var fastEntry = validCachedEntry {
                     fastEntry.lastUsed = nowTs
                     pageTileCache[p.id] = fastEntry
                     tileImage = fastEntry.image
-                } else if activeStroke != nil,
-                          var drawEntry = pageTileCache[p.id],
-                          abs(drawEntry.renderScale - targetRenderScale) / max(0.1, drawEntry.renderScale) <= 0.10 {
-                    drawEntry.lastUsed = nowTs
-                    pageTileCache[p.id] = drawEntry
-                    tileImage = drawEntry.image
+                } else if var entry = validCachedEntry,
+                          abs(entry.renderScale - targetRenderScale) / max(0.1, entry.renderScale) <= 0.10 {
+                    entry.lastUsed = nowTs
+                    pageTileCache[p.id] = entry
+                    tileImage = entry.image
                 } else {
-                    let contentKey = pageContentKey(nbId: nb.id, nbUpdatedAt: nb.updatedAt, page: p, isCur: isCur, store: store)
-                    if var entry = pageTileCache[p.id],
-                       entry.contentKey == contentKey,
-                       (isPinchingViewport || abs(entry.renderScale - targetRenderScale) / max(0.1, entry.renderScale) <= 0.10) {
-                        entry.lastUsed = nowTs
-                        pageTileCache[p.id] = entry
-                        tileImage = entry.image
-                    } else {
-                        let fmt = UIGraphicsImageRendererFormat()
-                        fmt.scale = targetRenderScale
-                        fmt.opaque = true
-                        let renderer = UIGraphicsImageRenderer(size: pRect.size, format: fmt)
-                        let rendered = renderer.image { rCtx in
-                            let bctx = rCtx.cgContext
-                            bctx.setFillColor(UIColor.white.cgColor)
-                            bctx.fill(pRect)
-                            let pdfPage = store.repository.loadPdfPage(notebookId: nb.id, page: p)
-                            PageRenderer.drawPage(
-                                in: bctx,
-                                page: p,
-                                pdfPage: pdfPage,
-                                imageProvider: { store.repository.loadImage(notebookId: nb.id, fileName: $0) },
-                                includePaperBackground: true,
-                                includeMaskTapes: true,
-                                activeStroke: nil,
-                                selection: (isCur && !readOnlyOverride) ? store.selection : nil,
-                                hiddenTextBoxId: isCur ? store.editingTextBox?.id : nil
-                            )
-                        }
-                        pageTileCache[p.id] = PageTileEntry(
-                            image: rendered,
-                            contentKey: contentKey,
-                            renderScale: targetRenderScale,
-                            lastUsed: nowTs
+                    let fmt = UIGraphicsImageRendererFormat()
+                    fmt.scale = targetRenderScale
+                    fmt.opaque = true
+                    let renderer = UIGraphicsImageRenderer(size: pRect.size, format: fmt)
+                    let rendered = renderer.image { rCtx in
+                        let bctx = rCtx.cgContext
+                        bctx.setFillColor(UIColor.white.cgColor)
+                        bctx.fill(pRect)
+                        let pdfPage = store.repository.loadPdfPage(notebookId: nb.id, page: p)
+                        PageRenderer.drawPage(
+                            in: bctx,
+                            page: p,
+                            pdfPage: pdfPage,
+                            imageProvider: { store.repository.loadImage(notebookId: nb.id, fileName: $0) },
+                            includePaperBackground: true,
+                            includeMaskTapes: true,
+                            activeStroke: nil,
+                            selection: (isCur && !readOnlyOverride) ? store.selection : nil,
+                            hiddenTextBoxId: isCur ? store.editingTextBox?.id : nil
                         )
-                        if pageTileCache.count > 4 {
-                            if let oldestKey = pageTileCache.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key {
-                                pageTileCache.removeValue(forKey: oldestKey)
-                            }
-                        }
-                        tileImage = rendered
                     }
+                    pageTileCache[p.id] = PageTileEntry(
+                        image: rendered,
+                        contentKey: contentKey,
+                        renderScale: targetRenderScale,
+                        lastUsed: nowTs
+                    )
+                    if pageTileCache.count > 4 {
+                        if let oldestKey = pageTileCache.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key {
+                            pageTileCache.removeValue(forKey: oldestKey)
+                        }
+                    }
+                    tileImage = rendered
                 }
 
                 tileImage.draw(in: pRect)

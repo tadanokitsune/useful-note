@@ -799,63 +799,67 @@ class NoteCanvasView(context: Context) : View(context) {
             val desiredScale = zoomScale.coerceAtLeast(0.5f)
             val desiredPx = maxDim * desiredScale
             val canUseNativeTile = desiredPx <= 2560f
-            val existingTile = pageTileCache[pData.id]
-            val useGestureFastTile = (isTwoFingerGesture || isMomentumActive) && existingTile != null
+            val curPdfBg = if (isCurrent) pdfBackground else null
+            val contentKey = computePageTileKey(
+                pData = pData,
+                isCurrent = isCurrent,
+                pdfBgHash = curPdfBg?.hashCode() ?: 0,
+                guide = if (isCurrent) writingGuideStyle else WritingGuideStyle.NONE
+            )
+
+            // Evict stale tile immediately if page contents changed (prevents erased strokes ghosting on pan/zoom!)
+            val rawExisting = pageTileCache[pData.id]
+            val existingTile = if (rawExisting != null && rawExisting.contentKey == contentKey) {
+                rawExisting
+            } else {
+                rawExisting?.bitmap?.recycle()
+                pageTileCache.remove(pData.id)
+                null
+            }
+
+            // Never stretch a low-res tile >1.35x during zoom — fall back to crisp culled vector rendering!
+            val isTileSharpEnoughForGesture = existingTile != null && desiredScale <= existingTile.renderScale * 1.35f
+            val useGestureFastTile = (isTwoFingerGesture || isMomentumActive) && isTileSharpEnoughForGesture
             val useTileCache = !(isCurrent && isInteractiveSelMutation) && width > 16 && height > 16 && (canUseNativeTile || useGestureFastTile)
             if (useTileCache) {
                 val targetScale = desiredScale.coerceAtMost(2560f / maxDim)
-                val curPdfBg = if (isCurrent) pdfBackground else null
-                val existing = existingTile
-                val tileBmp: Bitmap = if (useGestureFastTile && existing != null) {
-                    existing.lastUsedMs = android.os.SystemClock.uptimeMillis()
-                    existing.bitmap
-                } else if (isDrawing && existing != null &&
-                    kotlin.math.abs(existing.renderScale - targetScale) / existing.renderScale.coerceAtLeast(0.1f) <= 0.10f
+                val tileBmp: Bitmap = if (useGestureFastTile && existingTile != null) {
+                    existingTile.lastUsedMs = android.os.SystemClock.uptimeMillis()
+                    existingTile.bitmap
+                } else if (existingTile != null &&
+                    kotlin.math.abs(existingTile.renderScale - targetScale) / existingTile.renderScale.coerceAtLeast(0.1f) <= 0.10f
                 ) {
-                    existing.lastUsedMs = android.os.SystemClock.uptimeMillis()
-                    existing.bitmap
+                    existingTile.lastUsedMs = android.os.SystemClock.uptimeMillis()
+                    existingTile.bitmap
                 } else {
-                    val key = computePageTileKey(
-                        pData = pData,
-                        isCurrent = isCurrent,
-                        pdfBgHash = curPdfBg?.hashCode() ?: 0,
-                        guide = if (isCurrent) writingGuideStyle else WritingGuideStyle.NONE
+                    val bw = (pData.widthPt * targetScale).toInt().coerceIn(32, 2560)
+                    val bh = (pData.heightPt * targetScale).toInt().coerceIn(32, 2560)
+                    val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                    val bCanvas = Canvas(bmp)
+                    bCanvas.scale(bw / pData.widthPt.coerceAtLeast(1f), bh / pData.heightPt.coerceAtLeast(1f))
+                    StrokeRenderer.renderPage(
+                        canvas = bCanvas,
+                        page = pData,
+                        pdfBackground = curPdfBg,
+                        imageProvider = imageProvider,
+                        guideStyle = if (isCurrent) writingGuideStyle else WritingGuideStyle.NONE,
+                        activeStroke = null,
+                        selectedStrokeIds = if (isCurrent) lassoSelection.strokeIds else emptySet(),
+                        selectedImageIds = if (isCurrent) lassoSelection.imageIds else emptySet(),
+                        selectedTextBoxIds = if (isCurrent) lassoSelection.textBoxIds else emptySet(),
+                        includePaperBackground = true,
+                        hiddenTextBoxId = if (isCurrent) hiddenTextBoxId else null
                     )
-                    if (existing != null && existing.contentKey == key &&
-                        kotlin.math.abs(existing.renderScale - targetScale) / existing.renderScale.coerceAtLeast(0.1f) <= 0.10f
-                    ) {
-                        existing.lastUsedMs = android.os.SystemClock.uptimeMillis()
-                        existing.bitmap
-                    } else {
-                        val bw = (pData.widthPt * targetScale).toInt().coerceIn(32, 2560)
-                        val bh = (pData.heightPt * targetScale).toInt().coerceIn(32, 2560)
-                        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-                        val bCanvas = Canvas(bmp)
-                        bCanvas.scale(bw / pData.widthPt.coerceAtLeast(1f), bh / pData.heightPt.coerceAtLeast(1f))
-                        StrokeRenderer.renderPage(
-                            canvas = bCanvas,
-                            page = pData,
-                            pdfBackground = curPdfBg,
-                            imageProvider = imageProvider,
-                            guideStyle = if (isCurrent) writingGuideStyle else WritingGuideStyle.NONE,
-                            activeStroke = null,
-                            selectedStrokeIds = if (isCurrent) lassoSelection.strokeIds else emptySet(),
-                            selectedImageIds = if (isCurrent) lassoSelection.imageIds else emptySet(),
-                            selectedTextBoxIds = if (isCurrent) lassoSelection.textBoxIds else emptySet(),
-                            includePaperBackground = true,
-                            hiddenTextBoxId = if (isCurrent) hiddenTextBoxId else null
-                        )
-                        existing?.bitmap?.recycle()
-                        pageTileCache[pData.id] = PageTileEntry(bmp, key, targetScale, android.os.SystemClock.uptimeMillis())
-                        if (pageTileCache.size > 3) {
-                            val oldest = pageTileCache.entries.minByOrNull { it.value.lastUsedMs }
-                            if (oldest != null && oldest.key != pData.id) {
-                                oldest.value.bitmap.recycle()
-                                pageTileCache.remove(oldest.key)
-                            }
+                    existingTile?.bitmap?.recycle()
+                    pageTileCache[pData.id] = PageTileEntry(bmp, contentKey, targetScale, android.os.SystemClock.uptimeMillis())
+                    if (pageTileCache.size > 3) {
+                        val oldest = pageTileCache.entries.minByOrNull { it.value.lastUsedMs }
+                        if (oldest != null && oldest.key != pData.id) {
+                            oldest.value.bitmap.recycle()
+                            pageTileCache.remove(oldest.key)
                         }
-                        bmp
                     }
+                    bmp
                 }
                 pageTileDstRect.set(0f, 0f, pData.widthPt, pData.heightPt)
                 canvas.drawBitmap(tileBmp, null, pageTileDstRect, pageTilePaint)
