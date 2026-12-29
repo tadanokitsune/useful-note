@@ -71,6 +71,8 @@ interface NoteCanvasProps {
   onPdfRegionSelected?: (rect: RectBounds) => void;
   onStatusFeedback: (msg: string) => void;
   onZoomPercentChanged?: (pct: number) => void;
+  onViewportTransformChanged?: (t: { panX: number; panY: number; scale: number }) => void;
+  hiddenTextBoxId?: string | null;
   onSelectionViewRectChanged?: (rect: { left: number; top: number; right: number; bottom: number } | null) => void;
   onTwoFingerUndo?: () => void;
   onThreeFingerRedo?: () => void;
@@ -450,6 +452,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
             includePaperBackground: true,
             includeMaskTapes: true,
             highlightStrokeIds: isCurrent ? highlightSet : undefined,
+            hiddenTextBoxId: isCurrent ? p.hiddenTextBoxId : null,
           });
 
           if (!isCurrent && dir !== 'SINGLE') {
@@ -464,6 +467,19 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         bctx.restore();
         cache.valid = true;
       }
+    }
+
+    if (
+      p.onViewportTransformChanged &&
+      (Math.abs(v.panX - (v as unknown as { _lpX?: number })._lpX!) > 0.1 ||
+        Math.abs(v.panY - (v as unknown as { _lpY?: number })._lpY!) > 0.1 ||
+        Math.abs(v.scale - (v as unknown as { _lSc?: number })._lSc!) > 0.002 ||
+        (v as unknown as { _lpX?: number })._lpX === undefined)
+    ) {
+      (v as unknown as { _lpX?: number })._lpX = v.panX;
+      (v as unknown as { _lpY?: number })._lpY = v.panY;
+      (v as unknown as { _lSc?: number })._lSc = v.scale;
+      p.onViewportTransformChanged({ panX: v.panX, panY: v.panY, scale: v.scale });
     }
 
     // Blit cached static page in O(1)
@@ -746,7 +762,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     staticLayerRef.current.valid = false;
     ensurePdfRendered();
     redraw();
-  }, [props.page, props.pages, props.pageScrollDirection, props.imageMap, props.lassoSelection, props.zoomBoxTargetRect, props.rulerVisible, props.isDarkTheme, props.writingGuideStyle, fitPageToView, ensurePdfRendered, redraw]);
+  }, [props.page, props.pages, props.pageScrollDirection, props.imageMap, props.lassoSelection, props.zoomBoxTargetRect, props.rulerVisible, props.isDarkTheme, props.writingGuideStyle, props.hiddenTextBoxId, fitPageToView, ensurePdfRendered, redraw]);
 
   // Cleanup pending rAF and timers on unmount
   useEffect(() => {

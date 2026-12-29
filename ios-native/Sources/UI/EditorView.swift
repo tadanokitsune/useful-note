@@ -307,19 +307,21 @@ struct EditorView: View {
                         .zIndex(27)
                     }
 
-                    // Inline Direct TextBox Editor (directly inside the box on canvas!)
+                    // Word-style In-Place TextBox Editor (transparent, exact canvas position & zoom scale!)
                     if store.editingTextBox != nil && !store.isPresentation {
                         GeometryReader { geo in
                             Color.black.opacity(0.001)
                                 .contentShape(Rectangle())
-                                .onTapGesture { store.commitEditingTextBox() }
-                            let vr = store.selectedTextBoxViewRect ?? CGRect(x: geo.size.width * 0.5 - 130, y: geo.size.height * 0.3, width: 260, height: 96)
-                            let boxW = min(max(220, vr.width), geo.size.width - 28)
-                            let boxH = max(84, vr.height)
-                            let cx = min(max(boxW * 0.5 + 14, vr.midX), max(boxW * 0.5 + 14, geo.size.width - boxW * 0.5 - 14))
-                            let cy = min(max(boxH * 0.5 + 64, vr.midY), max(boxH * 0.5 + 64, geo.size.height - boxH * 0.5 - 24))
-                            inlineTextEditorCard(width: boxW, minHeight: boxH)
-                                .position(x: cx, y: cy)
+                                .onTapGesture {
+                                    textSelectedRange = NSRange(location: 0, length: 0)
+                                    store.commitEditingTextBox()
+                                }
+                            let sc = max(0.4, store.canvasViewScale)
+                            let vr = store.selectedTextBoxViewRect ?? CGRect(x: geo.size.width * 0.5 - 110, y: geo.size.height * 0.3, width: 220 * sc, height: 60 * sc)
+                            let boxW = max(80, vr.width)
+                            let boxH = max(36, vr.height)
+                            inlineTextEditorCard(width: boxW, minHeight: boxH, zoomScale: sc)
+                                .position(x: vr.minX + boxW * 0.5, y: vr.minY + boxH * 0.5)
                         }
                         .zIndex(28)
                     }
@@ -1281,12 +1283,15 @@ struct EditorView: View {
         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
     }
 
-    private func inlineTextEditorCard(width: CGFloat, minHeight: CGFloat) -> some View {
+    private func inlineTextEditorCard(width: CGFloat, minHeight: CGFloat, zoomScale: CGFloat) -> some View {
         let tb = store.editingTextBox ?? TextBoxItem(text: "", x: 0, y: 0)
-        let editorHeight = max(minHeight, CGFloat(max(2, tb.text.components(separatedBy: "\n").count)) * CGFloat(tb.fontSizePt * 1.45) + 28)
-        return VStack(spacing: 4) {
+        let lineCount = max(1, tb.text.components(separatedBy: "\n").count)
+        let estH = CGFloat(lineCount) * CGFloat(tb.fontSizePt) * zoomScale * 1.45 + 16
+        let editorHeight = max(minHeight, estH)
+        return ZStack(alignment: .topLeading) {
             RichInlineTextView(
                 item: tb,
+                fontScale: zoomScale,
                 formatRevision: textFormatRevision,
                 selectedRange: $textSelectedRange,
                 onTextChanged: { newVal in
@@ -1294,20 +1299,89 @@ struct EditorView: View {
                     let oldVal = cur.text
                     cur.spans = adjustTextSpans(oldText: oldVal, newText: newVal, spans: cur.spans)
                     cur.text = newVal
+                    let lines = max(1, newVal.components(separatedBy: "\n").count)
+                    cur.height = max(cur.height, Double(lines) * cur.fontSizePt * 1.45 + 14)
                     store.editingTextBox = cur
                 }
             )
-            .padding(4)
             .frame(width: width, height: editorHeight)
-            .background(Color(.systemBackground).opacity(0.92))
+            .background(Color.clear)
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(style: StrokeStyle(lineWidth: 1.8, dash: [5, 3]))
-                    .foregroundStyle(Color.accentColor)
+                Rectangle()
+                    .strokeBorder(Color.accentColor, lineWidth: 1.2)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
+
+            // Word-style corner & edge handles
+            // Top-center move handle
+            Capsule()
+                .fill(Color.accentColor)
+                .frame(width: 28, height: 5)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+                .position(x: width * 0.5, y: -6)
+                .gesture(
+                    DragGesture(minimumDistance: 2)
+                        .onChanged { val in
+                            guard var cur = store.editingTextBox else { return }
+                            let dxPt = Double(val.translation.width / max(0.25, zoomScale))
+                            let dyPt = Double(val.translation.height / max(0.25, zoomScale))
+                            cur.x = max(0, cur.x + dxPt * 0.25)
+                            cur.y = max(0, cur.y + dyPt * 0.25)
+                            store.editingTextBox = cur
+                            if let vr = store.selectedTextBoxViewRect {
+                                store.selectedTextBoxViewRect = CGRect(
+                                    x: vr.origin.x + val.translation.width * 0.25,
+                                    y: vr.origin.y + val.translation.height * 0.25,
+                                    width: vr.width,
+                                    height: vr.height
+                                )
+                            }
+                        }
+                )
+
+            // Right-edge width resize handle
+            Circle()
+                .fill(Color.white)
+                .overlay(Circle().stroke(Color.accentColor, lineWidth: 1.5))
+                .frame(width: 11, height: 11)
+                .padding(8)
+                .contentShape(Rectangle())
+                .position(x: width, y: editorHeight * 0.5)
+                .gesture(
+                    DragGesture(minimumDistance: 2)
+                        .onChanged { val in
+                            guard var cur = store.editingTextBox else { return }
+                            let dwPt = Double(val.translation.width / max(0.25, zoomScale))
+                            cur.width = max(70, min(800, cur.width + dwPt * 0.35))
+                            store.editingTextBox = cur
+                            if let vr = store.selectedTextBoxViewRect {
+                                store.selectedTextBoxViewRect = CGRect(
+                                    x: vr.origin.x,
+                                    y: vr.origin.y,
+                                    width: CGFloat(cur.width) * zoomScale,
+                                    height: vr.height
+                                )
+                            }
+                        }
+                )
+
+            // Visual Word-style corner dots (non-blocking)
+            let corners: [CGPoint] = [
+                CGPoint(x: 0, y: 0),
+                CGPoint(x: width, y: 0),
+                CGPoint(x: 0, y: editorHeight),
+                CGPoint(x: width, y: editorHeight)
+            ]
+            ForEach(0..<corners.count, id: \.self) { idx in
+                Circle()
+                    .fill(Color.white)
+                    .overlay(Circle().stroke(Color.accentColor, lineWidth: 1.3))
+                    .frame(width: 8, height: 8)
+                    .position(corners[idx])
+                    .allowsHitTesting(false)
+            }
         }
+        .frame(width: width, height: editorHeight)
     }
 
     // MARK: - Full Lasso Action Bar
@@ -2162,6 +2236,7 @@ private struct ApplePencilSqueezePaletteView: View {
 
 private struct RichInlineTextView: UIViewRepresentable {
     var item: TextBoxItem
+    var fontScale: CGFloat = 1.0
     var formatRevision: Int
     @Binding var selectedRange: NSRange
     var onTextChanged: (String) -> Void
@@ -2174,10 +2249,13 @@ private struct RichInlineTextView: UIViewRepresentable {
         let tv = UITextView()
         tv.delegate = context.coordinator
         tv.backgroundColor = .clear
-        tv.isScrollEnabled = true
-        tv.textContainerInset = UIEdgeInsets(top: 4, left: 4, bottom: 4, right: 4)
-        tv.attributedText = PageRenderer.buildAttributedString(for: item, includeListPrefixes: false)
+        tv.isOpaque = false
+        tv.isScrollEnabled = false
+        tv.textContainerInset = .zero
+        tv.textContainer.lineFragmentPadding = 0
+        tv.attributedText = PageRenderer.buildAttributedString(for: item, includeListPrefixes: false, fontScale: fontScale)
         context.coordinator.lastFormatRevision = formatRevision
+        context.coordinator.lastFontScale = fontScale
         context.coordinator.lastItemId = item.id
         DispatchQueue.main.async {
             tv.becomeFirstResponder()
@@ -2191,17 +2269,20 @@ private struct RichInlineTextView: UIViewRepresentable {
         if tv.markedTextRange != nil { return }
 
         let needsTextSync = tv.text != item.text
-        let needsFormatSync = context.coordinator.lastFormatRevision != formatRevision || context.coordinator.lastItemId != item.id
+        let needsFormatSync = context.coordinator.lastFormatRevision != formatRevision
+            || context.coordinator.lastItemId != item.id
+            || abs(context.coordinator.lastFontScale - fontScale) > 0.01
         if needsTextSync || needsFormatSync {
             let savedRange = tv.selectedRange
             context.coordinator.isUpdatingFromSwiftUI = true
-            tv.attributedText = PageRenderer.buildAttributedString(for: item, includeListPrefixes: false)
+            tv.attributedText = PageRenderer.buildAttributedString(for: item, includeListPrefixes: false, fontScale: fontScale)
             let maxLen = (tv.text as NSString).length
             let safeLoc = max(0, min(maxLen, savedRange.location))
             let safeLen = max(0, min(maxLen - safeLoc, savedRange.length))
             tv.selectedRange = NSRange(location: safeLoc, length: safeLen)
             context.coordinator.isUpdatingFromSwiftUI = false
             context.coordinator.lastFormatRevision = formatRevision
+            context.coordinator.lastFontScale = fontScale
             context.coordinator.lastItemId = item.id
         }
     }
@@ -2210,6 +2291,7 @@ private struct RichInlineTextView: UIViewRepresentable {
         var parent: RichInlineTextView
         var isUpdatingFromSwiftUI = false
         var lastFormatRevision: Int = -1
+        var lastFontScale: CGFloat = 1.0
         var lastItemId: String = ""
 
         init(parent: RichInlineTextView) {

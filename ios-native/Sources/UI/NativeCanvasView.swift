@@ -1231,7 +1231,9 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             width: b.width * viewScale,
             height: b.height * viewScale
         )
+        let sc = viewScale
         Task { @MainActor [weak self] in
+            self?.store?.canvasViewScale = sc
             self?.store?.selectedTextBoxViewRect = vr
         }
     }
@@ -1526,7 +1528,8 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                     includePaperBackground: true,
                     includeMaskTapes: true,
                     activeStroke: (isCur && includeActiveStroke) ? activeStroke : nil,
-                    selection: (isCur && !readOnlyOverride) ? store.selection : nil
+                    selection: (isCur && !readOnlyOverride) ? store.selection : nil,
+                    hiddenTextBoxId: isCur ? store.editingTextBox?.id : nil
                 )
                 if !isCur && scrollDir != .SINGLE {
                     let badge = "P.\(item.index + 1)" as NSString
@@ -1540,9 +1543,28 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             }
         }
 
+        if !readOnlyOverride {
+            let sc = viewScale
+            if abs(store.canvasViewScale - sc) > 0.005 {
+                Task { @MainActor in store.canvasViewScale = sc }
+            }
+            if let editTb = store.editingTextBox {
+                let b = editTb.bounds.cgRect
+                let vr = CGRect(
+                    x: b.origin.x * viewScale + panOffset.x,
+                    y: b.origin.y * viewScale + panOffset.y,
+                    width: b.width * viewScale,
+                    height: b.height * viewScale
+                )
+                if store.selectedTextBoxViewRect != vr {
+                    Task { @MainActor in store.selectedTextBoxViewRect = vr }
+                }
+            }
+        }
+
         let isInteractiveMutation = isMovingSelection || isScalingSelection || isScalingXOnly || isScalingYOnly || isRotatingSelection || isDraggingTextBox || draggingVertexIdx >= 0
         let canUseStaticCache = !isInteractiveMutation && bounds.width > 10 && bounds.height > 10
-        let staticKey = "\(nb.id)|\(nb.pages.count)|\(scrollDir.rawValue)|\(page.id)|\(page.widthPt)|\(page.heightPt)|\(page.template.rawValue)|\(page.backgroundColor.rawValue)|\(page.strokes.count)|\(page.strokes.last?.id ?? "")|\(page.images.count)|\(page.textBoxes.count)|\(page.maskTapes.count)|\(page.maskTapes.filter(\.isRevealed).count)|\(Int(panOffset.x * 10))|\(Int(panOffset.y * 10))|\(Int(viewScale * 1000))|\(Int(bounds.width))|\(Int(bounds.height))|\(store.selection.isEmpty)|\(store.selection.strokeIds.count)|\(store.selectedTextBoxId ?? "")"
+        let staticKey = "\(nb.id)|\(nb.pages.count)|\(scrollDir.rawValue)|\(page.id)|\(page.widthPt)|\(page.heightPt)|\(page.template.rawValue)|\(page.backgroundColor.rawValue)|\(page.strokes.count)|\(page.strokes.last?.id ?? "")|\(page.images.count)|\(page.textBoxes.count)|\(page.maskTapes.count)|\(page.maskTapes.filter(\.isRevealed).count)|\(Int(panOffset.x * 10))|\(Int(panOffset.y * 10))|\(Int(viewScale * 1000))|\(Int(bounds.width))|\(Int(bounds.height))|\(store.selection.isEmpty)|\(store.selection.strokeIds.count)|\(store.selectedTextBoxId ?? "")|\(store.editingTextBox?.id ?? "")"
 
         if canUseStaticCache {
             if cachedStaticImage == nil || cachedStaticKey != staticKey {

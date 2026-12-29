@@ -130,6 +130,17 @@ class NoteCanvasView(context: Context) : View(context) {
     var holdToSnapDelayMs: Long = 450L
     var writingGuideStyle: WritingGuideStyle = WritingGuideStyle.NONE
     var callbacks: NoteCanvasCallbacks? = null
+    var hiddenTextBoxId: String? = null
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var onViewportTransformChanged: ((Float, Float, Float) -> Unit)? = null
+    private var lastReportedPanX: Float = Float.NaN
+    private var lastReportedPanY: Float = Float.NaN
+    private var lastReportedZoom: Float = Float.NaN
 
     var lassoSelection: LassoSelection = LassoSelection()
         set(value) {
@@ -737,7 +748,8 @@ class NoteCanvasView(context: Context) : View(context) {
                 selectionRotationDeg = if (isCurrent) selectionRotationDeg else 0f,
                 selectionPivotX = if (isCurrent) selectionPivotX else 0f,
                 selectionPivotY = if (isCurrent) selectionPivotY else 0f,
-                includePaperBackground = true
+                includePaperBackground = true,
+                hiddenTextBoxId = if (isCurrent) hiddenTextBoxId else null
             )
             canvas.restore()
 
@@ -747,6 +759,13 @@ class NoteCanvasView(context: Context) : View(context) {
                 canvas.drawText("P.${item.index + 1}", 10f, 16f, pageBadgePaint)
             }
             canvas.restore()
+        }
+
+        if (lastReportedPanX != panX || lastReportedPanY != panY || lastReportedZoom != zoomScale) {
+            lastReportedPanX = panX
+            lastReportedPanY = panY
+            lastReportedZoom = zoomScale
+            onViewportTransformChanged?.invoke(panX, panY, zoomScale)
         }
 
         // Live mask tape drag preview

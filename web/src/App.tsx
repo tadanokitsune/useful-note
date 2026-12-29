@@ -224,6 +224,7 @@ export default function App() {
     existing?: TextBoxItem;
     x: number;
     y: number;
+    maxWidthPt?: number;
     viewX?: number;
     viewY?: number;
     text: string;
@@ -239,6 +240,7 @@ export default function App() {
     linkUrl: string;
   } | null>(null);
   const [textSelection, setTextSelection] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
+  const [canvasTransform, setCanvasTransform] = useState<{ panX: number; panY: number; scale: number }>({ panX: 0, panY: 0, scale: 1 });
   const [emptyLongPressMenu, setEmptyLongPressMenu] = useState<{
     viewX: number;
     viewY: number;
@@ -1496,6 +1498,9 @@ export default function App() {
             ? {
                 ...tb,
                 text: trimmed,
+                x: target.x,
+                y: target.y,
+                maxWidthPt: target.maxWidthPt ?? tb.maxWidthPt,
                 fontSizePt: target.fontSizePt,
                 colorArgb: target.colorArgb,
                 fontFamily: target.fontFamily,
@@ -1520,6 +1525,7 @@ export default function App() {
             text: trimmed,
             x: target.x,
             y: target.y,
+            maxWidthPt: target.maxWidthPt ?? 220,
             fontSizePt: target.fontSizePt,
             colorArgb: target.colorArgb,
             fontFamily: target.fontFamily,
@@ -3178,6 +3184,8 @@ export default function App() {
                   onPdfRegionSelected={handlePdfRegionSelected}
                   onStatusFeedback={showBanner}
                   onZoomPercentChanged={setZoomPercent}
+                  onViewportTransformChanged={setCanvasTransform}
+                  hiddenTextBoxId={editingText?.existing?.id ?? null}
                   onSelectionViewRectChanged={setLassoViewRect}
                   onTwoFingerUndo={handleUndo}
                   onThreeFingerRedo={handleRedo}
@@ -3383,6 +3391,24 @@ export default function App() {
                           選択中
                         </span>
                       )}
+                      {editingText && editingText.existing && (
+                        <button
+                          className="icon-btn"
+                          title="削除"
+                          style={{ color: '#dc2626' }}
+                          onClick={() => {
+                            const id = editingText.existing!.id;
+                            mutatePage(currentPageIdx, (pg) => ({
+                              ...pg,
+                              textBoxes: pg.textBoxes.filter((tb) => tb.id !== id),
+                            }));
+                            setEditingText(null);
+                            setTextSelection({ start: 0, end: 0 });
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
                       {editingText && (
                         <button
                           className="btn-primary small"
@@ -3396,7 +3422,7 @@ export default function App() {
                   );
                 })()}
 
-                {/* Inline Direct TextBox Editor overlaid right on the canvas */}
+                {/* Word-style In-Place TextBox Editor (transparent, exact canvas coordinates & zoom scale!) */}
                 {editingText && (() => {
                   const cssFontFor = (fam?: string) =>
                     fam === 'SERIF'
@@ -3407,12 +3433,52 @@ export default function App() {
                           ? '"Hiragino Maru Gothic ProN", "M PLUS Rounded 1c", sans-serif'
                           : 'system-ui, -apple-system, sans-serif';
                   const cssFont = cssFontFor(editingText.fontFamily);
-                  const leftPx = Math.max(16, Math.min(window.innerWidth - 280, editingText.viewX ?? 120));
-                  const topPx = Math.max(58, Math.min(window.innerHeight - 240, editingText.viewY ?? 140));
+                  const sc = Math.max(0.25, canvasTransform.scale);
+                  const leftPx = editingText.x * sc + canvasTransform.panX;
+                  const topPx = editingText.y * sc + canvasTransform.panY;
+                  const widthPt = editingText.maxWidthPt ?? editingText.existing?.maxWidthPt ?? 220;
+                  const widthPx = Math.max(76, widthPt * sc);
+                  const scaledFontPx = Math.max(10, Math.min(120, editingText.fontSizePt * sc));
+                  const lineCount = Math.max(1, editingText.text.split('\n').length);
                   const syncSel = (el: HTMLTextAreaElement) => {
                     const s = el.selectionStart ?? 0;
                     const en = el.selectionEnd ?? 0;
                     setTextSelection((prev) => (prev.start === s && prev.end === en ? prev : { start: s, end: en }));
+                  };
+                  const startDragMove = (downEvent: React.PointerEvent<HTMLDivElement>) => {
+                    downEvent.stopPropagation();
+                    downEvent.preventDefault();
+                    const startX = downEvent.clientX;
+                    const startY = downEvent.clientY;
+                    const origX = editingText.x;
+                    const origY = editingText.y;
+                    const onMove = (ev: PointerEvent) => {
+                      const nx = Math.max(0, origX + (ev.clientX - startX) / sc);
+                      const ny = Math.max(0, origY + (ev.clientY - startY) / sc);
+                      setEditingText((prev) => (prev ? { ...prev, x: nx, y: ny } : prev));
+                    };
+                    const onUp = () => {
+                      window.removeEventListener('pointermove', onMove);
+                      window.removeEventListener('pointerup', onUp);
+                    };
+                    window.addEventListener('pointermove', onMove);
+                    window.addEventListener('pointerup', onUp);
+                  };
+                  const startDragResize = (downEvent: React.PointerEvent<HTMLDivElement>) => {
+                    downEvent.stopPropagation();
+                    downEvent.preventDefault();
+                    const startX = downEvent.clientX;
+                    const origW = widthPt;
+                    const onMove = (ev: PointerEvent) => {
+                      const nw = Math.max(70, Math.min(800, origW + (ev.clientX - startX) / sc));
+                      setEditingText((prev) => (prev ? { ...prev, maxWidthPt: nw } : prev));
+                    };
+                    const onUp = () => {
+                      window.removeEventListener('pointermove', onMove);
+                      window.removeEventListener('pointerup', onUp);
+                    };
+                    window.addEventListener('pointermove', onMove);
+                    window.addEventListener('pointerup', onUp);
                   };
                   return (
                     <>
@@ -3425,27 +3491,83 @@ export default function App() {
                           position: 'absolute',
                           left: leftPx,
                           top: topPx,
-                          width: 260,
+                          width: widthPx,
                           zIndex: 42,
-                          background: 'rgba(255, 255, 255, 0.94)',
-                          border: '1.5px dashed #2563eb',
-                          borderRadius: 10,
-                          padding: '8px 10px',
-                          boxShadow: '0 6px 20px rgba(15,23,42,0.16)',
+                          background: 'transparent',
+                          border: '1.2px solid #2563eb',
+                          padding: 0,
+                          boxSizing: 'border-box',
                         }}
                         onClick={(e) => e.stopPropagation()}
                       >
+                        {/* Word-style top move grip */}
+                        <div
+                          onPointerDown={startDragMove}
+                          title="ドラッグして移動"
+                          style={{
+                            position: 'absolute',
+                            top: -9,
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            width: 28,
+                            height: 6,
+                            borderRadius: 3,
+                            background: '#2563eb',
+                            cursor: 'move',
+                            touchAction: 'none',
+                          }}
+                        />
+                        {/* Word-style right-edge width resize handle */}
+                        <div
+                          onPointerDown={startDragResize}
+                          title="ドラッグして幅を調整"
+                          style={{
+                            position: 'absolute',
+                            right: -6,
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            width: 11,
+                            height: 11,
+                            borderRadius: '50%',
+                            background: '#ffffff',
+                            border: '1.5px solid #2563eb',
+                            cursor: 'ew-resize',
+                            touchAction: 'none',
+                          }}
+                        />
+                        {/* Word-style corner dots */}
+                        {[
+                          { left: -4, top: -4 },
+                          { right: -4, top: -4 },
+                          { left: -4, bottom: -4 },
+                          { right: -4, bottom: -4 },
+                        ].map((pos, i) => (
+                          <div
+                            key={i}
+                            style={{
+                              position: 'absolute',
+                              ...pos,
+                              width: 7,
+                              height: 7,
+                              borderRadius: '50%',
+                              background: '#ffffff',
+                              border: '1.2px solid #2563eb',
+                              pointerEvents: 'none',
+                            }}
+                          />
+                        ))}
+
                         <textarea
                           autoFocus
-                          rows={3}
+                          rows={lineCount}
                           value={editingText.text}
                           placeholder={
                             editingText.listStyle === 'BULLET'
-                              ? '• 箇条書きを入力...'
+                              ? '• 入力...'
                               : editingText.listStyle === 'NUMBERED'
-                                ? '1. 番号付きリストを入力...'
+                                ? '1. 入力...'
                                 : editingText.listStyle === 'CHECKLIST'
-                                  ? '☐ チェックリストを入力...'
+                                  ? '☐ 入力...'
                                   : 'テキストを入力...'
                           }
                           onSelect={(e) => syncSel(e.currentTarget)}
@@ -3466,29 +3588,36 @@ export default function App() {
                           }}
                           style={{
                             width: '100%',
+                            display: 'block',
                             border: 'none',
                             outline: 'none',
-                            resize: 'both',
+                            resize: 'none',
+                            overflow: 'hidden',
+                            padding: 0,
+                            margin: 0,
                             background: 'transparent',
                             fontFamily: cssFont,
-                            fontSize: Math.max(11, Math.min(34, editingText.fontSizePt)),
+                            fontSize: scaledFontPx,
                             fontWeight: editingText.isBold ? 700 : 400,
                             fontStyle: editingText.isItalic ? 'italic' : 'normal',
                             textDecoration: editingText.isUnderline ? 'underline' : 'none',
-                            color: argbToHex(editingText.colorArgb),
-                            lineHeight: 1.4,
+                            color: editingText.spans.length > 0 ? 'transparent' : argbToHex(editingText.colorArgb),
+                            caretColor: argbToHex(editingText.colorArgb),
+                            lineHeight: 1.35,
+                            position: 'relative',
+                            zIndex: 2,
                           }}
                         />
                         {editingText.spans.length > 0 && editingText.text.length > 0 && (
                           <div
                             style={{
-                              marginTop: 4,
-                              padding: '4px 6px',
-                              borderRadius: 6,
-                              background: 'rgba(15,23,42,0.04)',
+                              position: 'absolute',
+                              inset: 0,
+                              pointerEvents: 'none',
                               whiteSpace: 'pre-wrap',
                               wordBreak: 'break-word',
-                              lineHeight: 1.4,
+                              lineHeight: 1.35,
+                              zIndex: 1,
                             }}
                           >
                             {Array.from(editingText.text).map((ch, idx) => {
@@ -3513,7 +3642,7 @@ export default function App() {
                                   key={idx}
                                   style={{
                                     fontFamily: cssFontFor(fam),
-                                    fontSize: Math.max(10, Math.min(32, sz)),
+                                    fontSize: Math.max(10, Math.min(120, sz * sc)),
                                     color: argbToHex(col),
                                     fontWeight: b ? 700 : 400,
                                     fontStyle: it ? 'italic' : 'normal',
@@ -3526,40 +3655,6 @@ export default function App() {
                             })}
                           </div>
                         )}
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
-                          <span style={{ fontSize: 10, color: '#64748b' }}>
-                            {editingText.isVertical ? '縦書き ' : ''}
-                            {editingText.listStyle === 'BULLET'
-                              ? '• 箇条書き'
-                              : editingText.listStyle === 'NUMBERED'
-                                ? '1. 番号'
-                                : editingText.listStyle === 'CHECKLIST'
-                                  ? '☐ チェック'
-                                  : '枠外クリックで確定'}
-                          </span>
-                          <div style={{ display: 'flex', gap: 4 }}>
-                            {editingText.existing && (
-                              <button
-                                className="icon-btn"
-                                title="削除"
-                                style={{ color: '#dc2626' }}
-                                onClick={() => {
-                                  const id = editingText.existing!.id;
-                                  mutatePage(currentPageIdx, (pg) => ({
-                                    ...pg,
-                                    textBoxes: pg.textBoxes.filter((tb) => tb.id !== id),
-                                  }));
-                                  setEditingText(null);
-                                }}
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            )}
-                            <button className="btn-primary small" style={{ padding: '2px 8px', fontSize: 11 }} onClick={commitInlineText}>
-                              確定
-                            </button>
-                          </div>
-                        </div>
                       </div>
                     </>
                   );

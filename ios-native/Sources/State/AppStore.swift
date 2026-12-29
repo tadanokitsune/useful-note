@@ -58,6 +58,7 @@ final class AppStore: ObservableObject {
     @Published var lassoSelectionViewRect: CGRect? = nil
     @Published var selectedTextBoxId: String? = nil
     @Published var selectedTextBoxViewRect: CGRect? = nil
+    @Published var canvasViewScale: CGFloat = 1.0
     @Published var editingTextBox: TextBoxItem? = nil
     @Published var textSettings: TextStyleSettings = TextStyleSettings()
     @Published var emptyLongPressMenu: EmptyLongPressContext? = nil
@@ -1327,7 +1328,12 @@ final class AppStore: ObservableObject {
             isVertical: textSettings.isVertical
         )
         selectedTextBoxId = newTb.id
-        selectedTextBoxViewRect = CGRect(x: viewPos.x, y: viewPos.y, width: 250, height: 84)
+        selectedTextBoxViewRect = CGRect(
+            x: viewPos.x,
+            y: viewPos.y,
+            width: 220 * canvasViewScale,
+            height: 60 * canvasViewScale
+        )
         editingTextBox = newTb
         emptyLongPressMenu = nil
     }

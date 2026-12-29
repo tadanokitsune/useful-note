@@ -12,7 +12,8 @@ enum PageRenderer {
         includePaperBackground: Bool = true,
         includeMaskTapes: Bool = true,
         activeStroke: Stroke? = nil,
-        selection: LassoSelection? = nil
+        selection: LassoSelection? = nil,
+        hiddenTextBoxId: String? = nil
     ) {
         let pageRect = CGRect(x: 0, y: 0, width: page.widthPt, height: page.heightPt)
 
@@ -61,7 +62,7 @@ enum PageRenderer {
 
         // 5. Text Boxes (supports horizontal & vertical Japanese text + hyperlink underline)
         let sortedTexts = page.textBoxes.sorted { $0.zIndex < $1.zIndex }
-        for tb in sortedTexts {
+        for tb in sortedTexts where tb.id != hiddenTextBoxId {
             drawTextBox(in: ctx, item: tb)
         }
 
@@ -368,8 +369,9 @@ enum PageRenderer {
         return UIFont(descriptor: desc, size: sz)
     }
 
-    static func buildAttributedString(for item: TextBoxItem, includeListPrefixes: Bool) -> NSMutableAttributedString {
-        let font = makeUIFont(family: item.fontFamily, sizePt: item.fontSizePt, isBold: item.isBold, isItalic: item.isItalic)
+    static func buildAttributedString(for item: TextBoxItem, includeListPrefixes: Bool, fontScale: CGFloat = 1.0) -> NSMutableAttributedString {
+        let scale = max(0.35, min(6.0, Double(fontScale)))
+        let font = makeUIFont(family: item.fontFamily, sizePt: item.fontSizePt * scale, isBold: item.isBold, isItalic: item.isItalic)
         let color = item.linkUrl != nil ? UIColor.systemBlue : item.colorArgb.uiColor
         let para = NSMutableParagraphStyle()
         switch item.textAlign {
@@ -437,7 +439,7 @@ enum PageRenderer {
                 if sp.fontFamily != nil || sp.fontSizePt != nil || sp.isBold != nil || sp.isItalic != nil {
                     let spFont = makeUIFont(
                         family: sp.fontFamily ?? item.fontFamily,
-                        sizePt: sp.fontSizePt ?? item.fontSizePt,
+                        sizePt: (sp.fontSizePt ?? item.fontSizePt) * scale,
                         isBold: sp.isBold ?? item.isBold,
                         isItalic: sp.isItalic ?? item.isItalic
                     )

@@ -16,6 +16,7 @@ export interface RenderPageOptions {
   includePaperBackground?: boolean;
   includeMaskTapes?: boolean;
   highlightStrokeIds?: Set<string>;
+  hiddenTextBoxId?: string | null;
 }
 
 /**
@@ -39,6 +40,7 @@ export function renderPageVector(
     includePaperBackground = true,
     includeMaskTapes = true,
     highlightStrokeIds,
+    hiddenTextBoxId = null,
   } = opts;
 
   const w = page.widthPt;
@@ -92,7 +94,7 @@ export function renderPageVector(
 
   // 5. Text boxes above strokes
   for (const l of layers) {
-    if (l.kind === 'text') {
+    if (l.kind === 'text' && l.item.id !== hiddenTextBoxId) {
       drawTextBox(ctx, l.item);
     }
   }

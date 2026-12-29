@@ -4,7 +4,9 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -275,6 +277,9 @@ fun EditorScreen(
     var editingTextBox by remember { mutableStateOf<com.usefulnote.app.model.TextBoxItem?>(null) }
     var inlineTextFieldValue by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
     var inlineEditorViewPos by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    var canvasPanX by remember { mutableFloatStateOf(0f) }
+    var canvasPanY by remember { mutableFloatStateOf(0f) }
+    var canvasZoomScale by remember { mutableFloatStateOf(1f) }
     var emptyLongPressMenu by remember { mutableStateOf<Triple<Float, Float, Pair<Float, Float>>?>(null) }
     var showTextPopover by remember { mutableStateOf(false) }
     var textFontFamily by remember { mutableStateOf("SYSTEM") }
@@ -1241,6 +1246,12 @@ fun EditorScreen(
                             view.isReadOnlyMode = isReadOnlyMode
                             view.isEyedropperMode = isEyedropperMode
                             view.fitToScreenVersion = fitToScreenVersion
+                            view.hiddenTextBoxId = editingTextBox?.id
+                            view.onViewportTransformChanged = { px, py, sc ->
+                                canvasPanX = px
+                                canvasPanY = py
+                                canvasZoomScale = sc.coerceAtLeast(0.25f)
+                            }
                             view.onZoomScaleChanged = { canvasZoomPercent = it }
                             view.onEyedropperColorPicked = { pickedArgb ->
                                 isEyedropperMode = false
@@ -1785,6 +1796,25 @@ fun EditorScreen(
                             }
 
                             if (editingTextBox != null) {
+                                val curEditId = editingTextBox!!.id
+                                if (page.textBoxes.any { it.id == curEditId }) {
+                                    IconButton(
+                                        onClick = {
+                                            onDeleteTextBox(curEditId)
+                                            editingTextBox = null
+                                            inlineEditorViewPos = null
+                                            inlineTextFieldValue = androidx.compose.ui.text.input.TextFieldValue("")
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "削除",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.primary,
@@ -1802,15 +1832,16 @@ fun EditorScreen(
                     }
                 }
 
-                // Inline Direct TextBox Editor overlaid right on the canvas
+                // Word-style In-Place TextBox Editor (transparent, exact canvas coordinates & zoom scale!)
                 editingTextBox?.let { activeTb ->
                     val density = androidx.compose.ui.platform.LocalDensity.current
-                    val editorWpx = with(density) { 260.dp.toPx() }
-                    val topOffsetPx = with(density) { 56.dp.toPx() }
-                    val rawX = inlineEditorViewPos?.first ?: (canvasContainerSize.width * 0.5f - editorWpx * 0.5f)
-                    val rawY = inlineEditorViewPos?.second ?: (canvasContainerSize.height * 0.25f)
-                    val clampedX = rawX.coerceIn(16f, (canvasContainerSize.width - editorWpx - 16f).coerceAtLeast(16f))
-                    val clampedY = rawY.coerceIn(topOffsetPx, (canvasContainerSize.height * 0.52f).coerceAtLeast(topOffsetPx))
+                    val zScale = canvasZoomScale.coerceAtLeast(0.25f)
+                    val screenX = activeTb.x * zScale + canvasPanX
+                    val screenY = activeTb.y * zScale + canvasPanY
+                    val screenWpx = (activeTb.width * zScale).coerceAtLeast(with(density) { 80.dp.toPx() })
+                    val screenWdp = with(density) { screenWpx.toDp() }
+                    val scaledFontSp = with(density) { (activeTb.fontSizePt * zScale).coerceIn(10f, 120f).toSp() }
+
                     fun resolveComposeFont(fam: String) = when (fam) {
                         "SERIF" -> androidx.compose.ui.text.font.FontFamily.Serif
                         "MONOSPACE", "MONO" -> androidx.compose.ui.text.font.FontFamily.Monospace
@@ -1818,7 +1849,7 @@ fun EditorScreen(
                         else -> androidx.compose.ui.text.font.FontFamily.SansSerif
                     }
                     val composeFont = resolveComposeFont(activeTb.fontFamily)
-                    val spanVisualTransformation = remember(activeTb.spans, activeTb.fontFamily, activeTb.fontSizePt, activeTb.colorArgb, activeTb.isBold, activeTb.isItalic, activeTb.isUnderline) {
+                    val spanVisualTransformation = remember(activeTb.spans, activeTb.fontFamily, activeTb.fontSizePt, activeTb.colorArgb, activeTb.isBold, activeTb.isItalic, activeTb.isUnderline, zScale) {
                         androidx.compose.ui.text.input.VisualTransformation { rawAnnotated ->
                             if (activeTb.spans.isEmpty()) {
                                 androidx.compose.ui.text.input.TransformedText(rawAnnotated, androidx.compose.ui.text.input.OffsetMapping.Identity)
@@ -1833,7 +1864,7 @@ fun EditorScreen(
                                                 style = androidx.compose.ui.text.SpanStyle(
                                                     color = sp.colorArgb?.let { Color(it) } ?: Color.Unspecified,
                                                     fontSize = sp.fontSizePt?.let {
-                                                        androidx.compose.ui.unit.TextUnit(it.coerceIn(11f, 36f), androidx.compose.ui.unit.TextUnitType.Sp)
+                                                        with(density) { (it * zScale).coerceIn(10f, 120f).toSp() }
                                                     } ?: androidx.compose.ui.unit.TextUnit.Unspecified,
                                                     fontFamily = sp.fontFamily?.let { resolveComposeFont(it) },
                                                     fontWeight = sp.isBold?.let { if (it) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal },
@@ -1850,7 +1881,7 @@ fun EditorScreen(
                             }
                         }
                     }
-                    // Dismiss / commit scrim when tapping outside the inline editor
+                    // Transparent tap-outside scrim to commit
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1859,119 +1890,113 @@ fun EditorScreen(
                                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                             ) { commitInlineTextBox() }
                     )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                        shadowElevation = 6.dp,
+                    Box(
                         modifier = Modifier
-                            .offset { androidx.compose.ui.unit.IntOffset(clampedX.toInt(), clampedY.toInt()) }
-                            .width(260.dp)
-                            .border(
-                                width = 1.5.dp,
-                                color = MaterialTheme.colorScheme.primary,
-                                shape = RoundedCornerShape(10.dp)
-                            )
+                            .offset { androidx.compose.ui.unit.IntOffset(screenX.toInt(), screenY.toInt()) }
+                            .width(screenWdp)
+                            .border(width = 1.2.dp, color = MaterialTheme.colorScheme.primary)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            androidx.compose.foundation.text.BasicTextField(
-                                value = inlineTextFieldValue,
-                                onValueChange = { newTfv ->
-                                    val newVal = newTfv.text
-                                    val trimmedNew = newVal.trim()
-                                    val isPastedUrl = Regex("""^https?://[^\s]+$""", RegexOption.IGNORE_CASE).matches(trimmedNew)
-                                    if (isPastedUrl && activeTb.text.isNotBlank() &&
-                                        !Regex("""^https?://[^\s]+$""", RegexOption.IGNORE_CASE).matches(activeTb.text.trim())
-                                    ) {
-                                        editingTextBox = activeTb.copy(linkUrl = trimmedNew)
-                                    } else {
-                                        inlineTextFieldValue = newTfv
-                                        if (newVal != activeTb.text) {
-                                            val updatedSpans = adjustAndroidTextSpans(activeTb.text, newVal, activeTb.spans)
-                                            editingTextBox = activeTb.copy(text = newVal, spans = updatedSpans)
-                                        }
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = inlineTextFieldValue,
+                            onValueChange = { newTfv ->
+                                val newVal = newTfv.text
+                                val trimmedNew = newVal.trim()
+                                val isPastedUrl = Regex("""^https?://[^\s]+$""", RegexOption.IGNORE_CASE).matches(trimmedNew)
+                                if (isPastedUrl && activeTb.text.isNotBlank() &&
+                                    !Regex("""^https?://[^\s]+$""", RegexOption.IGNORE_CASE).matches(activeTb.text.trim())
+                                ) {
+                                    editingTextBox = activeTb.copy(linkUrl = trimmedNew)
+                                } else {
+                                    inlineTextFieldValue = newTfv
+                                    if (newVal != activeTb.text) {
+                                        val updatedSpans = adjustAndroidTextSpans(activeTb.text, newVal, activeTb.spans)
+                                        editingTextBox = activeTb.copy(text = newVal, spans = updatedSpans)
                                     }
-                                },
-                                visualTransformation = spanVisualTransformation,
-                                textStyle = androidx.compose.ui.text.TextStyle(
-                                    color = Color(activeTb.colorArgb),
-                                    fontSize = androidx.compose.ui.unit.TextUnit(
-                                        activeTb.fontSizePt.coerceIn(11f, 34f),
-                                        androidx.compose.ui.unit.TextUnitType.Sp
-                                    ),
-                                    fontFamily = composeFont,
-                                    fontWeight = if (activeTb.isBold) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
-                                    fontStyle = if (activeTb.isItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
-                                    textDecoration = if (activeTb.isUnderline) androidx.compose.ui.text.style.TextDecoration.Underline else androidx.compose.ui.text.style.TextDecoration.None
-                                ),
-                                decorationBox = { innerTextField ->
-                                    if (activeTb.text.isEmpty()) {
-                                        Text(
-                                            text = when (activeTb.listStyle) {
-                                                "BULLET" -> "• 箇条書きを入力..."
-                                                "NUMBERED" -> "1. 番号付きリストを入力..."
-                                                "CHECKLIST" -> "☐ チェックリストを入力..."
-                                                else -> "テキストを入力..."
-                                            },
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    }
-                                    innerTextField()
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val badge = buildString {
-                                    if (activeTb.isVertical) append("縦書き ")
-                                    when (activeTb.listStyle) {
-                                        "BULLET" -> append("• 箇条書き")
-                                        "NUMBERED" -> append("1. 番号")
-                                        "CHECKLIST" -> append("☐ チェック")
-                                    }
-                                }.trim()
-                                Text(
-                                    text = badge.ifEmpty { "枠外タップで確定" },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    if (page.textBoxes.any { it.id == activeTb.id }) {
-                                        IconButton(
-                                            onClick = {
-                                                onDeleteTextBox(activeTb.id)
-                                                editingTextBox = null
-                                                inlineEditorViewPos = null
-                                            },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Delete,
-                                                contentDescription = "削除",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(16.dp)
+                                }
+                            },
+                            visualTransformation = spanVisualTransformation,
+                            textStyle = androidx.compose.ui.text.TextStyle(
+                                color = Color(activeTb.colorArgb),
+                                fontSize = scaledFontSp,
+                                fontFamily = composeFont,
+                                fontWeight = if (activeTb.isBold) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
+                                fontStyle = if (activeTb.isItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
+                                textDecoration = if (activeTb.isUnderline) androidx.compose.ui.text.style.TextDecoration.Underline else androidx.compose.ui.text.style.TextDecoration.None
+                            ),
+                            decorationBox = { innerTextField ->
+                                if (activeTb.text.isEmpty()) {
+                                    Text(
+                                        text = when (activeTb.listStyle) {
+                                            "BULLET" -> "• 入力..."
+                                            "NUMBERED" -> "1. 入力..."
+                                            "CHECKLIST" -> "☐ 入力..."
+                                            else -> "テキストを入力..."
+                                        },
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                        fontSize = scaledFontSp
+                                    )
+                                }
+                                innerTextField()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp, vertical = 1.dp)
+                        )
+
+                        // Word-style top move grip
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .offset(y = (-9).dp)
+                                .size(width = 28.dp, height = 6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(MaterialTheme.colorScheme.primary)
+                                .pointerInput(activeTb.id, zScale) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        editingTextBox = editingTextBox?.let { cur ->
+                                            cur.copy(
+                                                x = (cur.x + dragAmount.x / zScale).coerceAtLeast(0f),
+                                                y = (cur.y + dragAmount.y / zScale).coerceAtLeast(0f)
                                             )
                                         }
                                     }
-                                    IconButton(
-                                        onClick = { commitInlineTextBox() },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Edit,
-                                            contentDescription = "確定",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                }
+                        )
+
+                        // Word-style right-edge width resize handle
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .offset(x = 5.dp)
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                .pointerInput(activeTb.id, zScale) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        editingTextBox = editingTextBox?.let { cur ->
+                                            cur.copy(width = (cur.width + dragAmount.x / zScale).coerceIn(70f, 800f))
+                                        }
                                     }
                                 }
-                            }
+                        )
+
+                        // Word-style corner indicator dots
+                        listOf(Alignment.TopStart, Alignment.TopEnd, Alignment.BottomStart, Alignment.BottomEnd).forEach { cornerAlign ->
+                            Box(
+                                modifier = Modifier
+                                    .align(cornerAlign)
+                                    .offset(
+                                        x = if (cornerAlign == Alignment.TopStart || cornerAlign == Alignment.BottomStart) (-4).dp else 4.dp,
+                                        y = if (cornerAlign == Alignment.TopStart || cornerAlign == Alignment.TopEnd) (-4).dp else 4.dp
+                                    )
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                                    .border(1.2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                            )
                         }
                     }
                 }

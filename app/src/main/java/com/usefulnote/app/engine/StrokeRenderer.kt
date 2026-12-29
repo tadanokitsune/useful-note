@@ -49,7 +49,8 @@ object StrokeRenderer {
         selectionRotationDeg: Float = 0f,
         selectionPivotX: Float = 0f,
         selectionPivotY: Float = 0f,
-        includePaperBackground: Boolean = true
+        includePaperBackground: Boolean = true,
+        hiddenTextBoxId: String? = null
     ) {
         // 1. Paper background & templates (or PDF background)
         if (includePaperBackground) {
@@ -85,6 +86,7 @@ object StrokeRenderer {
         }
 
         fun drawSingleTextBox(tb: com.usefulnote.app.model.TextBoxItem) {
+            if (tb.id == hiddenTextBoxId) return
             val isSel = tb.id in selectedTextBoxIds
             canvas.save()
             if (isSel && hasSelectionTransform) {
