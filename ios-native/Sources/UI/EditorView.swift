@@ -2190,7 +2190,7 @@ struct EditorView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("書き出す") { executeDetailedExport() }
-                        .fontWeight(.semibold)
+                        .font(.body.weight(.semibold))
                 }
             }
         }
