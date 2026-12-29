@@ -1003,6 +1003,25 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
+    fun setStabilizationPercent(percent: Int) {
+        val prefs = _uiState.value.preferences
+        val targetPen = currentBarPenType()
+        val curStab = prefs.stabilizationFor(targetPen)
+        val newStab = StabilizationConfig.fromPercent(
+            percent = percent,
+            velocityDynamics = curStab.velocityWidthDynamics,
+            preserveTailFlick = curStab.tailFlickCorrection
+        )
+        val updatedMap = prefs.penStabilizations.toMutableMap()
+        updatedMap[targetPen] = newStab
+        updatePreferences(
+            prefs.copy(
+                stabilization = newStab,
+                penStabilizations = updatedMap
+            )
+        )
+    }
+
     fun updateStabilizationConfig(
         penType: PenType? = null,
         transform: (StabilizationConfig) -> StabilizationConfig
@@ -1010,7 +1029,7 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         val prefs = _uiState.value.preferences
         val targetPen = penType ?: currentBarPenType()
         val curStab = prefs.stabilizationFor(targetPen)
-        val updated = transform(curStab).copy(level = StabilizationLevel.CUSTOM)
+        val updated = transform(curStab)
         val updatedMap = prefs.penStabilizations.toMutableMap()
         updatedMap[targetPen] = updated
         updatePreferences(
@@ -2131,6 +2150,8 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         scope: ExportScope,
         action: ExportAction,
         includePaperBackground: Boolean,
+        includeAnnotations: Boolean = true,
+        packAsZip: Boolean = false,
         selectedPageIndices: Set<Int> = emptySet(),
         onResult: (ExportResult) -> Unit
     ) {
@@ -2146,7 +2167,9 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
                 action = action,
                 lassoSelection = if (scope == ExportScope.LASSO_SELECTION) state.lassoSelection else null,
                 selectedPageIndices = selectedPageIndices,
-                includePaperBackground = includePaperBackground
+                includePaperBackground = includePaperBackground,
+                includeAnnotations = includeAnnotations,
+                packAsZip = packAsZip
             )
             _uiState.update { it.copy(isExporting = false) }
             showBanner(result.message)

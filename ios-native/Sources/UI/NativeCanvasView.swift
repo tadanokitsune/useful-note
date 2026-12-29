@@ -319,7 +319,69 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         setNeedsDisplay()
     }
 
+    private var momentumVelocity: CGPoint = .zero
+    private var momentumDisplayLink: CADisplayLink?
+    private var lastMomentumTime: CFTimeInterval = 0
+    private var singlePanVelocity: CGPoint = .zero
+    private var singlePanLastTime: CFTimeInterval = 0
+
+    private func stopMomentumScroll() {
+        momentumDisplayLink?.invalidate()
+        momentumDisplayLink = nil
+        momentumVelocity = .zero
+    }
+
+    private func startMomentumScroll(velocity: CGPoint) {
+        let speed = hypot(velocity.x, velocity.y)
+        guard speed > 85 else {
+            stopMomentumScroll()
+            return
+        }
+        let maxSpeed: CGFloat = 4200
+        let scale = speed > maxSpeed ? maxSpeed / speed : 1.0
+        momentumVelocity = CGPoint(x: velocity.x * scale, y: velocity.y * scale)
+        lastMomentumTime = CACurrentMediaTime()
+        if momentumDisplayLink == nil {
+            let dl = CADisplayLink(target: self, selector: #selector(handleMomentumTick(_:)))
+            dl.add(to: .main, forMode: .common)
+            momentumDisplayLink = dl
+        }
+    }
+
+    @objc private func handleMomentumTick(_ dl: CADisplayLink) {
+        guard let store = store else {
+            stopMomentumScroll()
+            return
+        }
+        let now = CACurrentMediaTime()
+        let dt = CGFloat(min(0.05, max(0.001, now - lastMomentumTime)))
+        lastMomentumTime = now
+
+        if !store.preferences.zoomLockEnabled {
+            panOffset.x += momentumVelocity.x * dt
+        }
+        panOffset.y += momentumVelocity.y * dt
+
+        // Smooth exponential friction (equivalent to 0.92 per 60Hz frame)
+        let decay = pow(0.92, dt * 60.0)
+        momentumVelocity.x *= decay
+        momentumVelocity.y *= decay
+
+        checkContinuousScrollPageSwitch()
+        setNeedsDisplay()
+
+        if hypot(momentumVelocity.x, momentumVelocity.y) < 18 {
+            stopMomentumScroll()
+        }
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { stopMomentumScroll() }
+    }
+
     private func fitPageToView(_ page: PageData) {
+        stopMomentumScroll()
         let pad: CGFloat = 20
         let sx = (bounds.width - pad * 2) / max(1, CGFloat(page.widthPt))
         let sy = (bounds.height - pad * 2) / max(1, CGFloat(page.heightPt))
@@ -351,6 +413,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {
         guard let store = store, !store.preferences.zoomLockEnabled else { return }
         if g.state == .began {
+            stopMomentumScroll()
             cancelActiveStroke()
         }
         if g.state == .changed {
@@ -371,6 +434,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     @objc private func handleTwoFingerPan(_ g: UIPanGestureRecognizer) {
         guard let store = store else { return }
         if g.state == .began {
+            stopMomentumScroll()
             cancelActiveStroke()
         }
         if g.state == .changed {
@@ -382,6 +446,9 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             g.setTranslation(.zero, in: self)
             checkContinuousScrollPageSwitch()
             setNeedsDisplay()
+        } else if g.state == .ended {
+            let vel = g.velocity(in: self)
+            startMomentumScroll(velocity: vel)
         }
     }
 
@@ -402,6 +469,9 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     private var singlePanLastLoc: CGPoint?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        stopMomentumScroll()
+        singlePanVelocity = .zero
+        singlePanLastTime = CACurrentMediaTime()
         guard let store = store, var page = activePage, let touch = touches.first else { return }
         if store.isSqueezePaletteVisible {
             store.isSqueezePaletteVisible = false
@@ -719,10 +789,19 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                 singlePanMoved = true
             }
             if singlePanMoved {
+                let now = CACurrentMediaTime()
+                let dt = max(0.004, now - singlePanLastTime)
+                let dx = loc.x - lastLoc.x
+                let dy = loc.y - lastLoc.y
+                singlePanVelocity = CGPoint(
+                    x: singlePanVelocity.x * 0.4 + (dx / CGFloat(dt)) * 0.6,
+                    y: singlePanVelocity.y * 0.4 + (dy / CGFloat(dt)) * 0.6
+                )
+                singlePanLastTime = now
                 if !store.preferences.zoomLockEnabled {
-                    panOffset.x += loc.x - lastLoc.x
+                    panOffset.x += dx
                 }
-                panOffset.y += loc.y - lastLoc.y
+                panOffset.y += dy
                 singlePanLastLoc = loc
                 checkContinuousScrollPageSwitch()
                 setNeedsDisplay()
@@ -908,9 +987,11 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         // Finger tap (not scroll!) outside lasso selection -> deselect lasso & text box!
         if singlePanLastLoc != nil {
             let wasTap = !singlePanMoved
+            let endVel = singlePanVelocity
             singlePanLastLoc = nil
             singlePanStartLoc = nil
             singlePanMoved = false
+            singlePanVelocity = .zero
             if wasTap {
                 let pt = viewToPage(touch.location(in: self))
                 if !store.selection.isEmpty {
@@ -925,6 +1006,8 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                     store.selectedTextBoxViewRect = nil
                     setNeedsDisplay()
                 }
+            } else {
+                startMomentumScroll(velocity: endVel)
             }
             return
         }

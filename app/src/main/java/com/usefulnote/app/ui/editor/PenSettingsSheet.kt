@@ -370,33 +370,54 @@ fun PenSettingsSheet(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     PenType.entries.forEach { pt ->
-                        val lvlLabel = preferences.stabilizationFor(pt).level.labelJa
+                        val pct = preferences.stabilizationFor(pt).toPercent()
                         FilterChip(
                             selected = stabEditPenType == pt,
                             onClick = { stabEditPenType = pt },
-                            label = { Text("${pt.labelJa}($lvlLabel)") }
+                            label = { Text("${pt.labelJa} (${pct}%)") }
                         )
                     }
                 }
 
                 val stab = preferences.stabilizationFor(stabEditPenType)
-                Text("${stabEditPenType.labelJa} の手ブレ補正レベル", style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                val stabPercent = stab.toPercent()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf(
-                        StabilizationLevel.OFF,
-                        StabilizationLevel.LOW,
-                        StabilizationLevel.MEDIUM,
-                        StabilizationLevel.HIGH,
-                        StabilizationLevel.MAX
-                    ).forEach { lvl ->
-                        FilterChip(
-                            selected = stab.level == lvl,
-                            onClick = { onSelectStabilizationLevelForPen(stabEditPenType, lvl) },
-                            label = { Text(lvl.labelJa) }
-                        )
+                    Text("${stabEditPenType.labelJa} の手ブレ補正", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = when (stabPercent) {
+                            0 -> "0% (OFF)"
+                            100 -> "100% (MAX)"
+                            else -> "${stabPercent}%"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = stabPercent.toFloat(),
+                    onValueChange = { v ->
+                        val p = (v / 5f).roundToInt() * 5
+                        onUpdateStabilizationForPen(stabEditPenType) { cur ->
+                            com.usefulnote.app.model.StabilizationConfig.fromPercent(
+                                percent = p,
+                                velocityDynamics = cur.velocityWidthDynamics,
+                                preserveTailFlick = cur.tailFlickCorrection
+                            )
+                        }
+                    },
+                    valueRange = 0f..100f,
+                    steps = 19
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    listOf("0%", "25%", "50%", "75%", "100%").forEach { tick ->
+                        Text(tick, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
 

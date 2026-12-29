@@ -432,9 +432,24 @@ final class NotebookRepository {
         return out
     }
 
-    // MARK: - Export PDF & High-Res PNG
+    // MARK: - Export PDF, High-Res PNG/JPEG & ZIP
 
-    func exportNotebookAsPdf(_ nb: Notebook, pageIndices: [Int]? = nil, includePaperBackground: Bool = true) -> URL? {
+    private func preparedPage(_ page: PageData, includeAnnotations: Bool) -> PageData {
+        if includeAnnotations { return page }
+        var p = page
+        p.strokes = []
+        p.images = []
+        p.textBoxes = []
+        p.maskTapes = []
+        return p
+    }
+
+    func exportNotebookAsPdf(
+        _ nb: Notebook,
+        pageIndices: [Int]? = nil,
+        includePaperBackground: Bool = true,
+        includeAnnotations: Bool = true
+    ) -> URL? {
         let indices = pageIndices ?? Array(0..<nb.pages.count)
         guard !indices.isEmpty else { return nil }
         let safeTitle = nb.title.replacingOccurrences(of: "/", with: "_")
@@ -444,7 +459,7 @@ final class NotebookRepository {
         do {
             try renderer.writePDF(to: outUrl) { pdfCtx in
                 for idx in indices where idx >= 0 && idx < nb.pages.count {
-                    let page = nb.pages[idx]
+                    let page = preparedPage(nb.pages[idx], includeAnnotations: includeAnnotations)
                     pdfCtx.beginPage(withBounds: CGRect(x: 0, y: 0, width: page.widthPt, height: page.heightPt), pageInfo: [:])
                     let pdfPage = self.loadPdfPage(notebookId: nb.id, page: page)
                     PageRenderer.drawPage(
@@ -463,9 +478,15 @@ final class NotebookRepository {
         }
     }
 
-    func renderPageImage(_ nb: Notebook, pageIndex: Int, scale: CGFloat = 2.5, includePaperBackground: Bool = true) -> UIImage? {
+    func renderPageImage(
+        _ nb: Notebook,
+        pageIndex: Int,
+        scale: CGFloat = 2.5,
+        includePaperBackground: Bool = true,
+        includeAnnotations: Bool = true
+    ) -> UIImage? {
         guard pageIndex >= 0 && pageIndex < nb.pages.count else { return nil }
-        let page = nb.pages[pageIndex]
+        let page = preparedPage(nb.pages[pageIndex], includeAnnotations: includeAnnotations)
         let size = CGSize(width: page.widthPt * Double(scale), height: page.heightPt * Double(scale))
         let fmt = UIGraphicsImageRendererFormat()
         fmt.scale = 1.0
@@ -483,4 +504,141 @@ final class NotebookRepository {
             )
         }
     }
+
+    func exportPagesAsImages(
+        _ nb: Notebook,
+        pageIndices: [Int]? = nil,
+        asJpeg: Bool,
+        packAsZip: Bool,
+        scale: CGFloat = 2.5,
+        includePaperBackground: Bool = true,
+        includeAnnotations: Bool = true
+    ) -> [URL] {
+        let indices = pageIndices ?? Array(0..<nb.pages.count)
+        let safeTitle = nb.title.replacingOccurrences(of: "/", with: "_")
+        let ext = asJpeg ? "jpg" : "png"
+        var entries: [(name: String, data: Data)] = []
+        var urls: [URL] = []
+
+        for idx in indices where idx >= 0 && idx < nb.pages.count {
+            guard let img = renderPageImage(
+                nb,
+                pageIndex: idx,
+                scale: scale,
+                includePaperBackground: includePaperBackground || asJpeg,
+                includeAnnotations: includeAnnotations
+            ) else { continue }
+            let data = asJpeg ? img.jpegData(compressionQuality: 0.92) : img.pngData()
+            guard let d = data else { continue }
+            let name = String(format: "%@_P%02d.%@", safeTitle, idx + 1, ext)
+            entries.append((name, d))
+            if !packAsZip {
+                let url = fm.temporaryDirectory.appendingPathComponent(name)
+                try? d.write(to: url)
+                urls.append(url)
+            }
+        }
+
+        if packAsZip && !entries.isEmpty {
+            let zipData = SimpleZipArchive.createZip(files: entries)
+            let zipUrl = fm.temporaryDirectory.appendingPathComponent("\(safeTitle)_images.zip")
+            try? zipData.write(to: zipUrl)
+            return [zipUrl]
+        }
+        return urls
+    }
 }
+
+private enum SimpleZipArchive {
+    private static let crcTable: [UInt32] = {
+        (0..<256).map { i -> UInt32 in
+            var c = UInt32(i)
+            for _ in 0..<8 {
+                c = (c & 1) != 0 ? (0xEDB88320 ^ (c >> 1)) : (c >> 1)
+            }
+            return c
+        }
+    }()
+
+    private static func crc32(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xFFFFFFFF
+        for b in data {
+            crc = crcTable[Int((crc ^ UInt32(b)) & 0xFF)] ^ (crc >> 8)
+        }
+        return crc ^ 0xFFFFFFFF
+    }
+
+    private static func appendLE16(_ data: inout Data, _ v: UInt16) {
+        var le = v.littleEndian
+        data.append(Data(bytes: &le, count: 2))
+    }
+
+    private static func appendLE32(_ data: inout Data, _ v: UInt32) {
+        var le = v.littleEndian
+        data.append(Data(bytes: &le, count: 4))
+    }
+
+    static func createZip(files: [(name: String, data: Data)]) -> Data {
+        var out = Data()
+        var central = Data()
+        var offset: UInt32 = 0
+
+        for file in files {
+            let nameBytes = Data(file.name.utf8)
+            let crc = crc32(file.data)
+            let size = UInt32(file.data.count)
+
+            // Local file header
+            appendLE32(&out, 0x04034B50)
+            appendLE16(&out, 20)
+            appendLE16(&out, 0x0800) // UTF-8
+            appendLE16(&out, 0)      // Store
+            appendLE16(&out, 0)
+            appendLE16(&out, 0)
+            appendLE32(&out, crc)
+            appendLE32(&out, size)
+            appendLE32(&out, size)
+            appendLE16(&out, UInt16(nameBytes.count))
+            appendLE16(&out, 0)
+            out.append(nameBytes)
+            out.append(file.data)
+
+            // Central directory header
+            appendLE32(&central, 0x02014B50)
+            appendLE16(&central, 20)
+            appendLE16(&central, 20)
+            appendLE16(&central, 0x0800)
+            appendLE16(&central, 0)
+            appendLE16(&central, 0)
+            appendLE16(&central, 0)
+            appendLE32(&central, crc)
+            appendLE32(&central, size)
+            appendLE32(&central, size)
+            appendLE16(&central, UInt16(nameBytes.count))
+            appendLE16(&central, 0)
+            appendLE16(&central, 0)
+            appendLE16(&central, 0)
+            appendLE16(&central, 0)
+            appendLE32(&central, 0)
+            appendLE32(&central, offset)
+            central.append(nameBytes)
+
+            offset = UInt32(out.count)
+        }
+
+        let centralOffset = UInt32(out.count)
+        out.append(central)
+
+        // End of central directory record
+        appendLE32(&out, 0x06054B50)
+        appendLE16(&out, 0)
+        appendLE16(&out, 0)
+        appendLE16(&out, UInt16(files.count))
+        appendLE16(&out, UInt16(files.count))
+        appendLE32(&out, UInt32(central.count))
+        appendLE32(&out, centralOffset)
+        appendLE16(&out, 0)
+        return out
+    }
+}
+

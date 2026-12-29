@@ -42,21 +42,26 @@ fun ExportDialog(
     pageCount: Int,
     isExporting: Boolean,
     onDismiss: () -> Unit,
-    onExecuteExport: (ExportFormat, ExportScope, ExportAction, Boolean) -> Unit
+    onExecuteExport: (ExportFormat, ExportScope, ExportAction, Boolean, Boolean, Boolean) -> Unit
 ) {
     var format by remember { mutableStateOf(initialFormat) }
     var scope by remember { mutableStateOf(initialScope) }
     var includePaperBg by remember { mutableStateOf(true) }
+    var includeAnnotations by remember { mutableStateOf(true) }
+    var packAsZip by remember { mutableStateOf(false) }
+
+    val isMultiImage = format != ExportFormat.PDF &&
+        ((scope == ExportScope.ALL_PAGES && pageCount > 1) ||
+            (scope == ExportScope.SELECTED_PAGES && selectedPageCount > 1))
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("書き出し・スクショ") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("形式", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ExportFormat.entries.forEach { fmt ->
-                        // Lasso screenshot is image-based (JPEG/PNG)
                         val enabled = !(scope == ExportScope.LASSO_SELECTION && fmt == ExportFormat.PDF)
                         FilterChip(
                             selected = format == fmt,
@@ -75,7 +80,7 @@ fun ExportDialog(
                             onClick = { scope = ExportScope.CURRENT_PAGE },
                             label = { Text("現在のページ") }
                         )
-                        if (pageCount > 1 && format == ExportFormat.PDF) {
+                        if (pageCount > 1) {
                             FilterChip(
                                 selected = scope == ExportScope.ALL_PAGES,
                                 onClick = { scope = ExportScope.ALL_PAGES },
@@ -102,22 +107,33 @@ fun ExportDialog(
                     }
                 }
 
+                if (isMultiImage) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("まとめて ZIP で出力", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                if (packAsZip) "ON: 全画像を1つのZIPにまとめる" else "OFF: ページごとに個別画像で出力",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = packAsZip, onCheckedChange = { packAsZip = it })
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        Text("罫線・方眼・用紙背景を含める", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            if (format == ExportFormat.PDF) "背景の罫線・方眼を含める" else "用紙・PDF背景を含める",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            if (format == ExportFormat.PDF) {
-                                if (includePaperBg) "ON: 罫線・方眼・用紙色そのまま出力" else "OFF: 白紙背景にして出力"
-                            } else {
-                                if (includePaperBg) "ON: 背景を含めて出力" else "OFF: 透過（PNG）または白紙で出力"
-                            },
+                            if (includePaperBg) "ON: 罫線・方眼・用紙色を出力" else "OFF: 白紙背景にして出力",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -125,19 +141,35 @@ fun ExportDialog(
                     Switch(checked = includePaperBg, onCheckedChange = { includePaperBg = it })
                 }
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("手書き注釈・貼付画像等を含める", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (includeAnnotations) "ON: 手書き・画像・テキストを含める" else "OFF: 元のPDF・用紙のみ出力",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = includeAnnotations, onCheckedChange = { includeAnnotations = it })
+                }
+
                 Text("出力方法", style = MaterialTheme.typography.labelLarge)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { onExecuteExport(format, scope, ExportAction.DOWNLOAD, includePaperBg) },
+                        onClick = { onExecuteExport(format, scope, ExportAction.DOWNLOAD, includePaperBg, includeAnnotations, packAsZip) },
                         enabled = !isExporting,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("ダウンロード保存")
+                        Text(if (isMultiImage && packAsZip) "ZIP をダウンロード保存" else "ダウンロード保存")
                     }
                     FilledTonalButton(
-                        onClick = { onExecuteExport(format, scope, ExportAction.COPY, includePaperBg) },
+                        onClick = { onExecuteExport(format, scope, ExportAction.COPY, includePaperBg, includeAnnotations, packAsZip) },
                         enabled = !isExporting,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -146,7 +178,7 @@ fun ExportDialog(
                         Text("クリップボードにコピー")
                     }
                     OutlinedButton(
-                        onClick = { onExecuteExport(format, scope, ExportAction.SHARE, includePaperBg) },
+                        onClick = { onExecuteExport(format, scope, ExportAction.SHARE, includePaperBg, includeAnnotations, packAsZip) },
                         enabled = !isExporting,
                         modifier = Modifier.fillMaxWidth()
                     ) {

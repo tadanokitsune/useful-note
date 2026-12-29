@@ -15,6 +15,7 @@ struct EditorView: View {
     @State private var showShareSheet = false
     @State private var showPhotoPicker = false
     @State private var showSettingsSheet = false
+    @State private var showLassoPopover = false
     @State private var showPageTemplateSheet = false
     @State private var showClearPageConfirm = false
     @State private var showSaveStickerAlert = false
@@ -25,6 +26,8 @@ struct EditorView: View {
     @State private var bookmarkTitleInput = ""
     @State private var exportRangeStart: Int = 1
     @State private var exportRangeEnd: Int = 1
+    @State private var exportIncludeAnnotations: Bool = true
+    @State private var exportImagesAsZip: Bool = false
 
     // Page Sidebar multi-select
     @State private var isSidebarSelectMode = false
@@ -561,8 +564,7 @@ struct EditorView: View {
                             else { store.prevToolBeforeEraser = store.activeTool; store.activeTool = .ERASER }
                         } else if tool == .LASSO {
                             if isSel {
-                                store.lassoMode = store.lassoMode == .FREEHAND ? .RECTANGLE : .FREEHAND
-                                store.showBanner(store.lassoMode == .RECTANGLE ? "四角形選択モード" : "フリーハンド投げ縄モード")
+                                showLassoPopover = true
                             } else {
                                 store.activeTool = .LASSO
                             }
@@ -571,8 +573,15 @@ struct EditorView: View {
                         }
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: tool.sfSymbol)
-                                .font(.system(size: 15, weight: .semibold))
+                            if tool == .TEXT {
+                                HStack(alignment: .lastTextBaseline, spacing: -1) {
+                                    Text("T").font(.system(size: 15, weight: .bold))
+                                    Text("T").font(.system(size: 10, weight: .bold))
+                                }
+                            } else {
+                                Image(systemName: tool.sfSymbol)
+                                    .font(.system(size: 15, weight: .semibold))
+                            }
                             if isSel {
                                 Text(toolLabel(tool))
                                     .font(.caption.bold())
@@ -584,27 +593,16 @@ struct EditorView: View {
                         .foregroundStyle(isSel ? Color.white : Color.primary)
                         .clipShape(Capsule())
                     }
-                    .popover(isPresented: tool == .PEN ? $showPenPopover : (tool == .ERASER ? $showEraserPopover : .constant(false))) {
+                    .popover(
+                        isPresented: tool == .PEN
+                            ? $showPenPopover
+                            : (tool == .ERASER
+                                ? $showEraserPopover
+                                : (tool == .LASSO ? $showLassoPopover : .constant(false)))
+                    ) {
                         if tool == .PEN { penSettingsPopover }
-                        else { eraserSettingsPopover }
-                    }
-
-                    // Lasso partial vs full enclosure toggle pill
-                    if tool == .LASSO && isSel {
-                        let fullEnc = store.preferences.lassoRequireFullEnclosure
-                        Button {
-                            let next = !fullEnc
-                            store.updatePreferences { $0.lassoRequireFullEnclosure = next }
-                            store.showBanner(next ? "投げ縄: 全体を囲んだもののみ選択" : "投げ縄: 一部囲いでも選択")
-                        } label: {
-                            Text(fullEnc ? "全体囲い" : "一部囲い")
-                                .font(.caption2.bold())
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 6)
-                                .background(fullEnc ? Color.accentColor.opacity(0.22) : Color(.secondarySystemBackground))
-                                .foregroundStyle(fullEnc ? Color.accentColor : Color.primary)
-                                .clipShape(Capsule())
-                        }
+                        else if tool == .ERASER { eraserSettingsPopover }
+                        else { lassoSettingsPopover }
                     }
 
                     // Mask tape reveal-all / hide-all pills
@@ -818,16 +816,32 @@ struct EditorView: View {
             Text("太さ: \(String(format: "%.1f", store.penSettings.widthPt)) pt").font(.caption.bold())
             Slider(value: $store.penSettings.widthPt, in: 0.5...12.0, step: 0.2)
 
-            Text("手ブレ補正（このペン専用）").font(.caption.bold()).foregroundStyle(.secondary)
-            Picker("", selection: Binding(
-                get: { store.preferences.stabilization(for: store.penSettings.penType).level },
-                set: { lvl in
-                    store.updatePreferences { $0.penStabilizations[store.penSettings.penType.rawValue] = .preset(lvl) }
+            let stabPct = store.preferences.stabilization(for: store.penSettings.penType).percent
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("手ブレ補正（このペン専用）").font(.caption.bold()).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(stabPct == 0 ? "0% (OFF)" : (stabPct == 100 ? "100% (MAX)" : "\(stabPct)%"))
+                        .font(.caption.bold().monospacedDigit())
+                        .foregroundStyle(Color.accentColor)
                 }
-            )) {
-                ForEach(StabilizationLevel.allCases) { l in Text(l.labelJa).tag(l) }
+                Slider(
+                    value: Binding(
+                        get: { Double(stabPct) },
+                        set: { v in
+                            let p = Int(round(v))
+                            store.updatePreferences { $0.penStabilizations[store.penSettings.penType.rawValue] = .fromPercent(p) }
+                        }
+                    ),
+                    in: 0...100,
+                    step: 5
+                )
+                HStack {
+                    Text("0%"); Spacer(); Text("25%"); Spacer(); Text("50%"); Spacer(); Text("75%"); Spacer(); Text("100%")
+                }
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
             }
-            .pickerStyle(.segmented)
 
             Divider()
             Toggle("蛍光マーカーを直線に補正", isOn: $store.highlighterSettings.straightLineMode)
@@ -858,6 +872,28 @@ struct EditorView: View {
         }
         .padding()
         .frame(width: 250)
+    }
+
+    private var lassoSettingsPopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("投げ縄設定").font(.caption.bold()).foregroundStyle(.secondary)
+            Picker("選択形状", selection: $store.lassoMode) {
+                Text("フリーハンド").tag(LassoMode.FREEHAND)
+                Text("四角形").tag(LassoMode.RECTANGLE)
+            }
+            .pickerStyle(.segmented)
+            Divider()
+            Toggle("全体を囲んだもののみ選択", isOn: Binding(
+                get: { store.preferences.lassoRequireFullEnclosure },
+                set: { v in
+                    store.updatePreferences { $0.lassoRequireFullEnclosure = v }
+                    store.showBanner(v ? "投げ縄: 全体を囲んだもののみ選択" : "投げ縄: 一部囲いでも選択")
+                }
+            ))
+            .font(.subheadline)
+        }
+        .padding()
+        .frame(width: 270)
     }
 
     // MARK: - Full Lasso Action Bar
@@ -1118,12 +1154,13 @@ struct EditorView: View {
         NavigationView {
             Form {
                 Section("書き出し設定") {
-                    Toggle("背景の罫線・方眼を含める（OFFで白紙）", isOn: $exportIncludePaper)
+                    Toggle("罫線・方眼・用紙背景を含める（OFFで白紙）", isOn: $exportIncludePaper)
+                    Toggle("手書き注釈・貼付画像・テキストを含める", isOn: $exportIncludeAnnotations)
                 }
                 Section("PDF 書き出し") {
                     Button {
                         if let nb = store.currentNotebook,
-                           let pdfUrl = store.repository.exportNotebookAsPdf(nb, includePaperBackground: exportIncludePaper) {
+                           let pdfUrl = store.repository.exportNotebookAsPdf(nb, includePaperBackground: exportIncludePaper, includeAnnotations: exportIncludeAnnotations) {
                             shareItems = [pdfUrl]
                             showExportSheet = false
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
@@ -1133,7 +1170,7 @@ struct EditorView: View {
                     }
                     Button {
                         if let nb = store.currentNotebook,
-                           let pdfUrl = store.repository.exportNotebookAsPdf(nb, pageIndices: [store.currentPageIndex], includePaperBackground: exportIncludePaper) {
+                           let pdfUrl = store.repository.exportNotebookAsPdf(nb, pageIndices: [store.currentPageIndex], includePaperBackground: exportIncludePaper, includeAnnotations: exportIncludeAnnotations) {
                             shareItems = [pdfUrl]
                             showExportSheet = false
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
@@ -1148,7 +1185,7 @@ struct EditorView: View {
                         Button {
                             let s = max(1, min(maxP, exportRangeStart)) - 1
                             let e = max(s, min(maxP, exportRangeEnd) - 1)
-                            if let pdfUrl = store.repository.exportNotebookAsPdf(nb, pageIndices: Array(s...e), includePaperBackground: exportIncludePaper) {
+                            if let pdfUrl = store.repository.exportNotebookAsPdf(nb, pageIndices: Array(s...e), includePaperBackground: exportIncludePaper, includeAnnotations: exportIncludeAnnotations) {
                                 shareItems = [pdfUrl]
                                 showExportSheet = false
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
@@ -1161,7 +1198,7 @@ struct EditorView: View {
                 Section("画像書き出し・コピー") {
                     Button {
                         if let nb = store.currentNotebook,
-                           let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper) {
+                           let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper, includeAnnotations: exportIncludeAnnotations) {
                             shareItems = [img]
                             showExportSheet = false
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
@@ -1171,7 +1208,7 @@ struct EditorView: View {
                     }
                     Button {
                         if let nb = store.currentNotebook,
-                           let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper),
+                           let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper, includeAnnotations: exportIncludeAnnotations),
                            let jpgData = img.jpegData(compressionQuality: 0.92) {
                             let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(nb.title)_P\(store.currentPageIndex + 1).jpg")
                             try? jpgData.write(to: url)
@@ -1184,13 +1221,56 @@ struct EditorView: View {
                     }
                     Button {
                         if let nb = store.currentNotebook,
-                           let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper) {
+                           let img = store.repository.renderPageImage(nb, pageIndex: store.currentPageIndex, scale: 3.0, includePaperBackground: exportIncludePaper, includeAnnotations: exportIncludeAnnotations) {
                             UIPasteboard.general.image = img
                             showExportSheet = false
                             store.showBanner("現在のページをクリップボードにコピーしました")
                         }
                     } label: {
                         Label("現在のページをクリップボードにコピー", systemImage: "doc.on.clipboard")
+                    }
+                    if let nb = store.currentNotebook, nb.pages.count > 1 {
+                        Toggle("全ページ画像をまとめて ZIP で出力", isOn: $exportImagesAsZip)
+                        Button {
+                            let urls = store.repository.exportPagesAsImages(
+                                nb,
+                                asJpeg: false,
+                                packAsZip: exportImagesAsZip,
+                                scale: 2.5,
+                                includePaperBackground: exportIncludePaper,
+                                includeAnnotations: exportIncludeAnnotations
+                            )
+                            if !urls.isEmpty {
+                                shareItems = urls
+                                showExportSheet = false
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
+                            }
+                        } label: {
+                            Label(
+                                exportImagesAsZip ? "全\(nb.pages.count)ページを PNG (ZIP) で共有" : "全\(nb.pages.count)ページを PNG (\(nb.pages.count)枚) で共有",
+                                systemImage: exportImagesAsZip ? "doc.zipper" : "photo.on.rectangle.angled"
+                            )
+                        }
+                        Button {
+                            let urls = store.repository.exportPagesAsImages(
+                                nb,
+                                asJpeg: true,
+                                packAsZip: exportImagesAsZip,
+                                scale: 2.5,
+                                includePaperBackground: exportIncludePaper,
+                                includeAnnotations: exportIncludeAnnotations
+                            )
+                            if !urls.isEmpty {
+                                shareItems = urls
+                                showExportSheet = false
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
+                            }
+                        } label: {
+                            Label(
+                                exportImagesAsZip ? "全\(nb.pages.count)ページを JPEG (ZIP) で共有" : "全\(nb.pages.count)ページを JPEG (\(nb.pages.count)枚) で共有",
+                                systemImage: exportImagesAsZip ? "doc.zipper" : "photo.stack"
+                            )
+                        }
                     }
                 }
             }

@@ -11,7 +11,14 @@ import type {
   StabilizationLevel,
   StrokeLineStyle,
 } from '../types/models';
-import { argbToHex, ERASER_META, hexToArgb, PEN_META, STAB_PRESETS } from '../types/models';
+import {
+  argbToHex,
+  ERASER_META,
+  hexToArgb,
+  PEN_META,
+  stabilizationFromPercent,
+  stabilizationToPercent,
+} from '../types/models';
 import { getTranslator } from '../i18n/translations';
 
 interface SettingsModalProps {
@@ -279,13 +286,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="chip-row">
                   {PEN_TYPES.map((pt) => {
                     const s = preferences.penStabilizations?.[pt] ?? preferences.stabilization;
+                    const pct = stabilizationToPercent(s);
                     return (
                       <button
                         key={pt}
                         className={`chip ${stabEditPen === pt ? 'active' : ''}`}
                         onClick={() => setStabEditPen(pt)}
                       >
-                        {t(`pen_${pt}`)} ({t(`stab_${s.level}`)})
+                        {t(`pen_${pt}`)} ({pct}%)
                       </button>
                     );
                   })}
@@ -293,17 +301,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div className="form-row">
-                <label>{t(`pen_${stabEditPen}`)} — {t('stab_level')}</label>
-                <div className="chip-row">
-                  {(['OFF', 'LOW', 'MEDIUM', 'HIGH', 'MAX'] as const).map((lvl) => (
-                    <button
-                      key={lvl}
-                      className={`chip ${stab.level === lvl ? 'active' : ''}`}
-                      onClick={() => onSetStabilizationForPen(stabEditPen, lvl)}
-                    >
-                      {t(`stab_${lvl}`)}
-                    </button>
-                  ))}
+                <div className="row-between">
+                  <label>{t(`pen_${stabEditPen}`)} — {t('stab_level')}</label>
+                  <strong style={{ fontSize: 13, color: 'var(--accent)' }}>
+                    {(() => {
+                      const pct = stabilizationToPercent(stab);
+                      return pct === 0 ? '0% (OFF)' : pct === 100 ? '100% (MAX)' : `${pct}%`;
+                    })()}
+                  </strong>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={stabilizationToPercent(stab)}
+                  onChange={(e) => {
+                    const pct = parseInt(e.target.value, 10);
+                    const nextCfg = stabilizationFromPercent(pct, stab.tailFlickCorrection);
+                    onUpdatePreferences({
+                      stabilization: nextCfg,
+                      penStabilizations: {
+                        ...(preferences.penStabilizations || {}),
+                        [stabEditPen]: nextCfg,
+                      },
+                    });
+                  }}
+                />
+                <div className="meter-ticks">
+                  <span>0%</span>
+                  <span>25%</span>
+                  <span>50%</span>
+                  <span>75%</span>
+                  <span>100%</span>
                 </div>
               </div>
 

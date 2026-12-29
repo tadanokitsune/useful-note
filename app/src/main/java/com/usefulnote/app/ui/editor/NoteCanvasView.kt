@@ -473,7 +473,69 @@ class NoteCanvasView(context: Context) : View(context) {
         }
     }
 
+    // Inertial momentum scrolling state
+    private var momentumVx = 0f
+    private var momentumVy = 0f
+    private var lastMomentumFrameNs = 0L
+    private var panVelX = 0f
+    private var panVelY = 0f
+    private var lastPanTimeNs = 0L
+    private var isMomentumActive = false
+
+    private val momentumRunnable = object : Runnable {
+        override fun run() {
+            if (!isMomentumActive) return
+            val now = System.nanoTime()
+            val dt = ((now - lastMomentumFrameNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+            lastMomentumFrameNs = now
+            if (!isZoomLocked) {
+                panX += momentumVx * dt
+            }
+            panY += momentumVy * dt
+            val decay = Math.pow(0.92, (dt * 60f).toDouble()).toFloat()
+            momentumVx *= decay
+            momentumVy *= decay
+            checkContinuousScrollPageSwitch()
+            invalidate()
+            if (hypot(momentumVx, momentumVy) < 22f) {
+                stopMomentumScroll()
+            } else {
+                postOnAnimation(this)
+            }
+        }
+    }
+
+    private fun stopMomentumScroll() {
+        isMomentumActive = false
+        momentumVx = 0f
+        momentumVy = 0f
+        removeCallbacks(momentumRunnable)
+    }
+
+    private fun startMomentumScroll(vx: Float, vy: Float) {
+        val speed = hypot(vx, vy)
+        if (speed < 110f) {
+            stopMomentumScroll()
+            return
+        }
+        val maxSpeed = 5200f
+        val scale = if (speed > maxSpeed) maxSpeed / speed else 1f
+        momentumVx = vx * scale
+        momentumVy = vy * scale
+        lastMomentumFrameNs = System.nanoTime()
+        if (!isMomentumActive) {
+            isMomentumActive = true
+            postOnAnimation(momentumRunnable)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        stopMomentumScroll()
+        super.onDetachedFromWindow()
+    }
+
     fun fitPageToView() {
+        stopMomentumScroll()
         if (width <= 0 || height <= 0) return
         val pad = 28f
         val scaleX = (width - pad * 2f) / page.widthPt
@@ -1213,12 +1275,21 @@ class NoteCanvasView(context: Context) : View(context) {
                 val fy = (event.getY(0) + event.getY(1)) * 0.5f
                 when (event.actionMasked) {
                     MotionEvent.ACTION_POINTER_DOWN -> {
+                        stopMomentumScroll()
                         lastPanFocusX = fx
                         lastPanFocusY = fy
+                        panVelX = 0f
+                        panVelY = 0f
+                        lastPanTimeNs = System.nanoTime()
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val dx = fx - lastPanFocusX
                         val dy = fy - lastPanFocusY
+                        val now = System.nanoTime()
+                        val dt = ((now - lastPanTimeNs) / 1_000_000_000f).coerceAtLeast(0.004f)
+                        panVelX = panVelX * 0.4f + (dx / dt) * 0.6f
+                        panVelY = panVelY * 0.4f + (dy / dt) * 0.6f
+                        lastPanTimeNs = now
                         multiTouchMovedDist += hypot(dx, dy)
                         if (!isZoomLocked) {
                             panX += dx
@@ -1244,7 +1315,11 @@ class NoteCanvasView(context: Context) : View(context) {
                             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             callbacks?.onThreeFingerTapRedo()
                         }
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP && multiTouchMovedDist >= 28f) {
+                        startMomentumScroll(panVelX, panVelY)
                     }
+                    panVelX = 0f
+                    panVelY = 0f
                     isTwoFingerGesture = false
                     multiTouchMaxPointers = 0
                     multiTouchMovedDist = 0f
@@ -1992,11 +2067,15 @@ class NoteCanvasView(context: Context) : View(context) {
                     } else {
                         null
                     }
+                    stopMomentumScroll()
                     tapDownViewX = event.x
                     tapDownViewY = event.y
                     tapDownTimeMs = event.eventTime
                     lastPanFocusX = event.x
                     lastPanFocusY = event.y
+                    panVelX = 0f
+                    panVelY = 0f
+                    lastPanTimeNs = System.nanoTime()
                 }
             }
             MotionEvent.ACTION_MOVE -> {
@@ -2013,10 +2092,17 @@ class NoteCanvasView(context: Context) : View(context) {
                         )
                     }
                 } else {
+                    val dx = event.x - lastPanFocusX
+                    val dy = event.y - lastPanFocusY
+                    val now = System.nanoTime()
+                    val dt = ((now - lastPanTimeNs) / 1_000_000_000f).coerceAtLeast(0.004f)
+                    panVelX = panVelX * 0.4f + (dx / dt) * 0.6f
+                    panVelY = panVelY * 0.4f + (dy / dt) * 0.6f
+                    lastPanTimeNs = now
                     if (!isZoomLocked) {
-                        panX += event.x - lastPanFocusX
+                        panX += dx
                     }
-                    panY += event.y - lastPanFocusY
+                    panY += dy
                     lastPanFocusX = event.x
                     lastPanFocusY = event.y
                     checkContinuousScrollPageSwitch()
@@ -2024,13 +2110,18 @@ class NoteCanvasView(context: Context) : View(context) {
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasZoomDrag = isDraggingZoomTarget
                 isDraggingZoomTarget = false
                 val tapTb = tapCandidateTextBox
                 tapCandidateTextBox = null
-                if (!isReadOnlyMode && event.actionMasked == MotionEvent.ACTION_UP) {
+                val endVx = panVelX
+                val endVy = panVelY
+                panVelX = 0f
+                panVelY = 0f
+                if (event.actionMasked == MotionEvent.ACTION_UP) {
                     val dist = hypot(event.x - tapDownViewX, event.y - tapDownViewY)
                     val dur = event.eventTime - tapDownTimeMs
-                    if (dist < 12f && dur < 260L) {
+                    if (!isReadOnlyMode && dist < 12f && dur < 260L) {
                         if (tapTb != null) {
                             callbacks?.onTextBoxSelected(tapTb)
                         } else {
@@ -2039,6 +2130,8 @@ class NoteCanvasView(context: Context) : View(context) {
                                 callbacks?.onImageTapped(hitImg.id)
                             }
                         }
+                    } else if (!wasZoomDrag && dist >= 12f) {
+                        startMomentumScroll(endVx, endVy)
                     }
                 }
             }

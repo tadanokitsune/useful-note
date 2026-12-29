@@ -662,6 +662,27 @@ struct StabilizationConfig: Codable, Equatable {
             return StabilizationConfig(level: .STRONG, smoothingStrength: 0.70, jitterFilterStrength: 0.55, tailFlickCorrection: true, tailFlickStrength: 0.75, cornerPreservation: 0.5, velocityWidthDynamics: 0.55)
         }
     }
+
+    var percent: Int {
+        if level == .OFF || smoothingStrength <= 0.001 { return 0 }
+        return min(100, max(0, Int(round((smoothingStrength / 0.88) * 100.0))))
+    }
+
+    static func fromPercent(_ percent: Int) -> StabilizationConfig {
+        let p = min(100, max(0, percent))
+        if p == 0 { return .preset(.OFF) }
+        let t = Double(p) / 100.0
+        let lvl: StabilizationLevel = p <= 35 ? .WEAK : (p <= 68 ? .MEDIUM : .STRONG)
+        return StabilizationConfig(
+            level: lvl,
+            smoothingStrength: t * 0.88,
+            jitterFilterStrength: t * 0.72,
+            tailFlickCorrection: true,
+            tailFlickStrength: t * 0.85,
+            cornerPreservation: 1.0 - t * 0.55,
+            velocityWidthDynamics: 0.4 + t * 0.25
+        )
+    }
 }
 
 struct PenQuickBarConfig: Codable, Equatable {

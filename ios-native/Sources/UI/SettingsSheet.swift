@@ -40,6 +40,35 @@ struct SettingsSheet: View {
                     )) {
                         ForEach(StylusButtonAction.allCases) { a in Text(a.labelJa).tag(a) }
                     }
+                    let globalStabPct = store.preferences.stabilization.percent
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("手ブレ補正の強さ").font(.subheadline)
+                            Spacer()
+                            Text(globalStabPct == 0 ? "0% (OFF)" : (globalStabPct == 100 ? "100% (MAX)" : "\(globalStabPct)%"))
+                                .font(.caption.bold().monospacedDigit())
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { Double(globalStabPct) },
+                                set: { v in
+                                    let cfg = StabilizationConfig.fromPercent(Int(round(v)))
+                                    store.updatePreferences {
+                                        $0.stabilization = cfg
+                                        $0.penStabilizations[store.penSettings.penType.rawValue] = cfg
+                                    }
+                                }
+                            ),
+                            in: 0...100,
+                            step: 5
+                        )
+                        HStack {
+                            Text("0%"); Spacer(); Text("25%"); Spacer(); Text("50%"); Spacer(); Text("75%"); Spacer(); Text("100%")
+                        }
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                    }
                     Toggle("長押しで図形・グラフ補正", isOn: Binding(
                         get: { store.preferences.holdToSnapEnabled },
                         set: { v in store.updatePreferences { $0.holdToSnapEnabled = v } }
@@ -114,9 +143,18 @@ struct SettingsSheet: View {
                             }
                             .buttonStyle(.borderless)
                             .disabled(tool == .PEN)
-                            Image(systemName: tool.sfSymbol)
+                            if tool == .TEXT {
+                                HStack(alignment: .lastTextBaseline, spacing: -1) {
+                                    Text("T").font(.system(size: 14, weight: .bold))
+                                    Text("T").font(.system(size: 9, weight: .bold))
+                                }
                                 .frame(width: 22)
                                 .foregroundStyle(isHidden ? Color.secondary : Color.accentColor)
+                            } else {
+                                Image(systemName: tool.sfSymbol)
+                                    .frame(width: 22)
+                                    .foregroundStyle(isHidden ? Color.secondary : Color.accentColor)
+                            }
                             Text(store.tr("tool_\(tool.rawValue)"))
                                 .foregroundStyle(isHidden ? .secondary : .primary)
                             Spacer()

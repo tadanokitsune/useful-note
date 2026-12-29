@@ -81,6 +81,12 @@ data class StabilizationConfig(
     val cornerPreservation: Float = StabilizationLevel.MAX.cornerPreservation,
     val velocityWidthDynamics: Float = 0.65f
 ) {
+    fun toPercent(): Int {
+        if (level == StabilizationLevel.OFF || smoothingStrength <= 0.001f) return 0
+        if (level == StabilizationLevel.MAX) return 100
+        return ((smoothingStrength / 0.88f) * 100f).toInt().coerceIn(0, 100)
+    }
+
     companion object {
         fun fromLevel(level: StabilizationLevel, velocityDynamics: Float = 0.65f): StabilizationConfig {
             return StabilizationConfig(
@@ -90,6 +96,31 @@ data class StabilizationConfig(
                 tailFlickCorrection = level.tailFlickCorrection,
                 tailFlickStrength = level.tailFlickStrength,
                 cornerPreservation = level.cornerPreservation,
+                velocityWidthDynamics = velocityDynamics
+            )
+        }
+
+        fun fromPercent(percent: Int, velocityDynamics: Float = 0.65f, preserveTailFlick: Boolean? = null): StabilizationConfig {
+            val p = percent.coerceIn(0, 100)
+            if (p == 0) return fromLevel(StabilizationLevel.OFF, velocityDynamics)
+            if (p == 100) {
+                val m = fromLevel(StabilizationLevel.MAX, velocityDynamics)
+                return if (preserveTailFlick != null) m.copy(tailFlickCorrection = preserveTailFlick) else m
+            }
+            val t = p / 100f
+            val lvl = when {
+                p <= 30 -> StabilizationLevel.LOW
+                p <= 60 -> StabilizationLevel.MEDIUM
+                p <= 85 -> StabilizationLevel.HIGH
+                else -> StabilizationLevel.MAX
+            }
+            return StabilizationConfig(
+                level = lvl,
+                smoothingStrength = t * 0.88f,
+                jitterFilterStrength = t * 0.72f,
+                tailFlickCorrection = preserveTailFlick ?: true,
+                tailFlickStrength = t * 0.85f,
+                cornerPreservation = 1.0f - t * 0.55f,
                 velocityWidthDynamics = velocityDynamics
             )
         }

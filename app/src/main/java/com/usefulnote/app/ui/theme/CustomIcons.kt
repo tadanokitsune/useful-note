@@ -72,3 +72,58 @@ val EraserVectorIcon: ImageVector by lazy {
         }
     }.build()
 }
+
+/**
+ * iOS-style Lasso vector icon (oval rope loop + knot + trailing cord),
+ * unified across iOS, Android, and Web.
+ */
+val LassoVectorIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "LassoVectorIcon",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Main lasso oval loop
+        path(
+            fill = SolidColor(Color.Transparent),
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(7f, 16.5f)
+            curveTo(3.8f, 15.2f, 2.5f, 12.6f, 3.2f, 9.7f)
+            curveTo(4.0f, 6.2f, 8.2f, 4.0f, 13.0f, 4.5f)
+            curveTo(17.8f, 5.0f, 21.2f, 8.0f, 20.5f, 11.6f)
+            curveTo(19.9f, 14.8f, 16.1f, 17.0f, 11.4f, 16.8f)
+        }
+        // Small knot ring at lower-left
+        path(
+            fill = SolidColor(Color.Transparent),
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round
+        ) {
+            moveTo(9.0f, 16.6f)
+            curveTo(9.0f, 17.7f, 8.1f, 18.6f, 7.0f, 18.6f)
+            curveTo(5.9f, 18.6f, 5.0f, 17.7f, 5.0f, 16.6f)
+            curveTo(5.0f, 15.5f, 5.9f, 14.6f, 7.0f, 14.6f)
+            curveTo(8.1f, 14.6f, 9.0f, 15.5f, 9.0f, 16.6f)
+            close()
+        }
+        // Trailing rope tail curving down-right
+        path(
+            fill = SolidColor(Color.Transparent),
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round
+        ) {
+            moveTo(7.0f, 18.6f)
+            curveTo(7.2f, 20.4f, 8.9f, 21.4f, 10.8f, 20.8f)
+            curveTo(11.9f, 20.4f, 12.6f, 19.8f, 13.2f, 19.3f)
+        }
+    }.build()
+}
+

@@ -250,7 +250,7 @@ fun EditorScreen(
     onApplyPdfHighlight: () -> Unit = {},
     onApplyPdfUnderline: () -> Unit = {},
     onSearchPdfTextWeb: (String) -> Unit = {},
-    onExport: (ExportFormat, ExportScope, ExportAction, Boolean, Set<Int>) -> Unit
+    onExport: (ExportFormat, ExportScope, ExportAction, Boolean, Boolean, Boolean, Set<Int>) -> Unit
 ) {
     val notebook = state.currentNotebook ?: return
     val page = state.currentPage ?: return
@@ -423,48 +423,60 @@ fun EditorScreen(
                         )
                     }
                     ActiveTool.LASSO -> {
-                        ToolChipButton(
-                            icon = Icons.Default.Crop,
-                            label = state.lassoMode.labelJa,
-                            selected = state.activeTool == ActiveTool.LASSO,
-                            onClick = {
-                                if (state.activeTool == ActiveTool.LASSO) {
-                                    val next = if (state.lassoMode == LassoMode.FREEHAND) LassoMode.RECTANGLE else LassoMode.FREEHAND
-                                    onSelectLassoMode(next)
-                                } else {
-                                    onSetActiveTool(ActiveTool.LASSO)
+                        var showLassoMenu by remember { mutableStateOf(false) }
+                        Box {
+                            ToolChipButton(
+                                icon = com.usefulnote.app.ui.theme.LassoVectorIcon,
+                                label = state.lassoMode.labelJa,
+                                selected = state.activeTool == ActiveTool.LASSO,
+                                onClick = {
+                                    if (state.activeTool == ActiveTool.LASSO) {
+                                        showLassoMenu = true
+                                    } else {
+                                        onSetActiveTool(ActiveTool.LASSO)
+                                    }
                                 }
-                            }
-                        )
-                        if (state.activeTool == ActiveTool.LASSO) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier.clickable {
-                                    val next = if (state.lassoMode == LassoMode.FREEHAND) LassoMode.RECTANGLE else LassoMode.FREEHAND
-                                    onSelectLassoMode(next)
-                                }
+                            )
+                            DropdownMenu(
+                                expanded = showLassoMenu,
+                                onDismissRequest = { showLassoMenu = false }
                             ) {
-                                Text(
-                                    text = if (state.lassoMode == LassoMode.FREEHAND) "→四角" else "→自由",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
-                            }
-                            val fullEnc = state.preferences.lassoRequireFullEnclosure
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (fullEnc) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.clickable {
-                                    onToggleLassoFullEnclosure(!fullEnc)
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        "投げ縄設定",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        androidx.compose.material3.FilterChip(
+                                            selected = state.lassoMode == LassoMode.FREEHAND,
+                                            onClick = { onSelectLassoMode(LassoMode.FREEHAND) },
+                                            label = { Text("フリーハンド") }
+                                        )
+                                        androidx.compose.material3.FilterChip(
+                                            selected = state.lassoMode == LassoMode.RECTANGLE,
+                                            onClick = { onSelectLassoMode(LassoMode.RECTANGLE) },
+                                            label = { Text("四角形") }
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            "全体を囲んだもののみ選択",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        androidx.compose.material3.Switch(
+                                            checked = state.preferences.lassoRequireFullEnclosure,
+                                            onCheckedChange = { onToggleLassoFullEnclosure(it) }
+                                        )
+                                    }
                                 }
-                            ) {
-                                Text(
-                                    text = if (fullEnc) "全体囲い" else "一部囲い",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (fullEnc) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
                             }
                         }
                     }
@@ -1866,9 +1878,9 @@ fun EditorScreen(
             pageCount = notebook.pages.size,
             isExporting = state.isExporting,
             onDismiss = { showExportDialog = false },
-            onExecuteExport = { fmt, scope, action, includeBg ->
+            onExecuteExport = { fmt, scope, action, includeBg, includeAnn, asZip ->
                 showExportDialog = false
-                onExport(fmt, scope, action, includeBg, exportSelectedPageIndices)
+                onExport(fmt, scope, action, includeBg, includeAnn, asZip, exportSelectedPageIndices)
             }
         )
     }

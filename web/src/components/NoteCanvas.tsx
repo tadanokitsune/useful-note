@@ -121,6 +121,13 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     panMoved: false,
     panLastX: 0,
     panLastY: 0,
+    panVelX: 0,
+    panVelY: 0,
+    lastPanTs: 0,
+    momentumVx: 0,
+    momentumVy: 0,
+    momentumRafId: null as number | null,
+    lastMomentumTs: 0,
 
     // Drawing & Hold-to-Snap
     isDrawing: false,
@@ -318,6 +325,53 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       switchToContinuousPage(hit.index, hit.dx, hit.dy);
     }
   }, [computeContinuousPageLayouts, switchToContinuousPage]);
+
+  const stopMomentumScroll = useCallback(() => {
+    const st = stateRef.current;
+    if (st.momentumRafId !== null) {
+      cancelAnimationFrame(st.momentumRafId);
+      st.momentumRafId = null;
+    }
+    st.momentumVx = 0;
+    st.momentumVy = 0;
+  }, []);
+
+  const startMomentumScroll = useCallback(
+    (vx: number, vy: number, redrawFn: () => void) => {
+      const speed = Math.hypot(vx, vy);
+      if (speed < 90) {
+        stopMomentumScroll();
+        return;
+      }
+      const maxSpeed = 4200;
+      const sc = speed > maxSpeed ? maxSpeed / speed : 1;
+      const st = stateRef.current;
+      st.momentumVx = vx * sc;
+      st.momentumVy = vy * sc;
+      st.lastMomentumTs = performance.now();
+      if (st.momentumRafId !== null) cancelAnimationFrame(st.momentumRafId);
+      const tick = (now: number) => {
+        const dt = Math.min(0.05, Math.max(0.001, (now - st.lastMomentumTs) / 1000));
+        st.lastMomentumTs = now;
+        const v = viewRef.current;
+        const p = propsRef.current;
+        if (!p.zoomLockEnabled) v.panX += st.momentumVx * dt;
+        v.panY += st.momentumVy * dt;
+        const decay = Math.pow(0.92, dt * 60);
+        st.momentumVx *= decay;
+        st.momentumVy *= decay;
+        checkContinuousScrollPageSwitch();
+        redrawFn();
+        if (Math.hypot(st.momentumVx, st.momentumVy) < 18) {
+          stopMomentumScroll();
+        } else {
+          st.momentumRafId = requestAnimationFrame(tick);
+        }
+      };
+      st.momentumRafId = requestAnimationFrame(tick);
+    },
+    [checkContinuousScrollPageSwitch, stopMomentumScroll]
+  );
 
   const redraw = useCallback((useStaticCache = false) => {
     const canvas = canvasRef.current;
@@ -826,6 +880,10 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       const p = propsRef.current;
       const st = stateRef.current;
       const v = viewRef.current;
+      stopMomentumScroll();
+      st.panVelX = 0;
+      st.panVelY = 0;
+      st.lastPanTs = performance.now();
 
       const isPen = e.pointerType === 'pen';
       const isTouch = e.pointerType === 'touch';
@@ -1219,6 +1277,11 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         const midY = (pts[0].y + pts[1].y) * 0.5;
         const dx = midX - st.pinchLastMidX;
         const dy = midY - st.pinchLastMidY;
+        const nowTs = performance.now();
+        const dtSec = Math.max(0.004, (nowTs - st.lastPanTs) / 1000);
+        st.panVelX = st.panVelX * 0.4 + (dx / dtSec) * 0.6;
+        st.panVelY = st.panVelY * 0.4 + (dy / dtSec) * 0.6;
+        st.lastPanTs = nowTs;
         st.multiTouchMoved += Math.hypot(dx, dy);
 
         if (!p.zoomLockEnabled && st.pinchStartDist > 10) {
@@ -1246,6 +1309,11 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         if (st.panMoved) {
           const dx = cssX - st.panLastX;
           const dy = cssY - st.panLastY;
+          const nowTs = performance.now();
+          const dtSec = Math.max(0.004, (nowTs - st.lastPanTs) / 1000);
+          st.panVelX = st.panVelX * 0.4 + (dx / dtSec) * 0.6;
+          st.panVelY = st.panVelY * 0.4 + (dy / dtSec) * 0.6;
+          st.lastPanTs = nowTs;
           if (!p.zoomLockEnabled) v.panX += dx;
           v.panY += dy;
           st.panLastX = cssX;
@@ -1477,7 +1545,11 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           if (dur <= 280 && st.multiTouchMoved < 28) {
             if (st.multiTouchMaxCount === 2) p.onTwoFingerUndo?.();
             else if (st.multiTouchMaxCount >= 3) p.onThreeFingerRedo?.();
+          } else if (st.multiTouchMoved >= 28) {
+            startMomentumScroll(st.panVelX, st.panVelY, () => redraw());
           }
+          st.panVelX = 0;
+          st.panVelY = 0;
           st.isMultiTouch = false;
           st.multiTouchMaxCount = 0;
           st.multiTouchMoved = 0;
@@ -1485,9 +1557,18 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         return;
       }
 
+      const wasSinglePanMoved = st.isSinglePanning && st.panMoved;
       const wasSingleTap = st.isSinglePanning && !st.panMoved;
+      const endVx = st.panVelX;
+      const endVy = st.panVelY;
+      st.panVelX = 0;
+      st.panVelY = 0;
       st.isSinglePanning = false;
       st.panMoved = false;
+      if (wasSinglePanMoved) {
+        startMomentumScroll(endVx, endVy, () => redraw());
+        return;
+      }
       if (wasSingleTap) {
         const rect = canvasRef.current?.getBoundingClientRect();
         if (rect) {

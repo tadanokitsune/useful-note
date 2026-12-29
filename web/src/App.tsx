@@ -8,6 +8,7 @@ import {
   Download,
   Eraser,
   Eye,
+  EyeOff,
   FilePlus2,
   FolderSync,
   RefreshCw,
@@ -109,6 +110,7 @@ import {
   triggerDownload,
 } from './engine/ExportEngine';
 import { NoteCanvas } from './components/NoteCanvas';
+import { createZipBlob } from './engine/ZipBuilder';
 import { FloatingPenBar } from './components/FloatingPenBar';
 import { SettingsModal } from './components/SettingsModal';
 import { ZoomWritingBox } from './components/ZoomWritingBox';
@@ -159,6 +161,7 @@ export default function App() {
   const [activeTool, setActiveTool] = useState<ActiveTool>('PEN');
   const [prevToolBeforeEraser, setPrevToolBeforeEraser] = useState<ActiveTool>('PEN');
   const [lassoMode, setLassoMode] = useState<LassoMode>('FREEHAND');
+  const [showLassoPopover, setShowLassoPopover] = useState(false);
   const [penSettings, setPenSettings] = useState<PenSettings>({
     penType: 'FOUNTAIN',
     colorArgb: 0xff1a1c20 | 0,
@@ -192,7 +195,10 @@ export default function App() {
   const [showTabDropdown, setShowTabDropdown] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportFormat, setExportFormat] = useState<'PDF' | 'PNG' | 'JPEG'>('PDF');
+  const [exportScope, setExportScope] = useState<'CURRENT' | 'ALL'>('ALL');
   const [exportIncludeBg, setExportIncludeBg] = useState(true);
+  const [exportIncludeAnnotations, setExportIncludeAnnotations] = useState(true);
+  const [exportAsZip, setExportAsZip] = useState(false);
   const [showStickerModal, setShowStickerModal] = useState(false);
   const [editingText, setEditingText] = useState<{
     existing?: TextBoxItem;
@@ -690,35 +696,92 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
-  // Export handler
+  const preparePageForExport = (pg: PageData): PageData => {
+    let out = pg;
+    if (!exportIncludeBg) {
+      out = { ...out, template: 'BLANK', backgroundColor: 'WHITE' };
+    }
+    if (!exportIncludeAnnotations) {
+      out = { ...out, strokes: [], images: [], textBoxes: [], maskTapes: [] };
+    }
+    return out;
+  };
+
+  // Export handler (PDF / PNG / JPEG, current or all pages, optional ZIP, paper & annotations toggles)
   const handleExport = async () => {
     if (!currentNotebook || !currentPage) return;
     showBanner('高画質で書き出しています...');
     try {
+      const targetIndices =
+        exportScope === 'ALL' && currentNotebook.pages.length > 1
+          ? currentNotebook.pages.map((_, i) => i)
+          : [currentPageIdx];
+
       if (exportFormat === 'PDF') {
-        const bytes = await exportPagesAsPdf(
-          currentNotebook,
-          currentNotebook.pages.map((_, i) => i),
-          imageMap,
-          exportIncludeBg
+        const preparedNb: Notebook = {
+          ...currentNotebook,
+          pages: currentNotebook.pages.map(preparePageForExport),
+        };
+        const bytes = await exportPagesAsPdf(preparedNb, targetIndices, imageMap, exportIncludeBg);
+        triggerDownload(
+          new Blob([bytes as unknown as BlobPart], { type: 'application/pdf' }),
+          `${currentNotebook.title}.pdf`
         );
-        triggerDownload(new Blob([bytes as unknown as BlobPart], { type: 'application/pdf' }), `${currentNotebook.title}.pdf`);
       } else {
-        const hiRes = await renderPageToHiResCanvas(currentPage, imageMap, exportIncludeBg, 3.5);
         const mime = exportFormat === 'PNG' ? 'image/png' : 'image/jpeg';
         const ext = exportFormat === 'PNG' ? 'png' : 'jpg';
-        hiRes.toBlob(
-          (blob) => {
-            if (blob) triggerDownload(blob, `${currentNotebook.title}_P${currentPageIdx + 1}.${ext}`);
-          },
-          mime,
-          0.95
-        );
+        const includePaper = exportIncludeBg || exportFormat === 'JPEG';
+
+        if (targetIndices.length > 1 && exportAsZip) {
+          const zipEntries: { name: string; data: Uint8Array }[] = [];
+          for (const idx of targetIndices) {
+            const pg = preparePageForExport(currentNotebook.pages[idx]);
+            const hiRes = await renderPageToHiResCanvas(pg, imageMap, includePaper, 2.5);
+            const blob = await new Promise<Blob | null>((res) => hiRes.toBlob(res, mime, 0.94));
+            if (blob) {
+              const buf = new Uint8Array(await blob.arrayBuffer());
+              const num = String(idx + 1).padStart(2, '0');
+              zipEntries.push({ name: `${currentNotebook.title}_P${num}.${ext}`, data: buf });
+            }
+          }
+          if (zipEntries.length > 0) {
+            const zipBlob = createZipBlob(zipEntries);
+            triggerDownload(zipBlob, `${currentNotebook.title}_images.zip`);
+          }
+        } else {
+          for (const idx of targetIndices) {
+            const pg = preparePageForExport(currentNotebook.pages[idx]);
+            const hiRes = await renderPageToHiResCanvas(pg, imageMap, includePaper, targetIndices.length > 1 ? 2.5 : 3.5);
+            const blob = await new Promise<Blob | null>((res) => hiRes.toBlob(res, mime, 0.95));
+            if (blob) {
+              const num = targetIndices.length > 1 ? String(idx + 1).padStart(2, '0') : String(idx + 1);
+              triggerDownload(blob, `${currentNotebook.title}_P${num}.${ext}`);
+            }
+          }
+        }
       }
       setShowExportModal(false);
       showBanner('書き出しが完了しました');
     } catch (err) {
       showBanner(`書き出しエラー: ${(err as Error).message}`);
+    }
+  };
+
+  const handleCopyExportImage = async () => {
+    if (!currentNotebook || !currentPage) return;
+    try {
+      const pg = preparePageForExport(currentPage);
+      const hiRes = await renderPageToHiResCanvas(pg, imageMap, exportIncludeBg, 3.0);
+      const blob = await new Promise<Blob | null>((res) => hiRes.toBlob(res, 'image/png', 0.98));
+      if (blob && navigator.clipboard && 'ClipboardItem' in window) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        setShowExportModal(false);
+        showBanner('現在のページ画像をクリップボードにコピーしました');
+      } else {
+        showBanner('このブラウザは画像コピーに対応していません（ダウンロードをご利用ください）');
+      }
+    } catch {
+      showBanner('クリップボードへのコピーに失敗しました');
     }
   };
 
@@ -2287,35 +2350,69 @@ export default function App() {
                     if (tool === 'LASSO') {
                       const fullEnc = !!preferences.lassoRequireFullEnclosure;
                       return (
-                        <React.Fragment key="LASSO">
+                        <div key="LASSO" style={{ position: 'relative', display: 'inline-flex' }}>
                           <button
                             className={`tool-btn ${activeTool === 'LASSO' ? 'active' : ''}`}
                             onClick={() => {
                               if (activeTool === 'LASSO') {
-                                setLassoMode((m) => (m === 'FREEHAND' ? 'RECTANGLE' : 'FREEHAND'));
+                                setShowLassoPopover((v) => !v);
                               } else {
+                                setShowLassoPopover(false);
                                 setActiveTool('LASSO');
                               }
                             }}
                           >
-                            {lassoMode === 'RECTANGLE' ? <Square size={15} /> : <Lasso size={15} />}
+                            <Lasso size={15} />
                             {activeTool === 'LASSO' && <span>{lassoMode === 'RECTANGLE' ? t('tool_LASSO_RECT') : t('tool_LASSO')}</span>}
                           </button>
-                          {activeTool === 'LASSO' && (
-                            <button
-                              className={`tool-btn ${fullEnc ? 'active' : ''}`}
-                              style={{ fontSize: 11, padding: '4px 7px' }}
-                              title="投げ縄の選択判定を切り替え（一部囲い / 全体囲い）"
-                              onClick={() => {
-                                const next = !fullEnc;
-                                updatePrefs({ lassoRequireFullEnclosure: next });
-                                showBanner(next ? '投げ縄: 全体を囲んだもののみ選択' : '投げ縄: 一部囲いでも選択');
+                          {activeTool === 'LASSO' && showLassoPopover && (
+                            <div
+                              style={{
+                                position: 'absolute',
+                                top: 38,
+                                left: 0,
+                                minWidth: 230,
+                                background: 'var(--surface)',
+                                border: '1px solid var(--border)',
+                                borderRadius: 14,
+                                boxShadow: 'var(--shadow)',
+                                padding: 12,
+                                zIndex: 250,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 10,
                               }}
+                              onClick={(e) => e.stopPropagation()}
                             >
-                              <span>{fullEnc ? '全体囲い' : '一部囲い'}</span>
-                            </button>
+                              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>投げ縄設定</div>
+                              <div className="chip-row">
+                                <button
+                                  className={`chip ${lassoMode === 'FREEHAND' ? 'active' : ''}`}
+                                  onClick={() => setLassoMode('FREEHAND')}
+                                >
+                                  フリーハンド
+                                </button>
+                                <button
+                                  className={`chip ${lassoMode === 'RECTANGLE' ? 'active' : ''}`}
+                                  onClick={() => setLassoMode('RECTANGLE')}
+                                >
+                                  四角形
+                                </button>
+                              </div>
+                              <label className="switch-row" style={{ margin: 0, padding: '6px 8px' }}>
+                                <span style={{ fontSize: 12 }}>全体を囲んだもののみ選択</span>
+                                <input
+                                  type="checkbox"
+                                  checked={fullEnc}
+                                  onChange={(e) => {
+                                    updatePrefs({ lassoRequireFullEnclosure: e.target.checked });
+                                    showBanner(e.target.checked ? '投げ縄: 全体を囲んだもののみ選択' : '投げ縄: 一部囲いでも選択');
+                                  }}
+                                />
+                              </label>
+                            </div>
                           )}
-                        </React.Fragment>
+                        </div>
                       );
                     }
                     if (tool === 'TEXT') {
@@ -2325,7 +2422,9 @@ export default function App() {
                           className={`tool-btn ${activeTool === 'TEXT' ? 'active' : ''}`}
                           onClick={() => setActiveTool('TEXT')}
                         >
-                          <Type size={15} />
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M2.5 4v3h5v12h3V7h5V4h-13zm19 5h-9v3h3v7h3v-7h3V9z" />
+                          </svg>
                           {activeTool === 'TEXT' && <span>{t('tool_TEXT')}</span>}
                         </button>
                       );
@@ -2337,7 +2436,7 @@ export default function App() {
                           className={`tool-btn ${activeTool === 'TAPE' ? 'active' : ''}`}
                           onClick={() => setActiveTool('TAPE')}
                         >
-                          <Sparkles size={15} />
+                          <EyeOff size={15} />
                           {activeTool === 'TAPE' && <span>{t('tool_TAPE')}</span>}
                         </button>
                       );
@@ -3620,7 +3719,7 @@ export default function App() {
       )}
 
       {/* Export Modal */}
-      {showExportModal && (
+      {showExportModal && currentNotebook && (
         <div className="modal-backdrop" onClick={() => setShowExportModal(false)}>
           <div className="modal-card small" onClick={(e) => e.stopPropagation()}>
             <h3>{t('export_title')}</h3>
@@ -3635,10 +3734,42 @@ export default function App() {
                   ))}
                 </div>
               </div>
+              {currentNotebook.pages.length > 1 && (
+                <div className="form-row">
+                  <label>対象範囲</label>
+                  <div className="chip-row">
+                    <button
+                      className={`chip ${exportScope === 'CURRENT' ? 'active' : ''}`}
+                      onClick={() => setExportScope('CURRENT')}
+                    >
+                      現在のページ
+                    </button>
+                    <button
+                      className={`chip ${exportScope === 'ALL' ? 'active' : ''}`}
+                      onClick={() => setExportScope('ALL')}
+                    >
+                      全{currentNotebook.pages.length}ページ
+                    </button>
+                  </div>
+                </div>
+              )}
+              {exportFormat !== 'PDF' && exportScope === 'ALL' && currentNotebook.pages.length > 1 && (
+                <label className="switch-row">
+                  <span>
+                    <strong>まとめて ZIP で出力</strong>
+                    <small className="muted block">OFF の場合は全ページの画像を1枚ずつダウンロード</small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={exportAsZip}
+                    onChange={(e) => setExportAsZip(e.target.checked)}
+                  />
+                </label>
+              )}
               <label className="switch-row">
                 <span>
-                  <strong>{t('include_bg')}</strong>
-                  <small className="muted block">{t('include_bg_desc')}</small>
+                  <strong>罫線・方眼・用紙背景を含める</strong>
+                  <small className="muted block">OFF にすると白紙背景で出力します</small>
                 </span>
                 <input
                   type="checkbox"
@@ -3646,13 +3777,31 @@ export default function App() {
                   onChange={(e) => setExportIncludeBg(e.target.checked)}
                 />
               </label>
+              <label className="switch-row">
+                <span>
+                  <strong>手書き注釈・貼付画像・テキストを含める</strong>
+                  <small className="muted block">OFF にすると元のPDF・用紙のみ出力します</small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={exportIncludeAnnotations}
+                  onChange={(e) => setExportIncludeAnnotations(e.target.checked)}
+                />
+              </label>
             </div>
             <div className="modal-actions">
               <button className="btn-secondary" onClick={() => setShowExportModal(false)}>
                 {t('cancel')}
               </button>
+              {exportFormat !== 'PDF' && (
+                <button className="btn-secondary" onClick={handleCopyExportImage}>
+                  コピー
+                </button>
+              )}
               <button className="btn-primary" onClick={handleExport}>
-                {t('download')}
+                {exportFormat !== 'PDF' && exportScope === 'ALL' && currentNotebook.pages.length > 1 && exportAsZip
+                  ? 'ZIP ダウンロード'
+                  : t('download')}
               </button>
             </div>
           </div>

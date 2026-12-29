@@ -294,6 +294,28 @@ export const ERASER_META: Record<EraserMode, { labelJa: string; descJa: string }
   HIGHLIGHTER_ONLY: { labelJa: 'マーカーのみ', descJa: '蛍光マーカーだけを消去' },
 };
 
+export function stabilizationToPercent(cfg: StabilizationConfig): number {
+  if (cfg.level === 'OFF' || cfg.smoothingStrength <= 0.001) return 0;
+  if (cfg.level === 'MAX') return 100;
+  return Math.max(0, Math.min(100, Math.round((cfg.smoothingStrength / 0.88) * 100)));
+}
+
+export function stabilizationFromPercent(percent: number, keepTailFlick?: boolean): StabilizationConfig {
+  const p = Math.max(0, Math.min(100, Math.round(percent)));
+  if (p === 0) return { ...STAB_PRESETS.OFF.cfg };
+  const t = p / 100;
+  const level: StabilizationLevel = p <= 30 ? 'LOW' : p <= 60 ? 'MEDIUM' : p <= 85 ? 'HIGH' : 'MAX';
+  return {
+    level,
+    smoothingStrength: t * 0.88,
+    jitterFilterStrength: t * 0.72,
+    tailFlickCorrection: keepTailFlick ?? true,
+    tailFlickStrength: t * 0.85,
+    cornerPreservation: 1.0 - t * 0.55,
+    velocityWidthDynamics: 0.65,
+  };
+}
+
 export const STAB_PRESETS: Record<
   Exclude<StabilizationLevel, 'CUSTOM'>,
   { labelJa: string; cfg: StabilizationConfig }

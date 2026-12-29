@@ -102,6 +102,7 @@ fun GlobalSettingsDialog(
     onSelectPageScrollDirection: (PageScrollDirection) -> Unit = {},
     onSelectInputMode: (InputMode) -> Unit,
     onSelectStabilizationLevel: (StabilizationLevel) -> Unit,
+    onSelectStabilizationPercent: (Int) -> Unit = {},
     onToggleHoldToSnap: (Boolean) -> Unit,
     onChangeHoldToSnapDelay: (Long) -> Unit,
     onUpdateDefaultPaper: (PaperSize, PaperTemplate, PaperBackgroundColor) -> Unit,
@@ -174,6 +175,7 @@ fun GlobalSettingsDialog(
                             onSelectPageScrollDirection = onSelectPageScrollDirection,
                             onSelectInputMode = onSelectInputMode,
                             onSelectStabilizationLevel = onSelectStabilizationLevel,
+                            onSelectStabilizationPercent = onSelectStabilizationPercent,
                             onToggleHoldToSnap = onToggleHoldToSnap,
                             onChangeHoldToSnapDelay = onChangeHoldToSnapDelay,
                             onUpdateDefaultPaper = onUpdateDefaultPaper
@@ -227,6 +229,7 @@ private fun GeneralSettingsTab(
     onSelectPageScrollDirection: (PageScrollDirection) -> Unit = {},
     onSelectInputMode: (InputMode) -> Unit,
     onSelectStabilizationLevel: (StabilizationLevel) -> Unit,
+    onSelectStabilizationPercent: (Int) -> Unit = {},
     onToggleHoldToSnap: (Boolean) -> Unit,
     onChangeHoldToSnapDelay: (Long) -> Unit,
     onUpdateDefaultPaper: (PaperSize, PaperTemplate, PaperBackgroundColor) -> Unit
@@ -288,20 +291,38 @@ private fun GeneralSettingsTab(
         }
     }
 
-    Text("手ブレ補正の強さ", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(
-            StabilizationLevel.OFF,
-            StabilizationLevel.LOW,
-            StabilizationLevel.MEDIUM,
-            StabilizationLevel.HIGH,
-            StabilizationLevel.MAX
-        ).forEach { lvl ->
-            FilterChip(
-                selected = preferences.stabilization.level == lvl,
-                onClick = { onSelectStabilizationLevel(lvl) },
-                label = { Text(lvl.labelJa) }
-            )
+    val stabPercent = preferences.stabilization.toPercent()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("手ブレ補正の強さ", style = MaterialTheme.typography.labelLarge)
+        Text(
+            text = when (stabPercent) {
+                0 -> "0% (OFF)"
+                100 -> "100% (MAX)"
+                else -> "${stabPercent}%"
+            },
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
+    Slider(
+        value = stabPercent.toFloat(),
+        onValueChange = { v ->
+            val p = (v / 5f).roundToInt() * 5
+            onSelectStabilizationPercent(p)
+        },
+        valueRange = 0f..100f,
+        steps = 19
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        listOf("0%", "25%", "50%", "75%", "100%").forEach { tick ->
+            Text(tick, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 
@@ -858,7 +879,7 @@ private fun toolIconFor(tool: ActiveTool): ImageVector = when (tool) {
     ActiveTool.PEN -> Icons.Default.Edit
     ActiveTool.HIGHLIGHTER -> Icons.Default.Highlight
     ActiveTool.ERASER -> com.usefulnote.app.ui.theme.EraserVectorIcon
-    ActiveTool.LASSO -> Icons.Default.Crop
+    ActiveTool.LASSO -> com.usefulnote.app.ui.theme.LassoVectorIcon
     ActiveTool.TEXT -> Icons.Default.TextFields
     ActiveTool.TAPE -> Icons.Default.VisibilityOff
     ActiveTool.LASER -> Icons.Default.Flare

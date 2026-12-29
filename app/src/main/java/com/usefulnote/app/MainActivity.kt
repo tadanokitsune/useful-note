@@ -394,8 +394,8 @@ class MainActivity : ComponentActivity() {
                                 viewModel.showBanner("辞書・Web検索を開けませんでした")
                             }
                         },
-                        onExport = { fmt, scope, action, includeBg, selectedPages ->
-                            viewModel.exportNote(fmt, scope, action, includeBg, selectedPages) { result ->
+                        onExport = { fmt, scope, action, includeBg, includeAnn, asZip, selectedPages ->
+                            viewModel.exportNote(fmt, scope, action, includeBg, includeAnn, asZip, selectedPages) { result ->
                                 result.shareIntent?.let { startActivity(it) }
                             }
                         }
@@ -419,6 +419,7 @@ class MainActivity : ComponentActivity() {
                         onSelectPageScrollDirection = { viewModel.setPageScrollDirection(it) },
                         onSelectInputMode = { viewModel.setInputMode(it) },
                         onSelectStabilizationLevel = { viewModel.setStabilizationLevel(it) },
+                        onSelectStabilizationPercent = { viewModel.setStabilizationPercent(it) },
                         onToggleHoldToSnap = { viewModel.setHoldToSnapEnabled(it) },
                         onChangeHoldToSnapDelay = { viewModel.setHoldToSnapDelay(it) },
                         onUpdateDefaultPaper = { sz, tmpl, bg -> viewModel.updateDefaultPaper(sz, tmpl, bg) },
