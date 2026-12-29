@@ -2677,7 +2677,7 @@ private struct StudyTimerWidgetView: View {
     }
 }
 
-private struct PhotoLibraryPicker: UIViewControllerRepresentable {
+struct PhotoLibraryPicker: UIViewControllerRepresentable {
     let onPick: (UIImage) -> Void
     @Environment(\.dismiss) private var dismiss
 
