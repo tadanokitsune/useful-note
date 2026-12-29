@@ -300,7 +300,7 @@ export const NoteStorage = {
 
     const notebooksDir = await syncDir.getDirectoryHandle('notebooks', { create: true });
 
-    // 1. Read & merge manifest.json (folder list + deletion tombstones)
+    // 1. Read & merge manifest.json (folder list + deletion tombstones) + any existing UfulNoteSync.json bridge
     const prefs = await this.loadPreferences();
     let remoteFolders: string[] = [];
     let remoteDeletedNotebooks: Record<string, number> = {};
@@ -318,9 +318,38 @@ export const NoteStorage = {
     } catch {
       // manifest not yet created
     }
+
+    type BridgeArchive = {
+      formatVersion?: number;
+      updatedAtEpochMs?: number;
+      folders?: string[];
+      deletedNotebooks?: Record<string, number>;
+      notebooks?: Notebook[];
+      blobs?: Record<string, string>;
+    };
+    const readBridgeFrom = async (dir: FileSystemDirectoryHandle): Promise<BridgeArchive | null> => {
+      try {
+        const fh = await dir.getFileHandle('UfulNoteSync.json', { create: false });
+        const txt = await (await fh.getFile()).text();
+        if (!txt.trim()) return null;
+        return JSON.parse(txt) as BridgeArchive;
+      } catch {
+        return null;
+      }
+    };
+    const bridgeInSync = await readBridgeFrom(syncDir);
+    const bridgeInRoot = syncDir !== rootHandle ? await readBridgeFrom(rootHandle) : null;
+    const hasRootBridge = bridgeInRoot !== null;
+    const bridgeArchive: BridgeArchive | null =
+      bridgeInSync && bridgeInRoot
+        ? (bridgeInSync.updatedAtEpochMs ?? 0) >= (bridgeInRoot.updatedAtEpochMs ?? 0)
+          ? bridgeInSync
+          : bridgeInRoot
+        : bridgeInSync ?? bridgeInRoot;
+
     const mergedFolders = Array.from(
       new Set(
-        [...(prefs.customFolders || []), ...remoteFolders]
+        [...(prefs.customFolders || []), ...remoteFolders, ...(bridgeArchive?.folders || [])]
           .map((s) => s.trim())
           .filter((s) => s.length > 0)
       )
@@ -336,6 +365,50 @@ export const NoteStorage = {
     for (const [id, ts] of Object.entries(remoteDeletedNotebooks)) {
       if (typeof ts === 'number' && ts > retentionCutoffMs) {
         mergedDeletedNotebooks[id] = Math.max(mergedDeletedNotebooks[id] || 0, ts);
+      }
+    }
+    for (const [id, ts] of Object.entries(bridgeArchive?.deletedNotebooks || {})) {
+      if (typeof ts === 'number' && ts > retentionCutoffMs) {
+        mergedDeletedNotebooks[id] = Math.max(mergedDeletedNotebooks[id] || 0, ts);
+      }
+    }
+
+    // 1b. Pre-merge newer notebooks from UfulNoteSync.json (e.g. edited on iOS Google Drive) into local IDB
+    if (bridgeArchive && Array.isArray(bridgeArchive.notebooks)) {
+      const preLocals = await idbGetAll<Notebook>(STORE_NOTEBOOKS);
+      const preLocalMap = new Map(preLocals.map((n) => [n.id, n]));
+      for (const remoteNb of bridgeArchive.notebooks) {
+        const delAt = mergedDeletedNotebooks[remoteNb.id] || 0;
+        if (delAt > 0 && remoteNb.updatedAt <= delAt + 1000) continue;
+        const localNb = preLocalMap.get(remoteNb.id);
+        if (!localNb || remoteNb.updatedAt > localNb.updatedAt + 1000) {
+          if (bridgeArchive.blobs) {
+            const pref = `${remoteNb.id}/`;
+            for (const [k, b64] of Object.entries(bridgeArchive.blobs)) {
+              if (!k.startsWith(pref)) continue;
+              const rel = k.slice(pref.length);
+              const fileName = rel.startsWith('assets/') ? rel.slice('assets/'.length) : rel;
+              const existingBlob = await this.getBlob(fileName);
+              if (!existingBlob) {
+                try {
+                  if (rel.startsWith('assets/')) {
+                    const lower = fileName.toLowerCase();
+                    const mime = lower.endsWith('.jpg') || lower.endsWith('.jpeg') ? 'image/jpeg' : lower.endsWith('.webp') ? 'image/webp' : 'image/png';
+                    await this.saveBlob(fileName, `data:${mime};base64,${b64}`);
+                  } else {
+                    const bin = atob(b64);
+                    const arr = new Uint8Array(bin.length);
+                    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+                    await this.saveBlob(fileName, arr.buffer);
+                  }
+                } catch {
+                  // skip malformed blob
+                }
+              }
+            }
+          }
+          await idbPut(STORE_NOTEBOOKS, remoteNb);
+        }
       }
     }
 
@@ -526,6 +599,65 @@ export const NoteStorage = {
       })
     );
     await mw.close();
+
+    // 4. Write UfulNoteSync.json bridge archive so iOS Google Drive / OneDrive single-file sync stays 100% synced
+    try {
+      const latestNotebooks = await idbGetAll<Notebook>(STORE_NOTEBOOKS);
+      const bridgeBlobs: Record<string, string> = {};
+      const arrayBufToBase64 = (buf: ArrayBuffer): string => {
+        const bytes = new Uint8Array(buf);
+        let bin = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+        }
+        return btoa(bin);
+      };
+      for (const nb of latestNotebooks) {
+        const seen = new Set<string>();
+        for (const pg of nb.pages) {
+          if (pg.pdfFileName && !seen.has(pg.pdfFileName)) {
+            seen.add(pg.pdfFileName);
+            const b = await this.getBlob(pg.pdfFileName);
+            if (b instanceof ArrayBuffer) {
+              bridgeBlobs[`${nb.id}/${pg.pdfFileName}`] = arrayBufToBase64(b);
+            }
+          }
+          for (const im of pg.images) {
+            if (im.fileName && !seen.has(im.fileName)) {
+              seen.add(im.fileName);
+              const b = await this.getBlob(im.fileName);
+              if (typeof b === 'string') {
+                const comma = b.indexOf(',');
+                bridgeBlobs[`${nb.id}/assets/${im.fileName}`] = comma >= 0 ? b.slice(comma + 1) : b;
+              } else if (b instanceof ArrayBuffer) {
+                bridgeBlobs[`${nb.id}/assets/${im.fileName}`] = arrayBufToBase64(b);
+              }
+            }
+          }
+        }
+      }
+      const bridgeJson = JSON.stringify({
+        formatVersion: 2,
+        updatedAtEpochMs: Date.now(),
+        folders: mergedFolders,
+        deletedNotebooks: mergedDeletedNotebooks,
+        notebooks: latestNotebooks,
+        blobs: bridgeBlobs,
+      });
+      const bHandle = await syncDir.getFileHandle('UfulNoteSync.json', { create: true });
+      const bw = await bHandle.createWritable();
+      await bw.write(bridgeJson);
+      await bw.close();
+      if (hasRootBridge) {
+        const rHandle = await rootHandle.getFileHandle('UfulNoteSync.json', { create: true });
+        const rw = await rHandle.createWritable();
+        await rw.write(bridgeJson);
+        await rw.close();
+      }
+    } catch {
+      // Non-fatal if bridge write is skipped
+    }
 
     const syncedAt = Date.now();
     const parts: string[] = [];

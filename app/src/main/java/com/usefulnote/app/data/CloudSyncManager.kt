@@ -123,15 +123,27 @@ class CloudSyncManager(
                     message = "同期用サブフォルダの作成に失敗しました"
                 )
 
-            // 1. Merge folder list & deletion tombstones via manifest.json
+            // 1. Merge folder list & deletion tombstones via manifest.json (and any existing UfulNoteSync.json bridge)
             val syncChildren = listChildren(treeUri, syncDirId)
+            val bridgeInSync = syncChildren.firstOrNull { !it.isDirectory && it.name == "UfulNoteSync.json" }
+            val bridgeInRoot = if (syncDirId != rootDocId) {
+                rootChildren.firstOrNull { !it.isDirectory && it.name == "UfulNoteSync.json" }
+            } else null
+            val bridgeArchive: PortableSyncArchive? = listOfNotNull(bridgeInSync, bridgeInRoot)
+                .mapNotNull { entry ->
+                    readTextFile(treeUri, entry.docId)?.takeIf { it.isNotBlank() }?.let { text ->
+                        runCatching { json.decodeFromString<PortableSyncArchive>(text) }.getOrNull()
+                    }
+                }
+                .maxByOrNull { it.updatedAtEpochMs }
+
             val remoteManifest = syncChildren.firstOrNull { it.name == "manifest.json" && !it.isDirectory }
                 ?.let { entry ->
                     readTextFile(treeUri, entry.docId)?.let { text ->
                         runCatching { json.decodeFromString<CloudSyncManifest>(text) }.getOrNull()
                     }
                 }
-            val mergedFolders = (localFolders + (remoteManifest?.folders ?: emptyList()))
+            val mergedFolders = (localFolders + (remoteManifest?.folders ?: emptyList()) + (bridgeArchive?.folders ?: emptyList()))
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .distinct()
@@ -148,6 +160,49 @@ class CloudSyncManager(
             for ((id, ts) in (remoteManifest?.deletedNotebooks ?: emptyMap())) {
                 if (ts > retentionCutoffMs) {
                     mergedDeletedNotebooks[id] = maxOf(mergedDeletedNotebooks[id] ?: 0L, ts)
+                }
+            }
+            for ((id, ts) in (bridgeArchive?.deletedNotebooks ?: emptyMap())) {
+                if (ts > retentionCutoffMs) {
+                    mergedDeletedNotebooks[id] = maxOf(mergedDeletedNotebooks[id] ?: 0L, ts)
+                }
+            }
+
+            // 1b. Pre-merge any newer notebooks from UfulNoteSync.json (e.g. edited on iOS Google Drive) into local storage
+            if (bridgeArchive != null) {
+                val preLocalMap = repository.listNotebooks().associateBy { it.id }
+                for (remoteNb in bridgeArchive.notebooks) {
+                    val nbId = remoteNb.id
+                    val delAt = mergedDeletedNotebooks[nbId] ?: 0L
+                    if (delAt > 0L && remoteNb.updatedAt <= delAt + 1000L) continue
+                    val localNb = preLocalMap[nbId]
+                    val lastSync = lastSyncedAtMap[nbId] ?: 0L
+                    val localChanged = localNb != null && localNb.updatedAt > lastSync + 1000L
+                    val remoteChanged = remoteNb.updatedAt > lastSync + 1000L
+                    val bothModified = localNb != null && localChanged && remoteChanged &&
+                        (lastSync > 0L || kotlin.math.abs(localNb.updatedAt - remoteNb.updatedAt) > 1000L)
+
+                    fun restoreBridgeBlobs() {
+                        val prefix = "$nbId/"
+                        for ((key, b64) in bridgeArchive.blobs) {
+                            if (!key.startsWith(prefix)) continue
+                            val dest = File(repository.notebookDir(nbId), key.removePrefix(prefix))
+                            if (!dest.exists()) {
+                                dest.parentFile?.mkdirs()
+                                runCatching {
+                                    dest.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+                                }
+                            }
+                        }
+                    }
+
+                    if (bothModified) {
+                        restoreBridgeBlobs()
+                        repository.saveNotebook(mergeNotebooks(localNb!!, remoteNb))
+                    } else if (localNb == null || remoteNb.updatedAt > localNb.updatedAt + 1000L) {
+                        restoreBridgeBlobs()
+                        repository.saveNotebook(remoteNb)
+                    }
                 }
             }
 
@@ -258,6 +313,48 @@ class CloudSyncManager(
                 mimeType = "application/json",
                 content = json.encodeToString(newManifest)
             )
+
+            // 4. Write UfulNoteSync.json bridge archive so iOS Google Drive / OneDrive single-file sync sees every notebook!
+            runCatching {
+                val latestNotebooks = repository.listNotebooks()
+                val bridgeBlobs = mutableMapOf<String, String>()
+                for (nb in latestNotebooks) {
+                    val nbDir = repository.notebookDir(nb.id)
+                    nbDir.listFiles { f -> f.isFile && f.name.endsWith(".pdf", ignoreCase = true) }?.forEach { f ->
+                        bridgeBlobs["${nb.id}/${f.name}"] = android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
+                    }
+                    repository.assetsDir(nb.id).listFiles { f -> f.isFile }?.forEach { f ->
+                        bridgeBlobs["${nb.id}/assets/${f.name}"] = android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
+                    }
+                }
+                val bridgeOut = PortableSyncArchive(
+                    formatVersion = 2,
+                    updatedAtEpochMs = System.currentTimeMillis(),
+                    folders = mergedFolders,
+                    deletedNotebooks = mergedDeletedNotebooks,
+                    notebooks = latestNotebooks,
+                    blobs = bridgeBlobs
+                )
+                val bridgeJson = json.encodeToString(bridgeOut)
+                writeTextFile(
+                    treeUri = treeUri,
+                    parentDocId = syncDirId,
+                    existingChildren = syncChildren,
+                    fileName = "UfulNoteSync.json",
+                    mimeType = "application/json",
+                    content = bridgeJson
+                )
+                if (bridgeInRoot != null) {
+                    writeTextFile(
+                        treeUri = treeUri,
+                        parentDocId = rootDocId,
+                        existingChildren = rootChildren,
+                        fileName = "UfulNoteSync.json",
+                        mimeType = "application/json",
+                        content = bridgeJson
+                    )
+                }
+            }
 
             val parts = buildList {
                 if (uploaded > 0) add("↑${uploaded}件アップロード")
