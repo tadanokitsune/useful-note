@@ -241,6 +241,7 @@ export default function App() {
   } | null>(null);
   const [textSelection, setTextSelection] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
   const [canvasTransform, setCanvasTransform] = useState<{ panX: number; panY: number; scale: number }>({ panX: 0, panY: 0, scale: 1 });
+  const [textBarOffset, setTextBarOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [emptyLongPressMenu, setEmptyLongPressMenu] = useState<{
     viewX: number;
     viewY: number;
@@ -1429,6 +1430,20 @@ export default function App() {
       patch.isBold !== undefined ||
       patch.isItalic !== undefined ||
       patch.isUnderline !== undefined;
+    if (
+      !editingText &&
+      lassoSelection &&
+      lassoSelection.textBoxIds.length === 1 &&
+      lassoSelection.strokeIds.length === 0 &&
+      lassoSelection.imageIds.length === 0
+    ) {
+      const selId = lassoSelection.textBoxIds[0];
+      mutatePage(currentPageIdx, (pg) => ({
+        ...pg,
+        textBoxes: pg.textBoxes.map((tb) => (tb.id === selId ? { ...tb, ...patch } : tb)),
+      }));
+      return;
+    }
     setEditingText((prev) => {
       if (!prev) return prev;
       const selStart = Math.max(0, Math.min(prev.text.length, textSelection.start));
@@ -3264,23 +3279,49 @@ export default function App() {
                   />
                 )}
 
-                {/* Floating Text Formatting Bar (mirrors FloatingPenBar while Text tool or inline TextBox editing is active) */}
-                {!isPresentation && !isReadOnly && (activeTool === 'TEXT' || editingText != null) && (() => {
-                  const activeFont = editingText?.fontFamily ?? textStyle.fontFamily;
-                  const activeSize = editingText?.fontSizePt ?? textStyle.fontSizePt;
-                  const activeColor = editingText?.colorArgb ?? textStyle.colorArgb;
-                  const activeBold = editingText?.isBold ?? textStyle.isBold;
-                  const activeItalic = editingText?.isItalic ?? textStyle.isItalic;
-                  const activeUnderline = editingText?.isUnderline ?? textStyle.isUnderline;
-                  const activeList = editingText?.listStyle ?? textStyle.listStyle;
+                {/* Movable Floating Text Formatting Bar (shown in Text tool, inline editing, or when a TextBox is selected) */}
+                {!isPresentation && !isReadOnly && (() => {
+                  const selectedSingleTb =
+                    lassoSelection &&
+                    lassoSelection.textBoxIds.length === 1 &&
+                    lassoSelection.strokeIds.length === 0 &&
+                    lassoSelection.imageIds.length === 0
+                      ? currentPage.textBoxes.find((tb) => tb.id === lassoSelection.textBoxIds[0]) ?? null
+                      : null;
+                  if (activeTool !== 'TEXT' && !editingText && !selectedSingleTb) return null;
+                  const activeFont = editingText?.fontFamily ?? selectedSingleTb?.fontFamily ?? textStyle.fontFamily;
+                  const activeSize = editingText?.fontSizePt ?? selectedSingleTb?.fontSizePt ?? textStyle.fontSizePt;
+                  const activeColor = editingText?.colorArgb ?? selectedSingleTb?.colorArgb ?? textStyle.colorArgb;
+                  const activeBold = editingText?.isBold ?? selectedSingleTb?.isBold ?? textStyle.isBold;
+                  const activeItalic = editingText?.isItalic ?? selectedSingleTb?.isItalic ?? textStyle.isItalic;
+                  const activeUnderline = editingText?.isUnderline ?? selectedSingleTb?.isUnderline ?? textStyle.isUnderline;
+                  const activeVertical = editingText?.isVertical ?? selectedSingleTb?.isVertical ?? textStyle.isVertical;
+                  const activeList = editingText?.listStyle ?? selectedSingleTb?.listStyle ?? textStyle.listStyle;
                   const fontOrder: Array<'SYSTEM' | 'SERIF' | 'MONOSPACE' | 'ROUNDED'> = ['SYSTEM', 'SERIF', 'MONOSPACE', 'ROUNDED'];
                   const fontLabels: Record<string, string> = { SYSTEM: 'ゴシック', SERIF: '明朝', MONOSPACE: '等幅', ROUNDED: '丸' };
+                  const startDragTextBar = (downEv: React.PointerEvent<HTMLDivElement>) => {
+                    downEv.stopPropagation();
+                    downEv.preventDefault();
+                    const sx = downEv.clientX;
+                    const sy = downEv.clientY;
+                    const ox = textBarOffset.x;
+                    const oy = textBarOffset.y;
+                    const onMove = (ev: PointerEvent) => {
+                      setTextBarOffset({ x: ox + (ev.clientX - sx), y: oy + (ev.clientY - sy) });
+                    };
+                    const onUp = () => {
+                      window.removeEventListener('pointermove', onMove);
+                      window.removeEventListener('pointerup', onUp);
+                    };
+                    window.addEventListener('pointermove', onMove);
+                    window.addEventListener('pointerup', onUp);
+                  };
                   return (
                     <div
                       style={{
                         position: 'absolute',
-                        top: 10,
-                        left: '50%',
+                        top: 10 + textBarOffset.y,
+                        left: `calc(50% + ${textBarOffset.x}px)`,
                         transform: 'translateX(-50%)',
                         zIndex: 45,
                         display: 'flex',
@@ -3296,6 +3337,50 @@ export default function App() {
                       }}
                       onMouseDown={(e) => e.preventDefault()}
                     >
+                      <div
+                        onPointerDown={startDragTextBar}
+                        onDoubleClick={() => setTextBarOffset({ x: 0, y: 0 })}
+                        title="ドラッグしてバーを移動（ダブルクリックで戻す）"
+                        style={{
+                          cursor: 'grab',
+                          padding: '2px 4px',
+                          fontSize: 13,
+                          color: '#64748b',
+                          userSelect: 'none',
+                          touchAction: 'none',
+                        }}
+                      >
+                        ⠿
+                      </div>
+                      {!editingText && selectedSingleTb && (
+                        <button
+                          className="icon-btn"
+                          title="テキストを編集"
+                          style={{ color: '#2563eb' }}
+                          onClick={() => {
+                            setTextSelection({ start: 0, end: 0 });
+                            setEditingText({
+                              existing: selectedSingleTb,
+                              x: selectedSingleTb.x,
+                              y: selectedSingleTb.y,
+                              maxWidthPt: selectedSingleTb.maxWidthPt,
+                              text: selectedSingleTb.text,
+                              fontSizePt: selectedSingleTb.fontSizePt,
+                              colorArgb: selectedSingleTb.colorArgb,
+                              fontFamily: selectedSingleTb.fontFamily ?? textStyle.fontFamily,
+                              isBold: selectedSingleTb.isBold ?? false,
+                              isItalic: selectedSingleTb.isItalic ?? false,
+                              isUnderline: selectedSingleTb.isUnderline ?? false,
+                              isVertical: selectedSingleTb.isVertical ?? false,
+                              listStyle: selectedSingleTb.listStyle ?? 'NONE',
+                              spans: selectedSingleTb.spans ? [...selectedSingleTb.spans] : [],
+                              linkUrl: selectedSingleTb.linkUrl ?? '',
+                            });
+                          }}
+                        >
+                          <Edit3 size={14} />
+                        </button>
+                      )}
                       <button
                         className="chip-btn"
                         style={{ fontSize: 11, padding: '3px 8px', whiteSpace: 'nowrap' }}
@@ -3345,6 +3430,14 @@ export default function App() {
                         onClick={() => applyTextStylePatch({ isUnderline: !activeUnderline })}
                       >
                         U
+                      </button>
+                      <button
+                        className={`chip-btn ${activeVertical ? 'active' : ''}`}
+                        style={{ padding: '2px 7px', fontSize: 11 }}
+                        title="縦書き切替"
+                        onClick={() => applyTextStylePatch({ isVertical: !activeVertical })}
+                      >
+                        縦
                       </button>
                       {([
                         ['BULLET', '•'],
@@ -3588,6 +3681,7 @@ export default function App() {
                           }}
                           style={{
                             width: '100%',
+                            minHeight: editingText.isVertical ? Math.max(120, scaledFontPx * 6) : undefined,
                             display: 'block',
                             border: 'none',
                             outline: 'none',
@@ -3596,6 +3690,7 @@ export default function App() {
                             padding: 0,
                             margin: 0,
                             background: 'transparent',
+                            writingMode: editingText.isVertical ? 'vertical-rl' : 'horizontal-tb',
                             fontFamily: cssFont,
                             fontSize: scaledFontPx,
                             fontWeight: editingText.isBold ? 700 : 400,
@@ -3614,6 +3709,7 @@ export default function App() {
                               position: 'absolute',
                               inset: 0,
                               pointerEvents: 'none',
+                              writingMode: editingText.isVertical ? 'vertical-rl' : 'horizontal-tb',
                               whiteSpace: 'pre-wrap',
                               wordBreak: 'break-word',
                               lineHeight: 1.35,

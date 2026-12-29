@@ -1285,9 +1285,14 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         }
         redraw();
       } else if (p.activeTool === 'TEXT') {
-        const hitTb = [...p.page.textBoxes].reverse().find(
-          (tb) => px >= tb.x - 8 && px <= tb.x + 200 && py >= tb.y - 8 && py <= tb.y + tb.fontSizePt * 2.5
-        );
+        const hitTb = [...p.page.textBoxes].reverse().find((tb) => {
+          const lines = tb.text.split('\n');
+          const boxW = Math.max(tb.maxWidthPt ?? 220, tb.isVertical ? lines.length * tb.fontSizePt * 1.35 + 16 : 160);
+          const boxH = tb.isVertical
+            ? Math.max(60, Math.max(...lines.map((l) => l.length), 1) * tb.fontSizePt * 1.15 + 16)
+            : Math.max(tb.fontSizePt * 2.5, lines.length * tb.fontSizePt * 1.45 + 12);
+          return px >= tb.x - 10 && px <= tb.x + boxW + 10 && py >= tb.y - 10 && py <= tb.y + boxH + 10;
+        });
         p.onTextTap(px, py, hitTb, cssX, cssY);
       } else if (p.activeTool === 'TAPE') {
         const hitTape = [...p.page.maskTapes].reverse().find(
@@ -1656,9 +1661,14 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
               return;
             }
           }
-          const hitTb = [...p.page.textBoxes].reverse().find(
-            (tb) => px >= tb.x - 8 && px <= tb.x + 200 && py >= tb.y - 8 && py <= tb.y + tb.fontSizePt * 2.5
-          );
+          const hitTb = [...p.page.textBoxes].reverse().find((tb) => {
+            const lines = tb.text.split('\n');
+            const boxW = Math.max(tb.maxWidthPt ?? 220, tb.isVertical ? lines.length * tb.fontSizePt * 1.35 + 16 : 160);
+            const boxH = tb.isVertical
+              ? Math.max(60, Math.max(...lines.map((l) => l.length), 1) * tb.fontSizePt * 1.15 + 16)
+              : Math.max(tb.fontSizePt * 2.5, lines.length * tb.fontSizePt * 1.45 + 12);
+            return px >= tb.x - 10 && px <= tb.x + boxW + 10 && py >= tb.y - 10 && py <= tb.y + boxH + 10;
+          });
           if (hitTb) {
             p.onTextTap(px, py, hitTb, tapViewX, tapViewY);
             redraw();

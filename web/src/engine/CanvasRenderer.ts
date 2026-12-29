@@ -467,8 +467,9 @@ function drawTextBox(ctx: CanvasRenderingContext2D, tb: TextBoxItem): void {
     const colStep = tb.fontSizePt * 1.35;
     const charStep = tb.fontSizePt * 1.08;
     const lines = displayText.split('\n');
+    const boxW = Math.max(tb.maxWidthPt ?? 220, lines.length * colStep + tb.fontSizePt * 0.4);
     lines.forEach((line, colIdx) => {
-      const cx = tb.x - colIdx * colStep;
+      const cx = tb.x + boxW - (colIdx + 1) * colStep + tb.fontSizePt * 0.15;
       for (let i = 0; i < line.length; i++) {
         ctx.fillText(line[i], cx, tb.y + i * charStep);
       }

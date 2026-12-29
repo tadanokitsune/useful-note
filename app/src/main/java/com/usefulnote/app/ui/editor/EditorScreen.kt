@@ -280,6 +280,8 @@ fun EditorScreen(
     var canvasPanX by remember { mutableFloatStateOf(0f) }
     var canvasPanY by remember { mutableFloatStateOf(0f) }
     var canvasZoomScale by remember { mutableFloatStateOf(1f) }
+    var textBarOffsetX by remember { mutableFloatStateOf(0f) }
+    var textBarOffsetY by remember { mutableFloatStateOf(0f) }
     var emptyLongPressMenu by remember { mutableStateOf<Triple<Float, Float, Pair<Float, Float>>?>(null) }
     var showTextPopover by remember { mutableStateOf(false) }
     var textFontFamily by remember { mutableStateOf("SYSTEM") }
@@ -378,7 +380,27 @@ fun EditorScreen(
         if (isVertical != null) textIsVertical = isVertical
         if (listStyle != null) textListStyle = listStyle
 
-        val cur = editingTextBox ?: return
+        val cur = editingTextBox
+        if (cur == null) {
+            val selId = if (state.lassoSelection.textBoxIds.size == 1 &&
+                state.lassoSelection.strokeIds.isEmpty() &&
+                state.lassoSelection.imageIds.isEmpty()
+            ) state.lassoSelection.textBoxIds.first() else null
+            val selTb = selId?.let { id -> page.textBoxes.firstOrNull { it.id == id } } ?: return
+            onSaveTextBoxItem(
+                selTb.copy(
+                    fontFamily = fontFamily ?: selTb.fontFamily,
+                    fontSizePt = fontSizePt ?: selTb.fontSizePt,
+                    colorArgb = colorArgb ?: selTb.colorArgb,
+                    isBold = isBold ?: selTb.isBold,
+                    isItalic = isItalic ?: selTb.isItalic,
+                    isUnderline = isUnderline ?: selTb.isUnderline,
+                    isVertical = isVertical ?: selTb.isVertical,
+                    listStyle = listStyle ?: selTb.listStyle
+                )
+            )
+            return
+        }
         val hasCharChange = fontFamily != null || fontSizePt != null || colorArgb != null ||
             isBold != null || isItalic != null || isUnderline != null
         val sel = inlineTextFieldValue.selection
@@ -1648,9 +1670,15 @@ fun EditorScreen(
                     )
                 }
 
-                // Floating Text Formatting Bar (mirrors FloatingPenBar while Text tool or inline TextBox editing is active)
+                // Movable Floating Text Formatting Bar (shown in Text tool, inline editing, or when a TextBox is selected)
+                val selectedSingleTb = if (state.lassoSelection.textBoxIds.size == 1 &&
+                    state.lassoSelection.strokeIds.isEmpty() &&
+                    state.lassoSelection.imageIds.isEmpty()
+                ) {
+                    page.textBoxes.firstOrNull { it.id == state.lassoSelection.textBoxIds.first() }
+                } else null
                 val showFloatingTextBar = !isPresentationMode && !isReadOnlyMode &&
-                    (state.activeTool == ActiveTool.TEXT || editingTextBox != null)
+                    (state.activeTool == ActiveTool.TEXT || editingTextBox != null || selectedSingleTb != null)
                 if (showFloatingTextBar) {
                     val activeFont = textFontFamily
                     val activeSize = textFontSize
@@ -1658,6 +1686,7 @@ fun EditorScreen(
                     val activeBold = textIsBold
                     val activeItalic = textIsItalic
                     val activeUnderline = textIsUnderline
+                    val activeVertical = textIsVertical
                     val activeList = textListStyle
                     val hasRangeSelection = editingTextBox != null && !inlineTextFieldValue.selection.collapsed
                     val fontLabels = mapOf("SYSTEM" to "ゴシック", "SERIF" to "明朝", "MONOSPACE" to "等幅", "ROUNDED" to "丸")
@@ -1669,83 +1698,126 @@ fun EditorScreen(
                         shadowElevation = 6.dp,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
+                            .offset { androidx.compose.ui.unit.IntOffset(textBarOffsetX.toInt(), textBarOffsetY.toInt()) }
                             .padding(top = 8.dp, start = 8.dp, end = 8.dp)
                     ) {
                         Row(
                             modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier.clickable {
-                                    val idx = fontOrder.indexOf(activeFont).coerceAtLeast(0)
-                                    val nextFont = fontOrder[(idx + 1) % fontOrder.size]
-                                    applyAndroidTextStyle(fontFamily = nextFont)
+                            // Drag handle to freely move the Text Menu Bar anywhere on screen
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                                    .pointerInput(Unit) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            textBarOffsetX += dragAmount.x
+                                            textBarOffsetY += dragAmount.y
+                                        }
+                                    }
+                            ) {
+                                Text("⠿", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (editingTextBox == null && selectedSingleTb != null) {
+                                    IconButton(
+                                        onClick = { openInlineTextBox(selectedSingleTb, lassoViewRect?.let { it.left to it.top }) },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "テキストを編集",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
-                            ) {
-                                Text(
-                                    text = fontLabels[activeFont] ?: "ゴシック",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    val nextSz = (activeSize - 2f).coerceIn(8f, 40f)
-                                    applyAndroidTextStyle(fontSizePt = nextSz)
-                                },
-                                modifier = Modifier.size(30.dp)
-                            ) { Text("−", style = MaterialTheme.typography.titleSmall) }
-                            Text("${activeSize.roundToInt()}", style = MaterialTheme.typography.labelMedium)
-                            IconButton(
-                                onClick = {
-                                    val nextSz = (activeSize + 2f).coerceIn(8f, 40f)
-                                    applyAndroidTextStyle(fontSizePt = nextSz)
-                                },
-                                modifier = Modifier.size(30.dp)
-                            ) { Text("＋", style = MaterialTheme.typography.titleSmall) }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier.clickable {
+                                        val idx = fontOrder.indexOf(activeFont).coerceAtLeast(0)
+                                        val nextFont = fontOrder[(idx + 1) % fontOrder.size]
+                                        applyAndroidTextStyle(fontFamily = nextFont)
+                                    }
+                                ) {
+                                    Text(
+                                        text = fontLabels[activeFont] ?: "ゴシック",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val nextSz = (activeSize - 2f).coerceIn(8f, 40f)
+                                        applyAndroidTextStyle(fontSizePt = nextSz)
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) { Text("−", style = MaterialTheme.typography.titleSmall) }
+                                Text("${activeSize.roundToInt()}", style = MaterialTheme.typography.labelMedium)
+                                IconButton(
+                                    onClick = {
+                                        val nextSz = (activeSize + 2f).coerceIn(8f, 40f)
+                                        applyAndroidTextStyle(fontSizePt = nextSz)
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) { Text("＋", style = MaterialTheme.typography.titleSmall) }
 
-                            // B / I / U
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (activeBold) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                modifier = Modifier.clickable { applyAndroidTextStyle(isBold = !activeBold) }
-                            ) {
-                                Text(
-                                    "B",
-                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (activeItalic) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                modifier = Modifier.clickable { applyAndroidTextStyle(isItalic = !activeItalic) }
-                            ) {
-                                Text(
-                                    "I",
-                                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (activeUnderline) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                modifier = Modifier.clickable { applyAndroidTextStyle(isUnderline = !activeUnderline) }
-                            ) {
-                                Text(
-                                    "U",
-                                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                                )
-                            }
+                                // B / I / U / 縦
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (activeBold) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                    modifier = Modifier.clickable { applyAndroidTextStyle(isBold = !activeBold) }
+                                ) {
+                                    Text(
+                                        "B",
+                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (activeItalic) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                    modifier = Modifier.clickable { applyAndroidTextStyle(isItalic = !activeItalic) }
+                                ) {
+                                    Text(
+                                        "I",
+                                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (activeUnderline) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                    modifier = Modifier.clickable { applyAndroidTextStyle(isUnderline = !activeUnderline) }
+                                ) {
+                                    Text(
+                                        "U",
+                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (activeVertical) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                    modifier = Modifier.clickable { applyAndroidTextStyle(isVertical = !activeVertical) }
+                                ) {
+                                    Text(
+                                        "縦",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                    )
+                                }
 
                             // Bullet / Numbered / Checklist
                             listOf("BULLET" to "•", "NUMBERED" to "1.", "CHECKLIST" to "☐").forEach { (styleKey, iconTxt) ->
@@ -1828,6 +1900,7 @@ fun EditorScreen(
                                     )
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -1896,6 +1969,29 @@ fun EditorScreen(
                             .width(screenWdp)
                             .border(width = 1.2.dp, color = MaterialTheme.colorScheme.primary)
                     ) {
+                        if (activeTb.isVertical && activeTb.text.isNotEmpty()) {
+                            val vLines = activeTb.text.split("\n")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)
+                            ) {
+                                vLines.asReversed().forEach { colLine ->
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        colLine.forEach { ch ->
+                                            Text(
+                                                text = ch.toString(),
+                                                color = Color(activeTb.colorArgb),
+                                                fontSize = scaledFontSp,
+                                                fontFamily = composeFont,
+                                                fontWeight = if (activeTb.isBold) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         androidx.compose.foundation.text.BasicTextField(
                             value = inlineTextFieldValue,
                             onValueChange = { newTfv ->
@@ -1916,7 +2012,7 @@ fun EditorScreen(
                             },
                             visualTransformation = spanVisualTransformation,
                             textStyle = androidx.compose.ui.text.TextStyle(
-                                color = Color(activeTb.colorArgb),
+                                color = if (activeTb.isVertical && activeTb.text.isNotEmpty()) Color.Transparent else Color(activeTb.colorArgb),
                                 fontSize = scaledFontSp,
                                 fontFamily = composeFont,
                                 fontWeight = if (activeTb.isBold) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,

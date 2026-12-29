@@ -19,6 +19,10 @@ struct EditorView: View {
     @State private var showTextPopover = false
     @State private var textSelectedRange = NSRange(location: 0, length: 0)
     @State private var textFormatRevision: Int = 0
+    @State private var textBarOffset: CGSize = .zero
+    @State private var textBarDragBase: CGSize = .zero
+    @State private var tbMoveStart: (x: Double, y: Double, vr: CGRect)? = nil
+    @State private var tbResizeStart: (w: Double, vr: CGRect)? = nil
     @State private var showPageTemplateSheet = false
     @State private var showClearPageConfirm = false
     @State private var showSaveStickerAlert = false
@@ -326,11 +330,12 @@ struct EditorView: View {
                         .zIndex(28)
                     }
 
-                    // Floating Text Formatting Bar (shown while Text tool is active or inline editing!)
-                    if (store.activeTool == .TEXT || store.editingTextBox != nil) && !store.isPresentation && !store.isReadOnly {
+                    // Movable Floating Text Formatting Bar (shown in Text tool, inline editing, or when a TextBox is selected!)
+                    if (store.activeTool == .TEXT || store.editingTextBox != nil || store.selectedTextBoxId != nil) && !store.isPresentation && !store.isReadOnly {
                         VStack {
                             floatingTextBar
                                 .padding(.top, 8)
+                                .offset(textBarOffset)
                             Spacer()
                         }
                         .frame(maxWidth: .infinity)
@@ -1061,6 +1066,14 @@ struct EditorView: View {
                 tb.textAlign = after.textAlign
                 tb.listStyle = after.listStyle
                 tb.isVertical = after.isVertical
+                if before.isVertical != after.isVertical {
+                    let lines = tb.text.components(separatedBy: "\n")
+                    if after.isVertical {
+                        let maxChars = max(4, lines.map(\.count).max() ?? 4)
+                        tb.height = max(tb.height, Double(maxChars) * tb.fontSizePt * 1.2 + 24)
+                        tb.width = max(tb.width, Double(max(1, lines.count)) * tb.fontSizePt * 1.55 + 24)
+                    }
+                }
                 if hasCharChange && !tb.spans.isEmpty {
                     tb.spans = tb.spans.compactMap { sp in
                         var s = sp
@@ -1172,112 +1185,172 @@ struct EditorView: View {
     }
 
     private var floatingTextBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Menu {
-                    Button("ゴシック") { updateTextStyle { $0.fontFamily = "SYSTEM" } }
-                    Button("明朝") { updateTextStyle { $0.fontFamily = "SERIF" } }
-                    Button("丸文字") { updateTextStyle { $0.fontFamily = "ROUNDED" } }
-                    Button("等幅") { updateTextStyle { $0.fontFamily = "MONOSPACE" } }
-                } label: {
-                    Text(store.textSettings.fontFamily == "SERIF" ? "明朝" : (store.textSettings.fontFamily == "ROUNDED" ? "丸" : (store.textSettings.fontFamily == "MONOSPACE" ? "等幅" : "ゴシック")))
-                        .font(.caption.bold())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color(.secondarySystemBackground))
-                        .clipShape(Capsule())
+        HStack(spacing: 4) {
+            // Drag handle to freely move the Text Menu Bar anywhere on screen!
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 10)
+                .padding(.trailing, 4)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 2)
+                        .onChanged { val in
+                            textBarOffset = CGSize(
+                                width: textBarDragBase.width + val.translation.width,
+                                height: textBarDragBase.height + val.translation.height
+                            )
+                        }
+                        .onEnded { _ in
+                            textBarDragBase = textBarOffset
+                        }
+                )
+                .onTapGesture(count: 2) {
+                    withAnimation(.spring(response: 0.25)) {
+                        textBarOffset = .zero
+                        textBarDragBase = .zero
+                    }
                 }
 
-                Button { updateTextStyle { $0.fontSizePt = max(10, $0.fontSizePt - 2) } } label: {
-                    Image(systemName: "minus.circle")
-                }
-                Text("\(Int(store.textSettings.fontSizePt))").font(.caption.bold().monospacedDigit())
-                Button { updateTextStyle { $0.fontSizePt = min(48, $0.fontSizePt + 2) } } label: {
-                    Image(systemName: "plus.circle")
-                }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if store.editingTextBox == nil,
+                       let selId = store.selectedTextBoxId,
+                       let tb = store.currentPage?.textBoxes.first(where: { $0.id == selId }) {
+                        Button {
+                            store.textSettings.fontFamily = tb.fontFamily
+                            store.textSettings.fontSizePt = tb.fontSizePt
+                            store.textSettings.colorArgb = tb.colorArgb
+                            store.textSettings.isBold = tb.isBold
+                            store.textSettings.isItalic = tb.isItalic
+                            store.textSettings.isUnderline = tb.isUnderline
+                            store.textSettings.textAlign = tb.textAlign
+                            store.textSettings.listStyle = tb.listStyle
+                            store.textSettings.isVertical = tb.isVertical
+                            store.editingTextBox = tb
+                        } label: {
+                            Image(systemName: "pencil")
+                                .padding(5)
+                                .background(Color.accentColor.opacity(0.15))
+                                .foregroundStyle(Color.accentColor)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                        .accessibilityLabel("テキストを編集")
+                    }
 
-                Divider().frame(height: 18)
-
-                Button { updateTextStyle { $0.isBold.toggle() } } label: {
-                    Text("B").font(.caption.bold())
-                        .padding(.horizontal, 6).padding(.vertical, 4)
-                        .background(store.textSettings.isBold ? Color.accentColor : Color.clear)
-                        .foregroundStyle(store.textSettings.isBold ? .white : .primary)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                }
-                Button { updateTextStyle { $0.isItalic.toggle() } } label: {
-                    Text("I").font(.caption.italic())
-                        .padding(.horizontal, 6).padding(.vertical, 4)
-                        .background(store.textSettings.isItalic ? Color.accentColor : Color.clear)
-                        .foregroundStyle(store.textSettings.isItalic ? .white : .primary)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                }
-                Button { updateTextStyle { $0.isUnderline.toggle() } } label: {
-                    Text("U").font(.caption).underline()
-                        .padding(.horizontal, 6).padding(.vertical, 4)
-                        .background(store.textSettings.isUnderline ? Color.accentColor : Color.clear)
-                        .foregroundStyle(store.textSettings.isUnderline ? .white : .primary)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                }
-
-                Divider().frame(height: 18)
-
-                Button { updateTextStyle { $0.listStyle = $0.listStyle == "BULLET" ? "NONE" : "BULLET" } } label: {
-                    Image(systemName: "list.bullet")
-                        .padding(5)
-                        .background(store.textSettings.listStyle == "BULLET" ? Color.accentColor : Color.clear)
-                        .foregroundStyle(store.textSettings.listStyle == "BULLET" ? .white : .primary)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                }
-                Button { updateTextStyle { $0.listStyle = $0.listStyle == "NUMBERED" ? "NONE" : "NUMBERED" } } label: {
-                    Image(systemName: "list.number")
-                        .padding(5)
-                        .background(store.textSettings.listStyle == "NUMBERED" ? Color.accentColor : Color.clear)
-                        .foregroundStyle(store.textSettings.listStyle == "NUMBERED" ? .white : .primary)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                }
-                Button { updateTextStyle { $0.listStyle = $0.listStyle == "CHECKLIST" ? "NONE" : "CHECKLIST" } } label: {
-                    Image(systemName: "checklist")
-                        .padding(5)
-                        .background(store.textSettings.listStyle == "CHECKLIST" ? Color.accentColor : Color.clear)
-                        .foregroundStyle(store.textSettings.listStyle == "CHECKLIST" ? .white : .primary)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                }
-
-                Divider().frame(height: 18)
-
-                ForEach([Int32.argb(0xFF1A1C20), .argb(0xFFDC2626), .argb(0xFF2563EB), .argb(0xFF15803D), .argb(0xFF7C3AED)], id: \.self) { c in
-                    Circle()
-                        .fill(c.swiftUIColor)
-                        .frame(width: 20, height: 20)
-                        .overlay(Circle().stroke(store.textSettings.colorArgb == c ? Color.accentColor : Color.white, lineWidth: 2))
-                        .onTapGesture { updateTextStyle { $0.colorArgb = c } }
-                }
-
-                if store.editingTextBox != nil {
-                    if textSelectedRange.length > 0 {
-                        Text("選択中")
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(Color.accentColor.opacity(0.18))
-                            .foregroundStyle(Color.accentColor)
+                    Menu {
+                        Button("ゴシック") { updateTextStyle { $0.fontFamily = "SYSTEM" } }
+                        Button("明朝") { updateTextStyle { $0.fontFamily = "SERIF" } }
+                        Button("丸文字") { updateTextStyle { $0.fontFamily = "ROUNDED" } }
+                        Button("等幅") { updateTextStyle { $0.fontFamily = "MONOSPACE" } }
+                    } label: {
+                        Text(store.textSettings.fontFamily == "SERIF" ? "明朝" : (store.textSettings.fontFamily == "ROUNDED" ? "丸" : (store.textSettings.fontFamily == "MONOSPACE" ? "等幅" : "ゴシック")))
+                            .font(.caption.bold())
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color(.secondarySystemBackground))
                             .clipShape(Capsule())
                     }
-                    Button {
-                        textSelectedRange = NSRange(location: 0, length: 0)
-                        store.commitEditingTextBox()
-                    } label: {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(Color.accentColor)
+
+                    Button { updateTextStyle { $0.fontSizePt = max(10, $0.fontSizePt - 2) } } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    Text("\(Int(store.textSettings.fontSizePt))").font(.caption.bold().monospacedDigit())
+                    Button { updateTextStyle { $0.fontSizePt = min(48, $0.fontSizePt + 2) } } label: {
+                        Image(systemName: "plus.circle")
+                    }
+
+                    Divider().frame(height: 18)
+
+                    Button { updateTextStyle { $0.isBold.toggle() } } label: {
+                        Text("B").font(.caption.bold())
+                            .padding(.horizontal, 6).padding(.vertical, 4)
+                            .background(store.textSettings.isBold ? Color.accentColor : Color.clear)
+                            .foregroundStyle(store.textSettings.isBold ? .white : .primary)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                    }
+                    Button { updateTextStyle { $0.isItalic.toggle() } } label: {
+                        Text("I").font(.caption.italic())
+                            .padding(.horizontal, 6).padding(.vertical, 4)
+                            .background(store.textSettings.isItalic ? Color.accentColor : Color.clear)
+                            .foregroundStyle(store.textSettings.isItalic ? .white : .primary)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                    }
+                    Button { updateTextStyle { $0.isUnderline.toggle() } } label: {
+                        Text("U").font(.caption).underline()
+                            .padding(.horizontal, 6).padding(.vertical, 4)
+                            .background(store.textSettings.isUnderline ? Color.accentColor : Color.clear)
+                            .foregroundStyle(store.textSettings.isUnderline ? .white : .primary)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                    }
+                    Button { updateTextStyle { $0.isVertical.toggle() } } label: {
+                        Text("縦").font(.caption.bold())
+                            .padding(.horizontal, 6).padding(.vertical, 4)
+                            .background(store.textSettings.isVertical ? Color.accentColor : Color.clear)
+                            .foregroundStyle(store.textSettings.isVertical ? .white : .primary)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                    }
+
+                    Divider().frame(height: 18)
+
+                    Button { updateTextStyle { $0.listStyle = $0.listStyle == "BULLET" ? "NONE" : "BULLET" } } label: {
+                        Image(systemName: "list.bullet")
+                            .padding(5)
+                            .background(store.textSettings.listStyle == "BULLET" ? Color.accentColor : Color.clear)
+                            .foregroundStyle(store.textSettings.listStyle == "BULLET" ? .white : .primary)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                    }
+                    Button { updateTextStyle { $0.listStyle = $0.listStyle == "NUMBERED" ? "NONE" : "NUMBERED" } } label: {
+                        Image(systemName: "list.number")
+                            .padding(5)
+                            .background(store.textSettings.listStyle == "NUMBERED" ? Color.accentColor : Color.clear)
+                            .foregroundStyle(store.textSettings.listStyle == "NUMBERED" ? .white : .primary)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                    }
+                    Button { updateTextStyle { $0.listStyle = $0.listStyle == "CHECKLIST" ? "NONE" : "CHECKLIST" } } label: {
+                        Image(systemName: "checklist")
+                            .padding(5)
+                            .background(store.textSettings.listStyle == "CHECKLIST" ? Color.accentColor : Color.clear)
+                            .foregroundStyle(store.textSettings.listStyle == "CHECKLIST" ? .white : .primary)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                    }
+
+                    Divider().frame(height: 18)
+
+                    ForEach([Int32.argb(0xFF1A1C20), .argb(0xFFDC2626), .argb(0xFF2563EB), .argb(0xFF15803D), .argb(0xFF7C3AED)], id: \.self) { c in
+                        Circle()
+                            .fill(c.swiftUIColor)
+                            .frame(width: 20, height: 20)
+                            .overlay(Circle().stroke(store.textSettings.colorArgb == c ? Color.accentColor : Color.white, lineWidth: 2))
+                            .onTapGesture { updateTextStyle { $0.colorArgb = c } }
+                    }
+
+                    if store.editingTextBox != nil {
+                        if textSelectedRange.length > 0 {
+                            Text("選択中")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(Color.accentColor.opacity(0.18))
+                                .foregroundStyle(Color.accentColor)
+                                .clipShape(Capsule())
+                        }
+                        Button {
+                            textSelectedRange = NSRange(location: 0, length: 0)
+                            store.commitEditingTextBox()
+                        } label: {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(Color.accentColor)
+                        }
                     }
                 }
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.trailing, 12)
+                .padding(.vertical, 7)
             }
-            .font(.system(size: 14, weight: .semibold))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
         }
-        .frame(maxWidth: min(620, UIScreen.main.bounds.width - 24))
+        .frame(maxWidth: min(640, UIScreen.main.bounds.width - 20))
         .background(.ultraThinMaterial)
         .clipShape(Capsule())
         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
@@ -1285,10 +1358,33 @@ struct EditorView: View {
 
     private func inlineTextEditorCard(width: CGFloat, minHeight: CGFloat, zoomScale: CGFloat) -> some View {
         let tb = store.editingTextBox ?? TextBoxItem(text: "", x: 0, y: 0)
-        let lineCount = max(1, tb.text.components(separatedBy: "\n").count)
-        let estH = CGFloat(lineCount) * CGFloat(tb.fontSizePt) * zoomScale * 1.45 + 16
+        let lines = tb.text.components(separatedBy: "\n")
+        let lineCount = max(1, lines.count)
+        let maxChars = max(1, lines.map(\.count).max() ?? 1)
+        let estH: CGFloat = tb.isVertical
+            ? CGFloat(max(4, maxChars)) * CGFloat(tb.fontSizePt) * zoomScale * 1.18 + 20
+            : CGFloat(lineCount) * CGFloat(tb.fontSizePt) * zoomScale * 1.45 + 16
         let editorHeight = max(minHeight, estH)
         return ZStack(alignment: .topLeading) {
+            // Live Vertical Text Preview directly inside the box while editing!
+            if tb.isVertical && !tb.text.isEmpty {
+                let design: Font.Design = tb.fontFamily == "SERIF" ? .serif : (tb.fontFamily == "ROUNDED" ? .rounded : (tb.fontFamily == "MONOSPACE" ? .monospaced : .default))
+                HStack(alignment: .top, spacing: CGFloat(tb.fontSizePt * 0.35) * zoomScale) {
+                    Spacer(minLength: 0)
+                    ForEach(Array(lines.enumerated().reversed()), id: \.offset) { _, colLine in
+                        VStack(spacing: CGFloat(tb.fontSizePt * 0.12) * zoomScale) {
+                            ForEach(Array(colLine.enumerated()), id: \.offset) { _, ch in
+                                Text(String(ch))
+                                    .font(.system(size: CGFloat(tb.fontSizePt) * zoomScale, weight: tb.isBold ? .bold : .regular, design: design))
+                                    .foregroundStyle(tb.colorArgb.swiftUIColor)
+                            }
+                        }
+                    }
+                }
+                .frame(width: width, height: editorHeight, alignment: .topTrailing)
+                .allowsHitTesting(false)
+            }
+
             RichInlineTextView(
                 item: tb,
                 fontScale: zoomScale,
@@ -1299,11 +1395,17 @@ struct EditorView: View {
                     let oldVal = cur.text
                     cur.spans = adjustTextSpans(oldText: oldVal, newText: newVal, spans: cur.spans)
                     cur.text = newVal
-                    let lines = max(1, newVal.components(separatedBy: "\n").count)
-                    cur.height = max(cur.height, Double(lines) * cur.fontSizePt * 1.45 + 14)
+                    let newLines = newVal.components(separatedBy: "\n")
+                    if cur.isVertical {
+                        let mc = max(4, newLines.map(\.count).max() ?? 4)
+                        cur.height = max(cur.height, Double(mc) * cur.fontSizePt * 1.2 + 24)
+                    } else {
+                        cur.height = max(cur.height, Double(max(1, newLines.count)) * cur.fontSizePt * 1.45 + 14)
+                    }
                     store.editingTextBox = cur
                 }
             )
+            .opacity(tb.isVertical && !tb.text.isEmpty ? 0.04 : 1.0)
             .frame(width: width, height: editorHeight)
             .background(Color.clear)
             .overlay(
@@ -1311,58 +1413,64 @@ struct EditorView: View {
                     .strokeBorder(Color.accentColor, lineWidth: 1.2)
             )
 
-            // Word-style corner & edge handles
-            // Top-center move handle
+            // Word-style top-center move handle (1:1 smooth anchor drag!)
             Capsule()
                 .fill(Color.accentColor)
-                .frame(width: 28, height: 5)
-                .padding(.vertical, 6)
+                .frame(width: 32, height: 6)
+                .padding(.vertical, 8)
                 .contentShape(Rectangle())
-                .position(x: width * 0.5, y: -6)
+                .position(x: width * 0.5, y: -8)
                 .gesture(
-                    DragGesture(minimumDistance: 2)
+                    DragGesture(minimumDistance: 1)
                         .onChanged { val in
                             guard var cur = store.editingTextBox else { return }
+                            if tbMoveStart == nil, let vr = store.selectedTextBoxViewRect {
+                                tbMoveStart = (cur.x, cur.y, vr)
+                            }
+                            guard let start = tbMoveStart else { return }
                             let dxPt = Double(val.translation.width / max(0.25, zoomScale))
                             let dyPt = Double(val.translation.height / max(0.25, zoomScale))
-                            cur.x = max(0, cur.x + dxPt * 0.25)
-                            cur.y = max(0, cur.y + dyPt * 0.25)
+                            cur.x = max(0, start.x + dxPt)
+                            cur.y = max(0, start.y + dyPt)
                             store.editingTextBox = cur
-                            if let vr = store.selectedTextBoxViewRect {
-                                store.selectedTextBoxViewRect = CGRect(
-                                    x: vr.origin.x + val.translation.width * 0.25,
-                                    y: vr.origin.y + val.translation.height * 0.25,
-                                    width: vr.width,
-                                    height: vr.height
-                                )
-                            }
+                            store.selectedTextBoxViewRect = CGRect(
+                                x: start.vr.origin.x + val.translation.width,
+                                y: start.vr.origin.y + val.translation.height,
+                                width: start.vr.width,
+                                height: start.vr.height
+                            )
                         }
+                        .onEnded { _ in tbMoveStart = nil }
                 )
 
-            // Right-edge width resize handle
+            // Word-style right-edge width resize handle (1:1 smooth anchor drag!)
             Circle()
                 .fill(Color.white)
                 .overlay(Circle().stroke(Color.accentColor, lineWidth: 1.5))
-                .frame(width: 11, height: 11)
+                .frame(width: 12, height: 12)
                 .padding(8)
                 .contentShape(Rectangle())
                 .position(x: width, y: editorHeight * 0.5)
                 .gesture(
-                    DragGesture(minimumDistance: 2)
+                    DragGesture(minimumDistance: 1)
                         .onChanged { val in
                             guard var cur = store.editingTextBox else { return }
-                            let dwPt = Double(val.translation.width / max(0.25, zoomScale))
-                            cur.width = max(70, min(800, cur.width + dwPt * 0.35))
-                            store.editingTextBox = cur
-                            if let vr = store.selectedTextBoxViewRect {
-                                store.selectedTextBoxViewRect = CGRect(
-                                    x: vr.origin.x,
-                                    y: vr.origin.y,
-                                    width: CGFloat(cur.width) * zoomScale,
-                                    height: vr.height
-                                )
+                            if tbResizeStart == nil, let vr = store.selectedTextBoxViewRect {
+                                tbResizeStart = (cur.width, vr)
                             }
+                            guard let start = tbResizeStart else { return }
+                            let dwPt = Double(val.translation.width / max(0.25, zoomScale))
+                            let newW = max(70, min(800, start.w + dwPt))
+                            cur.width = newW
+                            store.editingTextBox = cur
+                            store.selectedTextBoxViewRect = CGRect(
+                                x: start.vr.origin.x,
+                                y: start.vr.origin.y,
+                                width: CGFloat(newW) * zoomScale,
+                                height: start.vr.height
+                            )
                         }
+                        .onEnded { _ in tbResizeStart = nil }
                 )
 
             // Visual Word-style corner dots (non-blocking)
