@@ -353,6 +353,8 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     propsRef.current.onZoomPercentChanged?.(Math.round((viewRef.current.scale / viewRef.current.fitScale) * 100));
   }, []);
 
+  const pdfDebounceRef = useRef<number | null>(null);
+
   const ensurePdfRendered = useCallback(() => {
     const p = propsRef.current.page;
     if (!p.pdfFileName || p.pdfPageIndex == null) {
@@ -362,17 +364,37 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     }
     const dpr = window.devicePixelRatio || 1;
     const targetScale = viewRef.current.scale * dpr;
-    const bucket = Math.min(4.5, Math.max(1.5, Math.ceil(targetScale * 2) / 2));
+    const bucket = Math.min(6.0, Math.max(1.5, Math.ceil(targetScale * 2) / 2));
     const key = `${p.pdfFileName}#${p.pdfPageIndex}@${bucket.toFixed(1)}`;
     if (pdfRenderKeyRef.current === key && pdfCanvasRef.current) return;
-    pdfRenderKeyRef.current = key;
-    renderPdfPageHiDpi(p.pdfFileName, p.pdfPageIndex, targetScale).then((bmp) => {
-      if (bmp && pdfRenderKeyRef.current === key) {
-        pdfCanvasRef.current = bmp;
-        staticLayerRef.current.valid = false;
-        redraw();
-      }
-    });
+
+    const runRender = () => {
+      const curP = propsRef.current.page;
+      if (!curP.pdfFileName || curP.pdfPageIndex == null) return;
+      pdfRenderKeyRef.current = key;
+      renderPdfPageHiDpi(curP.pdfFileName, curP.pdfPageIndex, bucket).then((bmp) => {
+        if (bmp && pdfRenderKeyRef.current === key) {
+          pdfCanvasRef.current = bmp;
+          staticLayerRef.current.valid = false;
+          redraw();
+        }
+      });
+    };
+
+    if (pdfDebounceRef.current !== null) {
+      window.clearTimeout(pdfDebounceRef.current);
+      pdfDebounceRef.current = null;
+    }
+    if (!pdfCanvasRef.current) {
+      // First load: render immediately
+      runRender();
+    } else {
+      // Zoom change: debounce 120ms so pinch stays silky 60fps+, then sharpen immediately
+      pdfDebounceRef.current = window.setTimeout(() => {
+        pdfDebounceRef.current = null;
+        runRender();
+      }, 120);
+    }
   }, []);
 
   const CONTINUOUS_GAP_PT = 24;

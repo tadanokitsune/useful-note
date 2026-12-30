@@ -50,11 +50,13 @@ object StrokeRenderer {
         selectionPivotX: Float = 0f,
         selectionPivotY: Float = 0f,
         includePaperBackground: Boolean = true,
-        hiddenTextBoxId: String? = null
+        hiddenTextBoxId: String? = null,
+        pdfHdTile: Bitmap? = null,
+        pdfHdTileRect: com.usefulnote.app.model.RectBounds? = null
     ) {
-        // 1. Paper background & templates (or PDF background)
+        // 1. Paper background & templates (or PDF background + crisp zoomed viewport HD tile)
         if (includePaperBackground) {
-            drawPaperBackground(canvas, page, pdfBackground)
+            drawPaperBackground(canvas, page, pdfBackground, pdfHdTile, pdfHdTileRect)
         }
 
         // 2. Writing guides (optional overlay, not rendered in exports when guideStyle == NONE)
@@ -487,7 +489,13 @@ object StrokeRenderer {
         }
     }
 
-    fun drawPaperBackground(canvas: Canvas, page: PageData, pdfBackground: Bitmap?) {
+    fun drawPaperBackground(
+        canvas: Canvas,
+        page: PageData,
+        pdfBackground: Bitmap?,
+        pdfHdTile: Bitmap? = null,
+        pdfHdTileRect: com.usefulnote.app.model.RectBounds? = null
+    ) {
         val bgPaint = Paint().apply {
             color = page.backgroundColor.argb
             style = Paint.Style.FILL
@@ -506,6 +514,10 @@ object StrokeRenderer {
             if (rot == 0) {
                 val dst = RectF(dstLeft, dstTop, dstLeft + dstW, dstTop + dstH)
                 canvas.drawBitmap(pdfBackground, null, dst, bmpPaint)
+                if (pdfHdTile != null && !pdfHdTile.isRecycled && pdfHdTileRect != null) {
+                    val hdDst = RectF(pdfHdTileRect.left, pdfHdTileRect.top, pdfHdTileRect.right, pdfHdTileRect.bottom)
+                    canvas.drawBitmap(pdfHdTile, null, hdDst, bmpPaint)
+                }
             } else {
                 canvas.save()
                 canvas.translate(dstLeft + dstW * 0.5f, dstTop + dstH * 0.5f)

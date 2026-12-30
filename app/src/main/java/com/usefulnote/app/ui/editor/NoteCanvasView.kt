@@ -94,6 +94,7 @@ class NoteCanvasView(context: Context) : View(context) {
     var page: PageData = PageData()
         set(value) {
             val sizeChanged = field.widthPt != value.widthPt || field.heightPt != value.heightPt
+            val pageIdChanged = field.id != value.id
             field = value
             val ps = postSnapStroke
             if (ps != null && value.strokes.none { it.id == ps.id }) {
@@ -101,6 +102,9 @@ class NoteCanvasView(context: Context) : View(context) {
                 postSnapKind = null
                 postSnapVertices = emptyList()
                 draggingPostSnapVertexIdx = -1
+            }
+            if (pageIdChanged) {
+                clearHdPdfTile()
             }
             if (suppressNextPageFitReset) {
                 suppressNextPageFitReset = false
@@ -114,7 +118,117 @@ class NoteCanvasView(context: Context) : View(context) {
         set(value) {
             field = value
             invalidate()
+            scheduleHdPdfTileRender()
         }
+
+    var pdfCropLoader: ((RectBounds, Int, Int) -> Bitmap?)? = null
+
+    private var hdPdfTile: Bitmap? = null
+    private var hdPdfTileRect: RectBounds? = null
+    private var hdPdfTileScale: Float = 0f
+    private var hdPdfTilePageId: String = ""
+    private var hdPdfRenderGen: Int = 0
+    private val pdfHdExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val hdPdfDebounceRunnable = Runnable { launchHdPdfTileRender() }
+
+    private fun clearHdPdfTile() {
+        removeCallbacks(hdPdfDebounceRunnable)
+        hdPdfRenderGen++
+        hdPdfTile = null
+        hdPdfTileRect = null
+        hdPdfTileScale = 0f
+        hdPdfTilePageId = ""
+    }
+
+    private fun scheduleHdPdfTileRender() {
+        removeCallbacks(hdPdfDebounceRunnable)
+        if (pdfBackground == null || pdfCropLoader == null || page.pdfFileName == null || ((page.rotationDeg % 360) + 360) % 360 != 0) {
+            if (hdPdfTile != null) {
+                hdPdfTile = null
+                hdPdfTileRect = null
+            }
+            return
+        }
+        if (zoomScale <= 2.6f) {
+            // Base 2.5x PDF bitmap is already 1:1 sharp at this zoom level
+            if (hdPdfTile != null) {
+                hdPdfTile = null
+                hdPdfTileRect = null
+            }
+            return
+        }
+        postDelayed(hdPdfDebounceRunnable, 130L)
+    }
+
+    private fun launchHdPdfTileRender() {
+        val loader = pdfCropLoader ?: return
+        val curPage = page
+        if (pdfBackground == null || curPage.pdfFileName == null || width <= 16 || height <= 16) return
+        if (((curPage.rotationDeg % 360) + 360) % 360 != 0) return
+        if (zoomScale <= 2.6f || isTwoFingerGesture || isMomentumActive) return
+
+        val hasCustomBounds = curPage.pdfWidthPt > 0f && curPage.pdfHeightPt > 0f
+        val pdfLeft = if (hasCustomBounds) curPage.pdfOffsetX else 0f
+        val pdfTop = if (hasCustomBounds) curPage.pdfOffsetY else 0f
+        val pdfW = if (hasCustomBounds) curPage.pdfWidthPt else curPage.widthPt
+        val pdfH = if (hasCustomBounds) curPage.pdfHeightPt else curPage.heightPt
+
+        // Visible page rect in page-pt coordinates
+        val visLeft = ((-panX) / zoomScale).coerceIn(pdfLeft, pdfLeft + pdfW)
+        val visTop = ((-panY) / zoomScale).coerceIn(pdfTop, pdfTop + pdfH)
+        val visRight = ((width - panX) / zoomScale).coerceIn(pdfLeft, pdfLeft + pdfW)
+        val visBottom = ((height - panY) / zoomScale).coerceIn(pdfTop, pdfTop + pdfH)
+        if (visRight - visLeft < 8f || visBottom - visTop < 8f) return
+
+        // Skip if existing HD tile already covers visible rect at sufficient resolution
+        val existingRect = hdPdfTileRect
+        if (hdPdfTile != null && hdPdfTilePageId == curPage.id && existingRect != null &&
+            existingRect.left <= visLeft + 1f && existingRect.top <= visTop + 1f &&
+            existingRect.right >= visRight - 1f && existingRect.bottom >= visBottom - 1f &&
+            hdPdfTileScale >= zoomScale * 0.85f && hdPdfTileScale <= zoomScale * 1.35f
+        ) {
+            return
+        }
+
+        // Add 14% padding around visible rect so small pans stay crisp without re-rendering
+        val padX = (visRight - visLeft) * 0.14f
+        val padY = (visBottom - visTop) * 0.14f
+        val pageCropRect = RectBounds(
+            left = (visLeft - padX).coerceIn(pdfLeft, pdfLeft + pdfW),
+            top = (visTop - padY).coerceIn(pdfTop, pdfTop + pdfH),
+            right = (visRight + padX).coerceIn(pdfLeft, pdfLeft + pdfW),
+            bottom = (visBottom + padY).coerceIn(pdfTop, pdfTop + pdfH)
+        )
+        // Convert to PDF-local coordinates (0..pdfW, 0..pdfH)
+        val pdfLocalCrop = RectBounds(
+            left = (pageCropRect.left - pdfLeft).coerceAtLeast(0f),
+            top = (pageCropRect.top - pdfTop).coerceAtLeast(0f),
+            right = (pageCropRect.right - pdfLeft).coerceAtMost(pdfW),
+            bottom = (pageCropRect.bottom - pdfTop).coerceAtMost(pdfH)
+        )
+        val desiredScale = zoomScale
+        val rawW = (pageCropRect.width * desiredScale).toInt().coerceAtLeast(64)
+        val rawH = (pageCropRect.height * desiredScale).toInt().coerceAtLeast(64)
+        val maxSide = 1800
+        val clamp = if (max(rawW, rawH) > maxSide) maxSide.toFloat() / max(rawW, rawH).toFloat() else 1f
+        val outW = (rawW * clamp).toInt().coerceIn(64, maxSide)
+        val outH = (rawH * clamp).toInt().coerceIn(64, maxSide)
+
+        val gen = ++hdPdfRenderGen
+        val targetPageId = curPage.id
+        pdfHdExecutor.execute {
+            val bmp = loader(pdfLocalCrop, outW, outH) ?: return@execute
+            post {
+                if (gen == hdPdfRenderGen && page.id == targetPageId) {
+                    hdPdfTile = bmp
+                    hdPdfTileRect = pageCropRect
+                    hdPdfTileScale = desiredScale * clamp
+                    hdPdfTilePageId = targetPageId
+                    invalidate()
+                }
+            }
+        }
+    }
 
     var imageProvider: (String) -> Bitmap? = { null }
 
@@ -612,16 +726,19 @@ class NoteCanvasView(context: Context) : View(context) {
     }
 
     private fun stopMomentumScroll() {
+        val wasActive = isMomentumActive
         isMomentumActive = false
         momentumVx = 0f
         momentumVy = 0f
         removeCallbacks(momentumRunnable)
+        if (wasActive) scheduleHdPdfTileRender()
     }
 
     private fun startMomentumScroll(vx: Float, vy: Float) {
         val speed = hypot(vx, vy)
         if (speed < 110f) {
             stopMomentumScroll()
+            scheduleHdPdfTileRender()
             return
         }
         val maxSpeed = 5200f
@@ -637,6 +754,7 @@ class NoteCanvasView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         stopMomentumScroll()
+        clearHdPdfTile()
         pageTileCache.values.forEach { it.bitmap.recycle() }
         pageTileCache.clear()
         super.onDetachedFromWindow()
@@ -874,6 +992,11 @@ class NoteCanvasView(context: Context) : View(context) {
                 if (isCurrent && isInteractiveSelMutation) {
                     pageTileCache.remove(pData.id)?.bitmap?.recycle()
                 }
+                val curHdTile = if (isCurrent && hdPdfTilePageId == pData.id) hdPdfTile else null
+                val curHdRect = if (curHdTile != null) hdPdfTileRect else null
+                if (isCurrent && pdfBackground != null && zoomScale > 2.6f && !isTwoFingerGesture && !isMomentumActive) {
+                    scheduleHdPdfTileRender()
+                }
                 StrokeRenderer.renderPage(
                     canvas = canvas,
                     page = pData,
@@ -893,7 +1016,9 @@ class NoteCanvasView(context: Context) : View(context) {
                     selectionPivotX = if (isCurrent) selectionPivotX else 0f,
                     selectionPivotY = if (isCurrent) selectionPivotY else 0f,
                     includePaperBackground = true,
-                    hiddenTextBoxId = if (isCurrent) hiddenTextBoxId else null
+                    hiddenTextBoxId = if (isCurrent) hiddenTextBoxId else null,
+                    pdfHdTile = curHdTile,
+                    pdfHdTileRect = curHdRect
                 )
             }
             canvas.restore()

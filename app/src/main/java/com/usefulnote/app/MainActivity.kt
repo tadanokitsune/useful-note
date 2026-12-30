@@ -229,6 +229,10 @@ class MainActivity : ComponentActivity() {
                             val nbId = state.currentNotebook?.id ?: return@EditorScreen null
                             viewModel.pdfImporter.renderPdfPage(nbId, pdfName, pageIdx, scale = 0.45f)
                         },
+                        pdfCropProvider = { pdfName, pageIdx, cropRect, outW, outH ->
+                            val nbId = state.currentNotebook?.id ?: return@EditorScreen null
+                            viewModel.pdfImporter.renderPdfCropSync(nbId, pdfName, pageIdx, cropRect, outW, outH)
+                        },
                         onOpenGlobalSettings = {
                             globalSettingsTab = 0
                             showGlobalSettings = true

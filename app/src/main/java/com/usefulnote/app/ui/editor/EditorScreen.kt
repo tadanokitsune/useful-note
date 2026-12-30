@@ -151,6 +151,7 @@ fun EditorScreen(
     state: AppUiState,
     imageProvider: (String) -> android.graphics.Bitmap?,
     pdfThumbnailLoader: (suspend (String, Int) -> android.graphics.Bitmap?)? = null,
+    pdfCropProvider: ((String, Int, RectBounds, Int, Int) -> android.graphics.Bitmap?)? = null,
     onOpenGlobalSettings: () -> Unit = {},
     onSetPageBookmark: (Int, Boolean, String) -> Unit = { _, _, _ -> },
     onBack: () -> Unit,
@@ -1265,6 +1266,11 @@ fun EditorScreen(
                             view.onSelectPage = { idx -> onSelectPage(idx) }
                             view.page = page
                             view.pdfBackground = state.currentPdfBitmap
+                            val pFn = page.pdfFileName
+                            val pIdx = page.pdfPageIndex
+                            view.pdfCropLoader = if (pdfCropProvider != null && pFn != null && pIdx != null) {
+                                { cropRect, outW, outH -> pdfCropProvider(pFn, pIdx, cropRect, outW, outH) }
+                            } else null
                             view.imageProvider = imageProvider
                             view.activeTool = if (isPresentationMode) ActiveTool.LASER else state.activeTool
 view.shapeToolMode = shapeToolMode

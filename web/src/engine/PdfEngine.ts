@@ -120,8 +120,8 @@ export async function renderPdfPageHiDpi(
   pageIndex: number,
   renderScale: number
 ): Promise<HTMLCanvasElement | null> {
-  // Quantize scale bucket (1.5, 2.5, 3.5, 4.5) to maximize sharpness while avoiding redundant re-renders
-  const bucket = Math.min(4.5, Math.max(1.5, Math.ceil(renderScale * 2) / 2));
+  // Quantize scale bucket (1.5..6.0) to keep zoomed PDF text razor-sharp while avoiding redundant re-renders
+  const bucket = Math.min(6.0, Math.max(1.5, Math.ceil(renderScale * 2) / 2));
   const key = `${pdfFileName}#${pageIndex}@${bucket.toFixed(1)}`;
   const cached = pageBitmapCache.get(key);
   if (cached) return cached;
