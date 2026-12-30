@@ -998,20 +998,22 @@ object ShapeRecognizer {
 
     /**
      * Detects a rapid back-and-forth scribble ("スクラッチ消し") gesture over existing handwriting.
-     * Requires at least 3 sharp direction reversals (>125°) within a compact area so normal
-     * Japanese/English writing never false-triggers.
+     * Evaluates in screen-visual coordinates (points * visualScale) so recognition feels consistent
+     * whether zoomed out (e.g. 50%) or zoomed in (e.g. 400%-600%).
      */
-    fun isScratchOutGesture(points: List<StrokePoint>): Boolean {
+    fun isScratchOutGesture(points: List<StrokePoint>, visualScale: Float = 1f): Boolean {
         if (points.size < 14) return false
+        val s = visualScale.coerceAtLeast(0.25f)
 
-        // Subsample points with minimum spacing of 3.5pt to ignore finger/stylus micro-jitter
-        val verts = mutableListOf<StrokePoint>()
-        verts.add(points.first())
+        // Subsample points with minimum spacing of 4.5 screen pt/dp to ignore finger/stylus micro-jitter
+        val verts = mutableListOf<Pair<Float, Float>>()
+        verts.add(points.first().x * s to points.first().y * s)
         for (i in 1 until points.size) {
             val prev = verts.last()
-            val cur = points[i]
-            if (hypot(cur.x - prev.x, cur.y - prev.y) >= 3.5f) {
-                verts.add(cur)
+            val cx = points[i].x * s
+            val cy = points[i].y * s
+            if (hypot(cx - prev.first, cy - prev.second) >= 4.5f) {
+                verts.add(cx to cy)
             }
         }
         if (verts.size < 6) return false
@@ -1024,17 +1026,17 @@ object ShapeRecognizer {
 
         for (i in verts.indices) {
             val p = verts[i]
-            if (p.x < minX) minX = p.x
-            if (p.y < minY) minY = p.y
-            if (p.x > maxX) maxX = p.x
-            if (p.y > maxY) maxY = p.y
+            if (p.first < minX) minX = p.first
+            if (p.second < minY) minY = p.second
+            if (p.first > maxX) maxX = p.first
+            if (p.second > maxY) maxY = p.second
             if (i > 0) {
-                totalLen += hypot(p.x - verts[i - 1].x, p.y - verts[i - 1].y)
+                totalLen += hypot(p.first - verts[i - 1].first, p.second - verts[i - 1].second)
             }
         }
 
         val diag = hypot(maxX - minX, maxY - minY)
-        if (diag < 10f || diag > 260f || totalLen < 42f) return false
+        if (diag < 14f || diag > 240f || totalLen < 48f) return false
         val density = totalLen / diag
         if (density < 2.4f) return false
 
@@ -1044,10 +1046,10 @@ object ShapeRecognizer {
         var prevUy = 0f
         var hasPrevDir = false
         for (i in 1 until verts.size) {
-            val dx = verts[i].x - verts[i - 1].x
-            val dy = verts[i].y - verts[i - 1].y
+            val dx = verts[i].first - verts[i - 1].first
+            val dy = verts[i].second - verts[i - 1].second
             val segLen = hypot(dx, dy)
-            if (segLen < 3.0f) continue
+            if (segLen < 3.5f) continue
             val ux = dx / segLen
             val uy = dy / segLen
             if (hasPrevDir) {

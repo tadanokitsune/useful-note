@@ -936,6 +936,27 @@ enum PageScrollDirection: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum GestureAction: String, Codable, CaseIterable, Identifiable {
+    case NONE
+    case UNDO
+    case REDO
+    case FIT_ZOOM
+    case TOGGLE_ERASER
+    case TOGGLE_LASSO
+
+    var id: String { rawValue }
+    var labelJa: String {
+        switch self {
+        case .NONE: return "なし (無効)"
+        case .UNDO: return "1つ戻る (Undo)"
+        case .REDO: return "1つ進む (Redo)"
+        case .FIT_ZOOM: return "表示をリセット"
+        case .TOGGLE_ERASER: return "消しゴムに切り替え"
+        case .TOGGLE_LASSO: return "投げ縄に切り替え"
+        }
+    }
+}
+
 struct AppPreferences: Codable, Equatable {
     var appLanguage: AppLanguage = .SYSTEM
     var inputMode: InputMode = .AUTO
@@ -951,6 +972,10 @@ struct AppPreferences: Codable, Equatable {
     var homeItemSize: HomeItemSize = .MEDIUM
     var writingGuideStyle: WritingGuideStyle = .NONE
     var stylusDoubleTapAction: StylusButtonAction = .TOGGLE_ERASER
+    var twoFingerTapAction: GestureAction = .UNDO
+    var threeFingerTapAction: GestureAction = .REDO
+    var threeFingerSwipeLeftAction: GestureAction = .UNDO
+    var threeFingerSwipeRightAction: GestureAction = .REDO
     var darkMode: Bool = false
     var bottomToolbarMode: Bool = false
     var pageScrollDirection: PageScrollDirection = .VERTICAL
@@ -989,6 +1014,10 @@ struct AppPreferences: Codable, Equatable {
         homeItemSize = try c.decodeIfPresent(HomeItemSize.self, forKey: .homeItemSize) ?? .MEDIUM
         writingGuideStyle = try c.decodeIfPresent(WritingGuideStyle.self, forKey: .writingGuideStyle) ?? .NONE
         stylusDoubleTapAction = try c.decodeIfPresent(StylusButtonAction.self, forKey: .stylusDoubleTapAction) ?? .TOGGLE_ERASER
+        twoFingerTapAction = try c.decodeIfPresent(GestureAction.self, forKey: .twoFingerTapAction) ?? .UNDO
+        threeFingerTapAction = try c.decodeIfPresent(GestureAction.self, forKey: .threeFingerTapAction) ?? .REDO
+        threeFingerSwipeLeftAction = try c.decodeIfPresent(GestureAction.self, forKey: .threeFingerSwipeLeftAction) ?? .UNDO
+        threeFingerSwipeRightAction = try c.decodeIfPresent(GestureAction.self, forKey: .threeFingerSwipeRightAction) ?? .REDO
         darkMode = try c.decodeIfPresent(Bool.self, forKey: .darkMode) ?? false
         bottomToolbarMode = try c.decodeIfPresent(Bool.self, forKey: .bottomToolbarMode) ?? false
         pageScrollDirection = try c.decodeIfPresent(PageScrollDirection.self, forKey: .pageScrollDirection) ?? .VERTICAL

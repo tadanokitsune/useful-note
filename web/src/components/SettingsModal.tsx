@@ -4,6 +4,7 @@ import type {
   AppPreferences,
   EraserMode,
   FingerRole,
+  GestureAction,
   HighlighterSettings,
   InputMode,
   PenSettings,
@@ -408,6 +409,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={(e) => onUpdatePreferences({ scratchToEraseEnabled: e.target.checked })}
                 />
               </label>
+
+              <div className="form-row">
+                <label>ジェスチャー設定</label>
+                {(
+                  [
+                    ['2本指タップ', 'twoFingerTapAction', preferences.twoFingerTapAction ?? 'UNDO'],
+                    ['3本指タップ', 'threeFingerTapAction', preferences.threeFingerTapAction ?? 'REDO'],
+                    ['3本指左スワイプ', 'threeFingerSwipeLeftAction', preferences.threeFingerSwipeLeftAction ?? 'UNDO'],
+                    ['3本指右スワイプ', 'threeFingerSwipeRightAction', preferences.threeFingerSwipeRightAction ?? 'REDO'],
+                  ] as const
+                ).map(([label, key, val]) => (
+                  <div
+                    key={key}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 6 }}
+                  >
+                    <span style={{ fontSize: 13 }}>{label}</span>
+                    <select
+                      className="select-input"
+                      value={val}
+                      onChange={(e) => onUpdatePreferences({ [key]: e.target.value as GestureAction })}
+                    >
+                      <option value="NONE">なし (無効)</option>
+                      <option value="UNDO">1つ戻る (Undo)</option>
+                      <option value="REDO">1つ進む (Redo)</option>
+                      <option value="FIT_ZOOM">表示をリセット</option>
+                      <option value="TOGGLE_ERASER">消しゴムに切り替え</option>
+                      <option value="TOGGLE_LASSO">投げ縄に切り替え</option>
+                    </select>
+                  </div>
+                ))}
+              </div>
 
               <label className="switch-row">
                 <span>

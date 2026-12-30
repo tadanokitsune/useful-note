@@ -3416,8 +3416,38 @@ export default function App() {
                   onViewportTransformChanged={setCanvasTransform}
                   hiddenTextBoxId={editingText?.existing?.id ?? null}
                   onSelectionViewRectChanged={setLassoViewRect}
-                  onTwoFingerUndo={handleUndo}
-                  onThreeFingerRedo={handleRedo}
+                  onTwoFingerUndo={() => {
+                    const act = preferences.twoFingerTapAction ?? 'UNDO';
+                    if (act === 'UNDO') handleUndo();
+                    else if (act === 'REDO') handleRedo();
+                    else if (act === 'FIT_ZOOM') { setFitTrigger((n) => n + 1); showBanner('表示をリセットしました'); }
+                    else if (act === 'TOGGLE_ERASER') setActiveTool((t) => (t === 'ERASER' ? 'PEN' : 'ERASER'));
+                    else if (act === 'TOGGLE_LASSO') setActiveTool((t) => (t === 'LASSO' ? 'PEN' : 'LASSO'));
+                  }}
+                  onThreeFingerRedo={() => {
+                    const act = preferences.threeFingerTapAction ?? 'REDO';
+                    if (act === 'UNDO') handleUndo();
+                    else if (act === 'REDO') handleRedo();
+                    else if (act === 'FIT_ZOOM') { setFitTrigger((n) => n + 1); showBanner('表示をリセットしました'); }
+                    else if (act === 'TOGGLE_ERASER') setActiveTool((t) => (t === 'ERASER' ? 'PEN' : 'ERASER'));
+                    else if (act === 'TOGGLE_LASSO') setActiveTool((t) => (t === 'LASSO' ? 'PEN' : 'LASSO'));
+                  }}
+                  onThreeFingerSwipeLeft={() => {
+                    const act = preferences.threeFingerSwipeLeftAction ?? 'UNDO';
+                    if (act === 'UNDO') handleUndo();
+                    else if (act === 'REDO') handleRedo();
+                    else if (act === 'FIT_ZOOM') { setFitTrigger((n) => n + 1); showBanner('表示をリセットしました'); }
+                    else if (act === 'TOGGLE_ERASER') setActiveTool((t) => (t === 'ERASER' ? 'PEN' : 'ERASER'));
+                    else if (act === 'TOGGLE_LASSO') setActiveTool((t) => (t === 'LASSO' ? 'PEN' : 'LASSO'));
+                  }}
+                  onThreeFingerSwipeRight={() => {
+                    const act = preferences.threeFingerSwipeRightAction ?? 'REDO';
+                    if (act === 'UNDO') handleUndo();
+                    else if (act === 'REDO') handleRedo();
+                    else if (act === 'FIT_ZOOM') { setFitTrigger((n) => n + 1); showBanner('表示をリセットしました'); }
+                    else if (act === 'TOGGLE_ERASER') setActiveTool((t) => (t === 'ERASER' ? 'PEN' : 'ERASER'));
+                    else if (act === 'TOGGLE_LASSO') setActiveTool((t) => (t === 'LASSO' ? 'PEN' : 'LASSO'));
+                  }}
                 />
 
                 {/* Mask Tape Quick Bar (Reveal All / Hide All / Delete All) */}

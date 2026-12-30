@@ -37,6 +37,9 @@ import kotlin.math.min
 
 interface NoteCanvasCallbacks {
     fun onStrokeCompleted(stroke: Stroke)
+    fun onStrokeCompletedWithScale(stroke: Stroke, visualScale: Float) {
+        onStrokeCompleted(stroke)
+    }
     fun onStrokeUpdated(stroke: Stroke) {}
     fun onEraseAt(pageX: Float, pageY: Float, radiusPt: Float, mode: EraserMode)
     fun onEraseGestureFinished()
@@ -64,6 +67,8 @@ interface NoteCanvasCallbacks {
     fun onMaskTapeToggle(tapeId: String)
     fun onTwoFingerTapUndo()
     fun onThreeFingerTapRedo()
+    fun onThreeFingerSwipeLeft() {}
+    fun onThreeFingerSwipeRight() {}
 }
 
 /**
@@ -540,11 +545,14 @@ class NoteCanvasView(context: Context) : View(context) {
     private var zoomDragLastX = 0f
     private var zoomDragLastY = 0f
 
-    // Two/three-finger pan/zoom & tap-undo/redo state
+    // Two/three-finger pan/zoom & tap/swipe gesture state
     private var isTwoFingerGesture = false
     private var multiTouchStartMs = 0L
     private var multiTouchMaxPointers = 0
     private var multiTouchMovedDist = 0f
+    private var didPinchInMultiTouch = false
+    private var multiTouchStartFocusX = 0f
+    private var multiTouchStartFocusY = 0f
     private var lastPanFocusX = 0f
     private var lastPanFocusY = 0f
     private var stylusSeenRecently = false
@@ -554,8 +562,9 @@ class NoteCanvasView(context: Context) : View(context) {
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val factor = detector.scaleFactor
-                if (kotlin.math.abs(factor - 1f) > 0.02f) {
-                    multiTouchMovedDist += 30f
+                if (kotlin.math.abs(factor - 1f) > 0.015f) {
+                    didPinchInMultiTouch = true
+                    multiTouchMovedDist += 40f
                 }
                 val newScale = (zoomScale * factor).coerceIn(minZoomScale(), maxZoomScale())
                 val ratio = newScale / zoomScale
@@ -564,6 +573,7 @@ class NoteCanvasView(context: Context) : View(context) {
                 panX = fx - (fx - panX) * ratio
                 panY = fy - (fy - panY) * ratio
                 zoomScale = newScale
+                clampPan()
                 notifyZoomPercent()
                 invalidate()
                 return true
@@ -702,6 +712,46 @@ class NoteCanvasView(context: Context) : View(context) {
     private var lastPanTimeNs = 0L
     private var isMomentumActive = false
 
+    /**
+     * Preserves generous overscroll so edge-writing is comfortable,
+     * while guaranteeing the page (or continuous multi-page strip) can never completely leave the screen.
+     */
+    private fun clampPan() {
+        if (width <= 20 || height <= 20) return
+        val layouts = computeContinuousPageLayouts()
+        var minPageX = 0f
+        var minPageY = 0f
+        var maxPageX = page.widthPt
+        var maxPageY = page.heightPt
+        if (layouts.isNotEmpty()) {
+            minPageX = layouts.minOf { it.dx }
+            minPageY = layouts.minOf { it.dy }
+            maxPageX = layouts.maxOf { it.dx + it.pageData.widthPt }
+            maxPageY = layouts.maxOf { it.dy + it.pageData.heightPt }
+        }
+        val density = resources.displayMetrics.density
+        val contentW = (maxPageX - minPageX) * zoomScale
+        val contentH = (maxPageY - minPageY) * zoomScale
+        val minVisibleX = min(120f * density, min(contentW, width.toFloat()) * 0.25f)
+        val minVisibleY = min(120f * density, min(contentH, height.toFloat()) * 0.25f)
+
+        val minPanX = minVisibleX - maxPageX * zoomScale
+        val maxPanX = width - minVisibleX - minPageX * zoomScale
+        val minPanY = minVisibleY - maxPageY * zoomScale
+        val maxPanY = height - minVisibleY - minPageY * zoomScale
+
+        val clampedX = panX.coerceIn(minPanX, maxPanX)
+        val clampedY = panY.coerceIn(minPanY, maxPanY)
+        if (clampedX != panX) {
+            panX = clampedX
+            momentumVx = 0f
+        }
+        if (clampedY != panY) {
+            panY = clampedY
+            momentumVy = 0f
+        }
+    }
+
     private val momentumRunnable = object : Runnable {
         override fun run() {
             if (!isMomentumActive) return
@@ -712,6 +762,7 @@ class NoteCanvasView(context: Context) : View(context) {
                 panX += momentumVx * dt
             }
             panY += momentumVy * dt
+            clampPan()
             val decay = Math.pow(0.92, (dt * 60f).toDouble()).toFloat()
             momentumVx *= decay
             momentumVy *= decay
@@ -1581,24 +1632,27 @@ class NoteCanvasView(context: Context) : View(context) {
                 return true
             }
 
-            // Handle 2+ finger zoom/pan & 2-finger tap Undo / 3-finger tap Redo
+            // Handle 2+ finger zoom/pan, 2/3-finger tap & 3-finger swipe
             if (event.pointerCount >= 2) {
                 if (isDrawing || isErasing || isDraggingLassoPolygon || isDraggingLassoRect || isDraggingTape || isPdfTextSelecting) {
                     cancelActiveToolStroke()
                 }
+                val fx = (event.getX(0) + event.getX(1)) * 0.5f
+                val fy = (event.getY(0) + event.getY(1)) * 0.5f
                 if (!isTwoFingerGesture) {
                     isTwoFingerGesture = true
                     multiTouchStartMs = event.eventTime
                     multiTouchMaxPointers = event.pointerCount
                     multiTouchMovedDist = 0f
+                    didPinchInMultiTouch = false
+                    multiTouchStartFocusX = fx
+                    multiTouchStartFocusY = fy
                 } else {
                     multiTouchMaxPointers = max(multiTouchMaxPointers, event.pointerCount)
                 }
                 if (!isZoomLocked) {
                     scaleDetector.onTouchEvent(event)
                 }
-                val fx = (event.getX(0) + event.getX(1)) * 0.5f
-                val fy = (event.getY(0) + event.getY(1)) * 0.5f
                 when (event.actionMasked) {
                     MotionEvent.ACTION_POINTER_DOWN -> {
                         stopMomentumScroll()
@@ -1621,6 +1675,7 @@ class NoteCanvasView(context: Context) : View(context) {
                             panX += dx
                         }
                         panY += dy
+                        clampPan()
                         lastPanFocusX = fx
                         lastPanFocusY = fy
                         checkContinuousScrollPageSwitch()
@@ -1633,7 +1688,28 @@ class NoteCanvasView(context: Context) : View(context) {
             if (isTwoFingerGesture) {
                 if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
                     val duration = event.eventTime - multiTouchStartMs
-                    if (event.actionMasked == MotionEvent.ACTION_UP && duration <= 280L && multiTouchMovedDist < 28f) {
+                    val density = resources.displayMetrics.density
+                    val swipeDx = lastPanFocusX - multiTouchStartFocusX
+                    val swipeDy = lastPanFocusY - multiTouchStartFocusY
+                    val isThreeFingerHorizontalSwipe = event.actionMasked == MotionEvent.ACTION_UP &&
+                        multiTouchMaxPointers >= 3 &&
+                        !didPinchInMultiTouch &&
+                        duration <= 500L &&
+                        kotlin.math.abs(swipeDx) >= 48f * density &&
+                        kotlin.math.abs(swipeDx) > kotlin.math.abs(swipeDy) * 1.4f
+
+                    if (isThreeFingerHorizontalSwipe) {
+                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        if (swipeDx < 0f) {
+                            callbacks?.onThreeFingerSwipeLeft()
+                        } else {
+                            callbacks?.onThreeFingerSwipeRight()
+                        }
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP &&
+                        !didPinchInMultiTouch &&
+                        duration <= 240L &&
+                        multiTouchMovedDist < 18f * density
+                    ) {
                         if (multiTouchMaxPointers == 2) {
                             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             callbacks?.onTwoFingerTapUndo()
@@ -1641,7 +1717,7 @@ class NoteCanvasView(context: Context) : View(context) {
                             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             callbacks?.onThreeFingerTapRedo()
                         }
-                    } else if (event.actionMasked == MotionEvent.ACTION_UP && multiTouchMovedDist >= 28f) {
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP && multiTouchMovedDist >= 24f) {
                         startMomentumScroll(panVelX, panVelY)
                     }
                     panVelX = 0f
@@ -1649,6 +1725,7 @@ class NoteCanvasView(context: Context) : View(context) {
                     isTwoFingerGesture = false
                     multiTouchMaxPointers = 0
                     multiTouchMovedDist = 0f
+                    didPinchInMultiTouch = false
                 }
                 return true
             }
@@ -2468,6 +2545,7 @@ class NoteCanvasView(context: Context) : View(context) {
                         panX += dx
                     }
                     panY += dy
+                    clampPan()
                     lastPanFocusX = event.x
                     lastPanFocusY = event.y
                     checkContinuousScrollPageSwitch()
@@ -2744,7 +2822,8 @@ class NoteCanvasView(context: Context) : View(context) {
         stabilizer = null
         snappedShape = null
         if (finalStroke.points.isNotEmpty()) {
-            callbacks?.onStrokeCompleted(finalStroke)
+            val visualScale = (zoomScale / resources.displayMetrics.density).coerceAtLeast(0.25f)
+            callbacks?.onStrokeCompletedWithScale(finalStroke, visualScale)
             if (snapped != null) {
                 val verts = ShapeRecognizer.extractControlVertices(snapped.kind, finalStroke.points)
                 if (verts.isNotEmpty()) {

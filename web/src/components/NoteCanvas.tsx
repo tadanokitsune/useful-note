@@ -197,6 +197,8 @@ interface NoteCanvasProps {
   onSelectionViewRectChanged?: (rect: { left: number; top: number; right: number; bottom: number } | null) => void;
   onTwoFingerUndo?: () => void;
   onThreeFingerRedo?: () => void;
+  onThreeFingerSwipeLeft?: () => void;
+  onThreeFingerSwipeRight?: () => void;
 }
 
 export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
@@ -239,6 +241,9 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     multiTouchStartMs: 0,
     multiTouchMaxCount: 0,
     multiTouchMoved: 0,
+    didPinchInMultiTouch: false,
+    multiTouchStartMidX: 0,
+    multiTouchStartMidY: 0,
     isSinglePanning: false,
     panStartX: 0,
     panStartY: 0,
@@ -485,6 +490,51 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     st.momentumVy = 0;
   }, []);
 
+  /**
+   * Preserves generous overscroll so edge-writing stays comfortable,
+   * while guaranteeing the page (or continuous multi-page strip) can never completely leave the screen.
+   */
+  const clampPan = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 20 || rect.height <= 20) return;
+    const p = propsRef.current;
+    const v = viewRef.current;
+    const st = stateRef.current;
+    const layouts = computeContinuousPageLayouts();
+    let minPageX = 0;
+    let minPageY = 0;
+    let maxPageX = p.page.widthPt;
+    let maxPageY = p.page.heightPt;
+    if (layouts.length > 0) {
+      minPageX = Math.min(...layouts.map((l) => l.dx));
+      minPageY = Math.min(...layouts.map((l) => l.dy));
+      maxPageX = Math.max(...layouts.map((l) => l.dx + l.pageData.widthPt));
+      maxPageY = Math.max(...layouts.map((l) => l.dy + l.pageData.heightPt));
+    }
+    const contentW = (maxPageX - minPageX) * v.scale;
+    const contentH = (maxPageY - minPageY) * v.scale;
+    const minVisibleX = Math.min(120, Math.min(contentW, rect.width) * 0.25);
+    const minVisibleY = Math.min(120, Math.min(contentH, rect.height) * 0.25);
+
+    const minPanX = minVisibleX - maxPageX * v.scale;
+    const maxPanX = rect.width - minVisibleX - minPageX * v.scale;
+    const minPanY = minVisibleY - maxPageY * v.scale;
+    const maxPanY = rect.height - minVisibleY - minPageY * v.scale;
+
+    const clampedX = Math.max(minPanX, Math.min(maxPanX, v.panX));
+    const clampedY = Math.max(minPanY, Math.min(maxPanY, v.panY));
+    if (clampedX !== v.panX) {
+      v.panX = clampedX;
+      st.momentumVx = 0;
+    }
+    if (clampedY !== v.panY) {
+      v.panY = clampedY;
+      st.momentumVy = 0;
+    }
+  }, [computeContinuousPageLayouts]);
+
   const startMomentumScroll = useCallback(
     (vx: number, vy: number, redrawFn: () => void) => {
       const speed = Math.hypot(vx, vy);
@@ -506,6 +556,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         const p = propsRef.current;
         if (!p.zoomLockEnabled) v.panX += st.momentumVx * dt;
         v.panY += st.momentumVy * dt;
+        clampPan();
         const decay = Math.pow(0.92, dt * 60);
         st.momentumVx *= decay;
         st.momentumVy *= decay;
@@ -519,7 +570,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       };
       st.momentumRafId = requestAnimationFrame(tick);
     },
-    [checkContinuousScrollPageSwitch, stopMomentumScroll]
+    [checkContinuousScrollPageSwitch, clampPan, stopMomentumScroll]
   );
 
   const redraw = useCallback((useStaticCache = false) => {
@@ -1071,14 +1122,23 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           cancelActiveStroke();
           st.isSinglePanning = false;
           const pts = Array.from(st.activePointers.values());
-          st.isMultiTouch = true;
-          st.multiTouchStartMs = performance.now();
-          st.multiTouchMaxCount = Math.max(st.multiTouchMaxCount, st.activePointers.size);
-          st.multiTouchMoved = 0;
+          const midX = (pts[0].x + pts[1].x) * 0.5;
+          const midY = (pts[0].y + pts[1].y) * 0.5;
+          if (!st.isMultiTouch) {
+            st.isMultiTouch = true;
+            st.multiTouchStartMs = performance.now();
+            st.multiTouchMaxCount = st.activePointers.size;
+            st.multiTouchMoved = 0;
+            st.didPinchInMultiTouch = false;
+            st.multiTouchStartMidX = midX;
+            st.multiTouchStartMidY = midY;
+          } else {
+            st.multiTouchMaxCount = Math.max(st.multiTouchMaxCount, st.activePointers.size);
+          }
           st.pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
           st.pinchStartScale = v.scale;
-          st.pinchLastMidX = (pts[0].x + pts[1].x) * 0.5;
-          st.pinchLastMidY = (pts[0].y + pts[1].y) * 0.5;
+          st.pinchLastMidX = midX;
+          st.pinchLastMidY = midY;
           return;
         }
       }
@@ -1496,8 +1556,12 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         st.multiTouchMoved += Math.hypot(dx, dy);
 
         if (!p.zoomLockEnabled && st.pinchStartDist > 10) {
+          const pinchRatio = dist / st.pinchStartDist;
+          if (Math.abs(pinchRatio - 1) > 0.03) {
+            st.didPinchInMultiTouch = true;
+          }
           const maxScale = Math.max(v.fitScale * 6.0, 12.0);
-          const newScale = Math.max(0.35, Math.min(maxScale, st.pinchStartScale * (dist / st.pinchStartDist)));
+          const newScale = Math.max(0.35, Math.min(maxScale, st.pinchStartScale * pinchRatio));
           const ratio = newScale / v.scale;
           v.panX = midX - (midX - v.panX) * ratio + dx;
           v.panY = midY - (midY - v.panY) * ratio + dy;
@@ -1506,6 +1570,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         } else {
           v.panY += dy;
         }
+        clampPan();
         st.pinchLastMidX = midX;
         st.pinchLastMidY = midY;
         checkContinuousScrollPageSwitch();
@@ -1528,6 +1593,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           st.lastPanTs = nowTs;
           if (!p.zoomLockEnabled) v.panX += dx;
           v.panY += dy;
+          clampPan();
           st.panLastX = cssX;
           st.panLastY = cssY;
           checkContinuousScrollPageSwitch();
@@ -1780,10 +1846,22 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       if (st.isMultiTouch) {
         if (st.activePointers.size === 0) {
           const dur = performance.now() - st.multiTouchStartMs;
-          if (dur <= 280 && st.multiTouchMoved < 28) {
+          const swipeDx = st.pinchLastMidX - st.multiTouchStartMidX;
+          const swipeDy = st.pinchLastMidY - st.multiTouchStartMidY;
+          const isThreeFingerHorizontalSwipe =
+            st.multiTouchMaxCount >= 3 &&
+            !st.didPinchInMultiTouch &&
+            dur <= 500 &&
+            Math.abs(swipeDx) >= 52 &&
+            Math.abs(swipeDx) > Math.abs(swipeDy) * 1.4;
+
+          if (isThreeFingerHorizontalSwipe) {
+            if (swipeDx < 0) p.onThreeFingerSwipeLeft?.();
+            else p.onThreeFingerSwipeRight?.();
+          } else if (!st.didPinchInMultiTouch && dur <= 240 && st.multiTouchMoved < 18) {
             if (st.multiTouchMaxCount === 2) p.onTwoFingerUndo?.();
             else if (st.multiTouchMaxCount >= 3) p.onThreeFingerRedo?.();
-          } else if (st.multiTouchMoved >= 28) {
+          } else if (st.multiTouchMoved >= 24) {
             startMomentumScroll(st.panVelX, st.panVelY, () => redraw());
           }
           st.panVelX = 0;
@@ -1791,6 +1869,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           st.isMultiTouch = false;
           st.multiTouchMaxCount = 0;
           st.multiTouchMoved = 0;
+          st.didPinchInMultiTouch = false;
         }
         return;
       }
@@ -1940,7 +2019,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           p.scratchToEraseEnabled !== false &&
           !finalStroke.isShapeSnapped &&
           finalStroke.penType !== 'HIGHLIGHTER' &&
-          SharedEngine.isScratchOut(finalStroke.points)
+          SharedEngine.isScratchOut(finalStroke.points, viewRef.current.scale)
         ) {
           let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
           for (const pt of finalStroke.points) {
@@ -2062,11 +2141,13 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         v.panX = cssX - (cssX - v.panX) * ratio;
         v.panY = cssY - (cssY - v.panY) * ratio;
         v.scale = newScale;
+        clampPan();
         p.onZoomPercentChanged?.(Math.round((v.scale / v.fitScale) * 100));
         ensurePdfRendered();
       } else {
         if (!p.zoomLockEnabled) v.panX -= e.deltaX;
         v.panY -= e.deltaY;
+        clampPan();
         checkContinuousScrollPageSwitch();
       }
       redraw();
@@ -2103,6 +2184,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       v.panX = cssX - (cssX - v.panX) * ratio;
       v.panY = cssY - (cssY - v.panY) * ratio;
       v.scale = newScale;
+      clampPan();
       p.onZoomPercentChanged?.(Math.round((v.scale / v.fitScale) * 100));
       ensurePdfRendered();
       redraw();

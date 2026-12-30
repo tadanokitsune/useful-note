@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,6 +45,8 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -61,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -107,6 +111,10 @@ fun GlobalSettingsDialog(
     onToggleHoldToSnap: (Boolean) -> Unit,
     onChangeHoldToSnapDelay: (Long) -> Unit,
     onToggleScratchToErase: (Boolean) -> Unit = {},
+    onSelectTwoFingerTapAction: (com.usefulnote.app.model.GestureAction) -> Unit = {},
+    onSelectThreeFingerTapAction: (com.usefulnote.app.model.GestureAction) -> Unit = {},
+    onSelectThreeFingerSwipeLeftAction: (com.usefulnote.app.model.GestureAction) -> Unit = {},
+    onSelectThreeFingerSwipeRightAction: (com.usefulnote.app.model.GestureAction) -> Unit = {},
     onSelectHomeItemSize: (com.usefulnote.app.model.HomeItemSize) -> Unit = {},
     onUpdateDefaultPaper: (PaperSize, PaperTemplate, PaperBackgroundColor) -> Unit,
     onMoveToolInOrder: (Int, Int) -> Unit,
@@ -182,6 +190,10 @@ fun GlobalSettingsDialog(
                             onToggleHoldToSnap = onToggleHoldToSnap,
                             onChangeHoldToSnapDelay = onChangeHoldToSnapDelay,
                             onToggleScratchToErase = onToggleScratchToErase,
+                            onSelectTwoFingerTapAction = onSelectTwoFingerTapAction,
+                            onSelectThreeFingerTapAction = onSelectThreeFingerTapAction,
+                            onSelectThreeFingerSwipeLeftAction = onSelectThreeFingerSwipeLeftAction,
+                            onSelectThreeFingerSwipeRightAction = onSelectThreeFingerSwipeRightAction,
                             onSelectHomeItemSize = onSelectHomeItemSize,
                             onUpdateDefaultPaper = onUpdateDefaultPaper
                         )
@@ -238,6 +250,10 @@ private fun GeneralSettingsTab(
     onToggleHoldToSnap: (Boolean) -> Unit,
     onChangeHoldToSnapDelay: (Long) -> Unit,
     onToggleScratchToErase: (Boolean) -> Unit = {},
+    onSelectTwoFingerTapAction: (com.usefulnote.app.model.GestureAction) -> Unit = {},
+    onSelectThreeFingerTapAction: (com.usefulnote.app.model.GestureAction) -> Unit = {},
+    onSelectThreeFingerSwipeLeftAction: (com.usefulnote.app.model.GestureAction) -> Unit = {},
+    onSelectThreeFingerSwipeRightAction: (com.usefulnote.app.model.GestureAction) -> Unit = {},
     onSelectHomeItemSize: (com.usefulnote.app.model.HomeItemSize) -> Unit = {},
     onUpdateDefaultPaper: (PaperSize, PaperTemplate, PaperBackgroundColor) -> Unit
 ) {
@@ -373,6 +389,15 @@ private fun GeneralSettingsTab(
         checked = preferences.scratchToEraseEnabled,
         onCheckedChange = onToggleScratchToErase
     )
+
+    HorizontalDivider()
+
+    // Gesture Settings
+    Text("ジェスチャー設定", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    GestureActionPickerRow("2本指タップ", preferences.twoFingerTapAction, onSelectTwoFingerTapAction)
+    GestureActionPickerRow("3本指タップ", preferences.threeFingerTapAction, onSelectThreeFingerTapAction)
+    GestureActionPickerRow("3本指左スワイプ", preferences.threeFingerSwipeLeftAction, onSelectThreeFingerSwipeLeftAction)
+    GestureActionPickerRow("3本指右スワイプ", preferences.threeFingerSwipeRightAction, onSelectThreeFingerSwipeRightAction)
 
     HorizontalDivider()
 
@@ -896,6 +921,44 @@ private fun SettingSwitchRow(
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun GestureActionPickerRow(
+    label: String,
+    selected: com.usefulnote.app.model.GestureAction,
+    onSelect: (com.usefulnote.app.model.GestureAction) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = true }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Box {
+            OutlinedButton(
+                onClick = { expanded = true },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(selected.labelJa, style = MaterialTheme.typography.labelMedium)
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                com.usefulnote.app.model.GestureAction.entries.forEach { act ->
+                    DropdownMenuItem(
+                        text = { Text(act.labelJa) },
+                        onClick = {
+                            expanded = false
+                            onSelect(act)
+                        }
+                    )
+                }
+            }
+        }
     }
 }
 

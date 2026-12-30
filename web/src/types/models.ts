@@ -236,6 +236,14 @@ export type AppLanguage =
   | 'FR'
   | 'DE';
 
+export type GestureAction =
+  | 'NONE'
+  | 'UNDO'
+  | 'REDO'
+  | 'FIT_ZOOM'
+  | 'TOGGLE_ERASER'
+  | 'TOGGLE_LASSO';
+
 export interface AppPreferences {
   appLanguage?: AppLanguage;
   inputMode: InputMode;
@@ -249,6 +257,10 @@ export interface AppPreferences {
   autoFillClosedShapes: boolean;
   lassoRequireFullEnclosure?: boolean;
   homeItemSize?: HomeItemSize;
+  twoFingerTapAction?: GestureAction;
+  threeFingerTapAction?: GestureAction;
+  threeFingerSwipeLeftAction?: GestureAction;
+  threeFingerSwipeRightAction?: GestureAction;
   darkMode: boolean;
   bottomToolbarMode: boolean;
   pageScrollDirection?: 'VERTICAL' | 'HORIZONTAL' | 'SINGLE';

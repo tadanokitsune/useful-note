@@ -235,53 +235,12 @@ fun generateLinePointsJson(x0: Float, y0: Float, x1: Float, y1: Float, baseWidth
 }
 
 /**
- * Scratch-out gesture detection (identical heuristic to Android app).
+ * Scratch-out gesture detection (identical zoom-aware heuristic to Android/iOS).
  */
 @JsExport
-fun isScratchOutGestureJson(pointsJson: String): Boolean {
+fun isScratchOutGestureJson(pointsJson: String, visualScale: Float = 1f): Boolean {
     val pts = runCatching { bridgeJson.decodeFromString<List<StrokePoint>>(pointsJson) }.getOrNull() ?: return false
-    if (pts.size < 16) return false
-    var minX = Float.MAX_VALUE
-    var minY = Float.MAX_VALUE
-    var maxX = -Float.MAX_VALUE
-    var maxY = -Float.MAX_VALUE
-    var totalLen = 0f
-    for (i in pts.indices) {
-        val p = pts[i]
-        if (p.x < minX) minX = p.x
-        if (p.y < minY) minY = p.y
-        if (p.x > maxX) maxX = p.x
-        if (p.y > maxY) maxY = p.y
-        if (i > 0) totalLen += hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y)
-    }
-    val w = maxX - minX
-    val h = maxY - minY
-    val diag = hypot(w, h)
-    if (diag < 18f || totalLen < diag * 3.1f) return false
-
-    var reversals = 0
-    var lastDirX = 0f
-    var lastDirY = 0f
-    var anchorX = pts.first().x
-    var anchorY = pts.first().y
-    for (i in 1 until pts.size) {
-        val dx = pts[i].x - anchorX
-        val dy = pts[i].y - anchorY
-        val seg = hypot(dx, dy)
-        if (seg >= 7f) {
-            val nx = dx / seg
-            val ny = dy / seg
-            if (lastDirX != 0f || lastDirY != 0f) {
-                val dot = nx * lastDirX + ny * lastDirY
-                if (dot < -0.45f) reversals++
-            }
-            lastDirX = nx
-            lastDirY = ny
-            anchorX = pts[i].x
-            anchorY = pts[i].y
-        }
-    }
-    return reversals >= 3 && abs(w) + abs(h) >= 24f
+    return ShapeRecognizer.isScratchOutGesture(pts, visualScale)
 }
 
 @JsExport

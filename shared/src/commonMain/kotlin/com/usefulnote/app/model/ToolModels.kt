@@ -233,6 +233,16 @@ enum class PageScrollDirection(val labelJa: String) {
 }
 
 @Serializable
+enum class GestureAction(val labelJa: String) {
+    NONE("なし (無効)"),
+    UNDO("1つ戻る (Undo)"),
+    REDO("1つ進む (Redo)"),
+    FIT_ZOOM("表示をリセット"),
+    TOGGLE_ERASER("消しゴムに切り替え"),
+    TOGGLE_LASSO("投げ縄に切り替え")
+}
+
+@Serializable
 data class AppPreferences(
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val inputMode: InputMode = InputMode.AUTO,
@@ -248,6 +258,10 @@ data class AppPreferences(
     val homeItemSize: HomeItemSize = HomeItemSize.MEDIUM,
     val stylusSideButtonAction: StylusButtonAction = StylusButtonAction.TOGGLE_ERASER,
     val stylusDoubleTapAction: StylusButtonAction = StylusButtonAction.PREVIOUS_TOOL,
+    val twoFingerTapAction: GestureAction = GestureAction.UNDO,
+    val threeFingerTapAction: GestureAction = GestureAction.REDO,
+    val threeFingerSwipeLeftAction: GestureAction = GestureAction.UNDO,
+    val threeFingerSwipeRightAction: GestureAction = GestureAction.REDO,
     val darkMode: Boolean = false,
     val bottomToolbarMode: Boolean = false,
     val pageScrollDirection: PageScrollDirection = PageScrollDirection.VERTICAL,

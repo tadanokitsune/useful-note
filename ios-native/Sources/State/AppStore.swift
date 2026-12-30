@@ -1042,6 +1042,34 @@ final class AppStore: ObservableObject {
         }
     }
 
+    func performGestureAction(_ action: GestureAction) {
+        switch action {
+        case .NONE:
+            return
+        case .UNDO:
+            guard canUndo else { return }
+            undo()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            showBanner("1つ戻しました")
+        case .REDO:
+            guard canRedo else { return }
+            redo()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            showBanner("1つ進めました")
+        case .FIT_ZOOM:
+            fitResetTrigger += 1
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            showBanner("表示をリセットしました")
+        case .TOGGLE_ERASER:
+            if activeTool == .ERASER { activeTool = prevToolBeforeEraser }
+            else { prevToolBeforeEraser = activeTool; activeTool = .ERASER }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .TOGGLE_LASSO:
+            activeTool = activeTool == .LASSO ? .PEN : .LASSO
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+    }
+
     // MARK: - OCR (Apple Vision)
 
     func runOcrOnCurrentPage() {

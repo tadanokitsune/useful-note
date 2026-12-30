@@ -1098,6 +1098,42 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
         updatePreferences(prefs.copy(scratchToEraseEnabled = enabled))
     }
 
+    fun setTwoFingerTapAction(action: com.usefulnote.app.model.GestureAction) {
+        updatePreferences(_uiState.value.preferences.copy(twoFingerTapAction = action))
+    }
+
+    fun setThreeFingerTapAction(action: com.usefulnote.app.model.GestureAction) {
+        updatePreferences(_uiState.value.preferences.copy(threeFingerTapAction = action))
+    }
+
+    fun setThreeFingerSwipeLeftAction(action: com.usefulnote.app.model.GestureAction) {
+        updatePreferences(_uiState.value.preferences.copy(threeFingerSwipeLeftAction = action))
+    }
+
+    fun setThreeFingerSwipeRightAction(action: com.usefulnote.app.model.GestureAction) {
+        updatePreferences(_uiState.value.preferences.copy(threeFingerSwipeRightAction = action))
+    }
+
+    fun performGestureAction(action: com.usefulnote.app.model.GestureAction, onResetZoom: () -> Unit = {}) {
+        when (action) {
+            com.usefulnote.app.model.GestureAction.NONE -> Unit
+            com.usefulnote.app.model.GestureAction.UNDO -> undo()
+            com.usefulnote.app.model.GestureAction.REDO -> redo()
+            com.usefulnote.app.model.GestureAction.FIT_ZOOM -> {
+                onResetZoom()
+                showBanner("表示をリセットしました")
+            }
+            com.usefulnote.app.model.GestureAction.TOGGLE_ERASER -> {
+                val cur = _uiState.value.activeTool
+                setActiveTool(if (cur == ActiveTool.ERASER) ActiveTool.PEN else ActiveTool.ERASER)
+            }
+            com.usefulnote.app.model.GestureAction.TOGGLE_LASSO -> {
+                val cur = _uiState.value.activeTool
+                setActiveTool(if (cur == ActiveTool.LASSO) ActiveTool.PEN else ActiveTool.LASSO)
+            }
+        }
+    }
+
     fun setHomeItemSize(size: com.usefulnote.app.model.HomeItemSize) {
         val prefs = _uiState.value.preferences
         updatePreferences(prefs.copy(homeItemSize = size))
@@ -1139,13 +1175,13 @@ class NoteAppViewModel(application: Application) : AndroidViewModel(application)
 
     // ---- Drawing, Erasing, TextBox, MaskTape, Undo / Redo ----
 
-    fun addStroke(stroke: Stroke) {
+    fun addStroke(stroke: Stroke, visualScale: Float = 1f) {
         val curPage = _uiState.value.currentPage
         if (curPage != null &&
             _uiState.value.preferences.scratchToEraseEnabled &&
             !stroke.isShapeSnapped &&
             stroke.penType != PenType.HIGHLIGHTER &&
-            com.usefulnote.app.engine.ShapeRecognizer.isScratchOutGesture(stroke.points)
+            com.usefulnote.app.engine.ShapeRecognizer.isScratchOutGesture(stroke.points, visualScale)
         ) {
             val scribbleBounds = stroke.bounds()?.expanded(4f)
             if (scribbleBounds != null) {

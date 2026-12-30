@@ -192,6 +192,8 @@ fun EditorScreen(
     onZoomNewLine: () -> Unit,
     onZoomTargetMoved: (RectBounds) -> Unit,
     onStrokeCompleted: (Stroke) -> Unit,
+    onStrokeCompletedWithScale: (Stroke, Float) -> Unit = { s, _ -> onStrokeCompleted(s) },
+    onGestureAction: (com.usefulnote.app.model.GestureAction, () -> Unit) -> Unit = { _, _ -> },
     onEraseAt: (Float, Float, Float, EraserMode) -> Unit,
     onEraseFinished: () -> Unit,
     onLassoCompleted: (List<Pair<Float, Float>>) -> Unit,
@@ -514,6 +516,8 @@ fun EditorScreen(
     val canvasCallbacks = remember {
         object : NoteCanvasCallbacks {
             override fun onStrokeCompleted(stroke: Stroke) = onStrokeCompleted(stroke)
+            override fun onStrokeCompletedWithScale(stroke: Stroke, visualScale: Float) =
+                onStrokeCompletedWithScale(stroke, visualScale)
             override fun onStrokeUpdated(stroke: Stroke) = onStrokeUpdated(stroke)
             override fun onEraseAt(pageX: Float, pageY: Float, radiusPt: Float, mode: EraserMode) =
                 onEraseAt(pageX, pageY, radiusPt, mode)
@@ -567,8 +571,10 @@ fun EditorScreen(
             override fun onPdfTextRegionSelected(region: RectBounds) = onPdfTextRegionSelected(region)
             override fun onMaskTapeCreated(rect: RectBounds) = onMaskTapeCreated(rect)
             override fun onMaskTapeToggle(tapeId: String) = onMaskTapeToggle(tapeId)
-            override fun onTwoFingerTapUndo() = onUndo()
-            override fun onThreeFingerTapRedo() = onRedo()
+            override fun onTwoFingerTapUndo() = onGestureAction(latestState.preferences.twoFingerTapAction) { fitToScreenVersion++ }
+            override fun onThreeFingerTapRedo() = onGestureAction(latestState.preferences.threeFingerTapAction) { fitToScreenVersion++ }
+            override fun onThreeFingerSwipeLeft() = onGestureAction(latestState.preferences.threeFingerSwipeLeftAction) { fitToScreenVersion++ }
+            override fun onThreeFingerSwipeRight() = onGestureAction(latestState.preferences.threeFingerSwipeRightAction) { fitToScreenVersion++ }
         }
     }
 
@@ -1354,8 +1360,10 @@ view.shapeArrowMode = shapeArrowMode
                                     override fun onStylusSideButtonClicked(isDoubleTap: Boolean) = onStylusSideButtonClicked(isDoubleTap)
                                     override fun onMaskTapeCreated(rect: RectBounds) = Unit
                                     override fun onMaskTapeToggle(tapeId: String) = Unit
-                                    override fun onTwoFingerTapUndo() = onUndo()
-                                    override fun onThreeFingerTapRedo() = onRedo()
+                                    override fun onTwoFingerTapUndo() = onGestureAction(latestState.preferences.twoFingerTapAction) { fitToScreenVersion++ }
+                                    override fun onThreeFingerTapRedo() = onGestureAction(latestState.preferences.threeFingerTapAction) { fitToScreenVersion++ }
+                                    override fun onThreeFingerSwipeLeft() = onGestureAction(latestState.preferences.threeFingerSwipeLeftAction) { fitToScreenVersion++ }
+                                    override fun onThreeFingerSwipeRight() = onGestureAction(latestState.preferences.threeFingerSwipeRightAction) { fitToScreenVersion++ }
                                 }
                             }
                             AndroidView(

@@ -116,7 +116,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         rot.delegate = self
         addGestureRecognizer(rot)
 
-        // 2-finger tap -> Undo, 3-finger tap -> Redo
+        // 2-finger tap & 3-finger tap (customizable via Gesture Settings)
         let twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTapUndo(_:)))
         twoFingerTap.numberOfTouchesRequired = 2
         twoFingerTap.cancelsTouchesInView = false
@@ -128,6 +128,30 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         threeFingerTap.cancelsTouchesInView = false
         threeFingerTap.delegate = self
         addGestureRecognizer(threeFingerTap)
+
+        // 3-finger left / right swipe (matches native iOS Undo/Redo gesture & customizable)
+        let threeSwipeLeft = UISwipeGestureRecognizer(target: self, action: #selector(handleThreeFingerSwipeLeft(_:)))
+        threeSwipeLeft.numberOfTouchesRequired = 3
+        threeSwipeLeft.direction = .left
+        threeSwipeLeft.cancelsTouchesInView = false
+        threeSwipeLeft.delegate = self
+        addGestureRecognizer(threeSwipeLeft)
+
+        let threeSwipeRight = UISwipeGestureRecognizer(target: self, action: #selector(handleThreeFingerSwipeRight(_:)))
+        threeSwipeRight.numberOfTouchesRequired = 3
+        threeSwipeRight.direction = .right
+        threeSwipeRight.cancelsTouchesInView = false
+        threeSwipeRight.delegate = self
+        addGestureRecognizer(threeSwipeRight)
+
+        // Prevent pinch/pan/rot/swipe from false-triggering 2-finger or 3-finger tap
+        twoFingerTap.require(toFail: pinch)
+        twoFingerTap.require(toFail: pan)
+        twoFingerTap.require(toFail: rot)
+        threeFingerTap.require(toFail: threeSwipeLeft)
+        threeFingerTap.require(toFail: threeSwipeRight)
+        threeFingerTap.require(toFail: pinch)
+        threeFingerTap.require(toFail: pan)
 
         // Long-press on empty area -> Paste / Text Input / Image / Sticker menu
         let emptyLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleEmptyLongPress(_:)))
@@ -157,6 +181,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     private var pageTileCache: [String: PageTileEntry] = [:]
     private var isPinchingViewport: Bool = false
     private var isTwoFingerPanning: Bool = false
+    private var lastViewportGestureTime: CFTimeInterval = 0
     private var sharpRedrawTimer: Timer?
     private var lastZoomPublishTime: CFTimeInterval = 0
     private var isShapeToolStroke: Bool = false
@@ -178,23 +203,39 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
 
     @objc private func handleTwoFingerTapUndo(_ g: UITapGestureRecognizer) {
         guard g.state == .ended else { return }
+        guard CACurrentMediaTime() - lastViewportGestureTime > 0.25 else { return }
         cancelActiveStroke()
         Task { @MainActor [weak self] in
-            guard let store = self?.store, store.canUndo else { return }
-            store.undo()
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            store.showBanner("1つ戻しました")
+            guard let store = self?.store else { return }
+            store.performGestureAction(store.preferences.twoFingerTapAction)
         }
     }
 
     @objc private func handleThreeFingerTapRedo(_ g: UITapGestureRecognizer) {
         guard g.state == .ended else { return }
+        guard CACurrentMediaTime() - lastViewportGestureTime > 0.25 else { return }
         cancelActiveStroke()
         Task { @MainActor [weak self] in
-            guard let store = self?.store, store.canRedo else { return }
-            store.redo()
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            store.showBanner("1つ進めました")
+            guard let store = self?.store else { return }
+            store.performGestureAction(store.preferences.threeFingerTapAction)
+        }
+    }
+
+    @objc private func handleThreeFingerSwipeLeft(_ g: UISwipeGestureRecognizer) {
+        guard g.state == .ended else { return }
+        cancelActiveStroke()
+        Task { @MainActor [weak self] in
+            guard let store = self?.store else { return }
+            store.performGestureAction(store.preferences.threeFingerSwipeLeftAction)
+        }
+    }
+
+    @objc private func handleThreeFingerSwipeRight(_ g: UISwipeGestureRecognizer) {
+        guard g.state == .ended else { return }
+        cancelActiveStroke()
+        Task { @MainActor [weak self] in
+            guard let store = self?.store else { return }
+            store.performGestureAction(store.preferences.threeFingerSwipeRightAction)
         }
     }
 
@@ -207,7 +248,14 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     required init?(coder: NSCoder) { fatalError() }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        true
+        // Never let tap or 3-finger swipe fire simultaneously with pinch/pan/rotation
+        if gestureRecognizer is UITapGestureRecognizer || otherGestureRecognizer is UITapGestureRecognizer {
+            return false
+        }
+        if gestureRecognizer is UISwipeGestureRecognizer || otherGestureRecognizer is UISwipeGestureRecognizer {
+            return false
+        }
+        return true
     }
 
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
@@ -390,6 +438,54 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         }
     }
 
+    /// Keeps a wide overscroll range so edge-writing stays comfortable,
+    /// while ensuring the page (or continuous multi-page strip) can never completely leave the screen.
+    private func clampPanOffset() {
+        guard bounds.width > 20, bounds.height > 20, let page = activePage else { return }
+        var minPageX: CGFloat = 0
+        var minPageY: CGFloat = 0
+        var maxPageX: CGFloat = CGFloat(page.widthPt)
+        var maxPageY: CGFloat = CGFloat(page.heightPt)
+
+        if !readOnlyOverride, pageOverride == nil,
+           let store = store, let nb = store.currentNotebook,
+           store.preferences.pageScrollDirection != .SINGLE,
+           nb.pages.count > 1 {
+            let layouts = continuousPageOffsets(
+                pages: nb.pages,
+                activeIndex: store.currentPageIndex,
+                direction: store.preferences.pageScrollDirection
+            )
+            if !layouts.isEmpty {
+                minPageX = layouts.map { $0.dx }.min() ?? 0
+                minPageY = layouts.map { $0.dy }.min() ?? 0
+                maxPageX = layouts.map { $0.dx + CGFloat($0.page.widthPt) }.max() ?? maxPageX
+                maxPageY = layouts.map { $0.dy + CGFloat($0.page.heightPt) }.max() ?? maxPageY
+            }
+        }
+
+        let contentW = (maxPageX - minPageX) * viewScale
+        let contentH = (maxPageY - minPageY) * viewScale
+        let minVisibleX = min(120.0, min(contentW, bounds.width) * 0.25)
+        let minVisibleY = min(120.0, min(contentH, bounds.height) * 0.25)
+
+        let minPanX = minVisibleX - maxPageX * viewScale
+        let maxPanX = bounds.width - minVisibleX - minPageX * viewScale
+        let minPanY = minVisibleY - maxPageY * viewScale
+        let maxPanY = bounds.height - minVisibleY - minPageY * viewScale
+
+        let clampedX = min(maxPanX, max(minPanX, panOffset.x))
+        let clampedY = min(maxPanY, max(minPanY, panOffset.y))
+        if clampedX != panOffset.x {
+            panOffset.x = clampedX
+            momentumVelocity.x = 0
+        }
+        if clampedY != panOffset.y {
+            panOffset.y = clampedY
+            momentumVelocity.y = 0
+        }
+    }
+
     @objc private func handleMomentumTick(_ dl: CADisplayLink) {
         guard let store = store else {
             stopMomentumScroll()
@@ -403,6 +499,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             panOffset.x += momentumVelocity.x * dt
         }
         panOffset.y += momentumVelocity.y * dt
+        clampPanOffset()
 
         // Silky iOS-like exponential friction (0.935 per 60Hz frame)
         let decay = pow(0.935, dt * 60.0)
@@ -507,21 +604,26 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         guard let store = store, !store.preferences.zoomLockEnabled,
               !(store.isPresentation && store.presentationMirrorMode == .fullPage) else { return }
         if g.state == .began {
+            lastViewportGestureTime = CACurrentMediaTime()
             stopMomentumScroll()
             cancelActiveStroke()
             sharpRedrawTimer?.invalidate()
             isPinchingViewport = true
         }
         if g.state == .changed {
+            lastViewportGestureTime = CACurrentMediaTime()
             let loc = g.location(in: self)
             let newScale = max(fitScale * 0.45, min(fitScale * 10.0, viewScale * g.scale))
             let ratio = newScale / viewScale
             panOffset.x = loc.x - (loc.x - panOffset.x) * ratio
             panOffset.y = loc.y - (loc.y - panOffset.y) * ratio
             viewScale = newScale
+            clampPanOffset()
             g.scale = 1.0
             setNeedsDisplay()
         } else if g.state == .ended || g.state == .cancelled || g.state == .failed {
+            lastViewportGestureTime = CACurrentMediaTime()
+            clampPanOffset()
             scheduleSharpRedraw()
         }
     }
@@ -529,21 +631,26 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     @objc private func handleTwoFingerPan(_ g: UIPanGestureRecognizer) {
         guard let store = store else { return }
         if g.state == .began {
+            lastViewportGestureTime = CACurrentMediaTime()
             stopMomentumScroll()
             cancelActiveStroke()
             isTwoFingerPanning = true
         }
         if g.state == .changed {
+            lastViewportGestureTime = CACurrentMediaTime()
             let tr = g.translation(in: self)
             if !store.preferences.zoomLockEnabled {
                 panOffset.x += tr.x
             }
             panOffset.y += tr.y
+            clampPanOffset()
             g.setTranslation(.zero, in: self)
             checkContinuousScrollPageSwitch()
             setNeedsDisplay()
         } else if g.state == .ended || g.state == .cancelled || g.state == .failed {
+            lastViewportGestureTime = CACurrentMediaTime()
             isTwoFingerPanning = false
+            clampPanOffset()
             let vel = g.velocity(in: self)
             if hypot(vel.x, vel.y) > 85 {
                 startMomentumScroll(velocity: vel)
@@ -961,6 +1068,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                     panOffset.x += dx
                 }
                 panOffset.y += dy
+                clampPanOffset()
                 singlePanLastLoc = loc
                 checkContinuousScrollPageSwitch()
                 setNeedsDisplay()
@@ -1314,7 +1422,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             // Scratch-to-erase detection (only when enabled in settings and overlapping existing strokes)
             if store.preferences.scratchToEraseEnabled &&
                st.penType != .HIGHLIGHTER && !st.isShape && !st.isStraightLine &&
-               EraserEngine.isScratchGesture(points: st.points),
+               EraserEngine.isScratchGesture(points: st.points, visualScale: Double(viewScale)),
                let page = activePage {
                 let b = st.bounds
                 let hitIds = Set(page.strokes.filter { other in

@@ -141,6 +141,34 @@ struct SettingsSheet: View {
                     ))
                 }
 
+                // 2a. Gesture Settings
+                Section("ジェスチャー設定") {
+                    Picker("2本指タップ", selection: Binding(
+                        get: { store.preferences.twoFingerTapAction },
+                        set: { v in store.updatePreferences { $0.twoFingerTapAction = v } }
+                    )) {
+                        ForEach(GestureAction.allCases) { a in Text(a.labelJa).tag(a) }
+                    }
+                    Picker("3本指タップ", selection: Binding(
+                        get: { store.preferences.threeFingerTapAction },
+                        set: { v in store.updatePreferences { $0.threeFingerTapAction = v } }
+                    )) {
+                        ForEach(GestureAction.allCases) { a in Text(a.labelJa).tag(a) }
+                    }
+                    Picker("3本指左スワイプ", selection: Binding(
+                        get: { store.preferences.threeFingerSwipeLeftAction },
+                        set: { v in store.updatePreferences { $0.threeFingerSwipeLeftAction = v } }
+                    )) {
+                        ForEach(GestureAction.allCases) { a in Text(a.labelJa).tag(a) }
+                    }
+                    Picker("3本指右スワイプ", selection: Binding(
+                        get: { store.preferences.threeFingerSwipeRightAction },
+                        set: { v in store.updatePreferences { $0.threeFingerSwipeRightAction = v } }
+                    )) {
+                        ForEach(GestureAction.allCases) { a in Text(a.labelJa).tag(a) }
+                    }
+                }
+
                 // 2b. Tool Order & Visibility Customization
                 Section("ツールバーの表示・順番") {
                     let order = store.preferences.normalizedToolOrder()

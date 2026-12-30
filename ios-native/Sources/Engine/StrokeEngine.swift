@@ -707,15 +707,18 @@ enum EraserEngine {
     }
 
     /// Detects a deliberate rapid back-and-forth scribble gesture ("スクラッチ消し")
-    /// Balanced heuristic: ignores normal handwriting while reliably catching 2+ back-and-forth scribbles.
-    static func isScratchGesture(points: [StrokePoint]) -> Bool {
+    /// Evaluates in screen-visual coordinates (points * visualScale) so recognition feels consistent
+    /// whether zoomed out (e.g. 50%) or zoomed in (e.g. 400%-600%).
+    static func isScratchGesture(points: [StrokePoint], visualScale: Double = 1.0) -> Bool {
         guard points.count >= 14 else { return false }
-        var verts: [StrokePoint] = [points[0]]
+        let s = max(0.25, visualScale)
+        var verts: [(x: Double, y: Double)] = [(points[0].x * s, points[0].y * s)]
         for i in 1..<points.count {
             let prev = verts[verts.count - 1]
-            let cur = points[i]
-            if hypot(cur.x - prev.x, cur.y - prev.y) >= 3.5 {
-                verts.append(cur)
+            let cx = points[i].x * s
+            let cy = points[i].y * s
+            if hypot(cx - prev.x, cy - prev.y) >= 4.5 {
+                verts.append((cx, cy))
             }
         }
         guard verts.count >= 6 else { return false }
@@ -729,7 +732,7 @@ enum EraserEngine {
             totalLen += hypot(p.x - verts[i - 1].x, p.y - verts[i - 1].y)
         }
         let diag = hypot(maxX - minX, maxY - minY)
-        guard diag >= 10.0, diag <= 260.0, totalLen >= 42.0 else { return false }
+        guard diag >= 14.0, diag <= 240.0, totalLen >= 48.0 else { return false }
         let density = totalLen / diag
         guard density >= 2.4 else { return false }
 
@@ -740,7 +743,7 @@ enum EraserEngine {
             let dx = verts[i].x - verts[i - 1].x
             let dy = verts[i].y - verts[i - 1].y
             let segLen = hypot(dx, dy)
-            if segLen < 3.0 { continue }
+            if segLen < 3.5 { continue }
             let ux = dx / segLen
             let uy = dy / segLen
             if hasPrev {

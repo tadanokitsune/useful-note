@@ -111,8 +111,8 @@ export const SharedEngine = {
     return JSON.parse(shared.generateLinePointsJson(x0, y0, x1, y1, baseWidth)) as StrokePoint[];
   },
 
-  isScratchOut(points: StrokePoint[]): boolean {
-    return shared.isScratchOutGestureJson(JSON.stringify(points));
+  isScratchOut(points: StrokePoint[], visualScale = 1): boolean {
+    return shared.isScratchOutGestureJson(JSON.stringify(points), visualScale);
   },
 
   findLassoPolygon(page: PageData, polygon: { x: number; y: number }[], requireFullEnclosure = false): LassoSelectionDto {
