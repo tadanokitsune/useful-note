@@ -20,8 +20,7 @@ struct EditorView: View {
     @State private var exportShowOptions = true
     @State private var exportFileName = ""
     @State private var exportIncludePaper = true
-    @State private var shareItems: [Any] = []
-    @State private var showShareSheet = false
+    @State private var sharePayload: SharePayload? = nil
     @State private var showPhotoPicker = false
     @State private var showSettingsSheet = false
     @State private var showLassoPopover = false
@@ -483,8 +482,8 @@ struct EditorView: View {
                 store.pasteImageToCurrentPage(img)
             }
         }
-        .sheet(isPresented: $showShareSheet) {
-            ShareActivityView(items: shareItems)
+        .sheet(item: $sharePayload) { payload in
+            ShareActivityView(items: payload.items)
         }
         .sheet(isPresented: $showSettingsSheet) {
             SettingsSheet(store: store)
@@ -1925,8 +1924,7 @@ struct EditorView: View {
                         }
                         Button("PDF書き出し") {
                             if let pdfUrl = store.repository.exportNotebookAsPdf(notebook, pageIndices: selectedPageIndices.sorted(), includePaperBackground: exportIncludePaper) {
-                                shareItems = [pdfUrl]
-                                showShareSheet = true
+                                sharePayload = SharePayload(items: [pdfUrl])
                             }
                         }
                         Button("削除", role: .destructive) {
@@ -2162,9 +2160,10 @@ struct EditorView: View {
                 flattened: exportPdfFlattened,
                 includeSearchableOcr: exportPdfSearchableOcr
             ) {
-                shareItems = [pdfUrl]
                 showExportSheet = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    sharePayload = SharePayload(items: [pdfUrl])
+                }
             }
         } else {
             let urls = store.repository.exportPagesAsImages(
@@ -2178,9 +2177,10 @@ struct EditorView: View {
                 customFileName: exportFileName
             )
             if !urls.isEmpty {
-                shareItems = urls
                 showExportSheet = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showShareSheet = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    sharePayload = SharePayload(items: urls)
+                }
             }
         }
     }
@@ -2746,6 +2746,11 @@ private struct TextBoxEditorSheet: View {
             }
         }
     }
+}
+
+private struct SharePayload: Identifiable {
+    let id = UUID()
+    let items: [Any]
 }
 
 private struct ShareActivityView: UIViewControllerRepresentable {

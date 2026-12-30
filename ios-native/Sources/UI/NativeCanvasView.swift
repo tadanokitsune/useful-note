@@ -119,11 +119,13 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         // 2-finger tap -> Undo, 3-finger tap -> Redo
         let twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTapUndo(_:)))
         twoFingerTap.numberOfTouchesRequired = 2
+        twoFingerTap.cancelsTouchesInView = false
         twoFingerTap.delegate = self
         addGestureRecognizer(twoFingerTap)
 
         let threeFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleThreeFingerTapRedo(_:)))
         threeFingerTap.numberOfTouchesRequired = 3
+        threeFingerTap.cancelsTouchesInView = false
         threeFingerTap.delegate = self
         addGestureRecognizer(threeFingerTap)
 
@@ -552,10 +554,30 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         activeTouch = nil
         stabilizer = nil
         activeStroke = nil
+        isShapeToolStroke = false
+        shapeDragStartPt = nil
         isErasing = false
         eraserCursorPt = nil
+        didEraseAnything = false
         lassoPath.removeAll()
         laserPoints.removeAll()
+        singlePanLastLoc = nil
+        singlePanStartLoc = nil
+        singlePanMoved = false
+        singlePanVelocity = .zero
+        isDraggingTextBox = false
+        draggingTextBoxId = nil
+        textBoxDidDrag = false
+        isDraggingRuler = false
+        rulerSnapEdgeSign = 0
+        isDraggingZoomTarget = false
+        draggingVertexIdx = -1
+        isMovingSelection = false
+        isScalingSelection = false
+        isScalingXOnly = false
+        isScalingYOnly = false
+        isRotatingSelection = false
+        setNeedsDisplay()
     }
 
     // MARK: - Native UITouch Handling (240Hz Apple Pencil + Palm Rejection)
@@ -566,15 +588,18 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         stopMomentumScroll()
         singlePanVelocity = .zero
         singlePanLastTime = CACurrentMediaTime()
-        guard let store = store, var page = activePage, let touch = touches.first else { return }
+        guard let store = store, var page = activePage else { return }
+        let touch = touches.first(where: { $0.type == .pencil }) ?? touches.first
+        guard let touch = touch else { return }
         if store.isSqueezePaletteVisible {
             store.isSqueezePaletteVisible = false
         }
 
-        // Multi-touch -> yield to pinch/pan gestures
-        if (event?.allTouches?.count ?? 1) >= 2 {
+        // Multi-touch (non-pencil fingers) -> yield to pinch/pan/2-finger-undo gestures
+        let allTouches = event?.allTouches ?? touches
+        let activeTouchesCount = allTouches.filter { $0.phase != .ended && $0.phase != .cancelled }.count
+        if activeTouchesCount >= 2 && touch.type != .pencil {
             cancelActiveStroke()
-            singlePanLastLoc = nil
             return
         }
 
@@ -585,8 +610,16 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         if !isPencil {
             if Date().timeIntervalSince1970 - lastPencilUpTime < 0.32 { return }
             if store.preferences.inputMode == .STYLUS_ONLY && !isEffectiveReadOnly {
+                cancelActiveStroke()
                 singlePanLastLoc = touch.location(in: self)
+                singlePanStartLoc = singlePanLastLoc
+                singlePanMoved = false
                 return
+            }
+        } else {
+            // New Apple Pencil touch ALWAYS clears any stale finger-pan or interrupted stroke state!
+            if singlePanLastLoc != nil || activeTouch != nil || activeStroke != nil || isShapeToolStroke {
+                cancelActiveStroke()
             }
         }
 
@@ -761,6 +794,9 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             return
         }
 
+        if singlePanLastLoc != nil || activeTouch != nil || activeStroke != nil || isShapeToolStroke {
+            cancelActiveStroke()
+        }
         activeTouch = touch
 
         switch toolForTouch {
@@ -897,9 +933,11 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let store = store, let touch = touches.first else { return }
+        guard let store = store else { return }
+        let matchedActive = activeTouch.flatMap { touches.contains($0) ? $0 : nil }
+        guard let touch = matchedActive ?? touches.first else { return }
 
-        if let lastLoc = singlePanLastLoc {
+        if activeTouch == nil, let lastLoc = singlePanLastLoc {
             let loc = touch.location(in: self)
             if let startLoc = singlePanStartLoc, hypot(loc.x - startLoc.x, loc.y - startLoc.y) > 8 {
                 singlePanMoved = true
@@ -1109,11 +1147,15 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let store = store, let touch = touches.first else { return }
-        if touch.type == .pencil { lastPencilUpTime = Date().timeIntervalSince1970 }
+        guard let store = store else { return }
+        if touches.contains(where: { $0.type == .pencil }) {
+            lastPencilUpTime = Date().timeIntervalSince1970
+        }
+        let matchedActive = activeTouch.flatMap { touches.contains($0) ? $0 : nil }
+        guard let touch = matchedActive ?? touches.first else { return }
 
         // Finger tap (not scroll!) outside lasso selection -> deselect lasso & text box!
-        if singlePanLastLoc != nil {
+        if activeTouch == nil && singlePanLastLoc != nil {
             let wasTap = !singlePanMoved
             let endVel = singlePanVelocity
             singlePanLastLoc = nil

@@ -131,8 +131,15 @@ enum ShapeRecognizer {
 
         let directDist = hypot(last.x - first.x, last.y - first.y)
 
-        // 1. Straight line (with automatic endpoint magnetic snapping to nearby existing line endpoints!)
-        if directDist > 12 && totalLen / directDist < 1.22 {
+        // 1. Straight line (require small perpendicular deviation so gentle sin/x³ curves are NOT stolen!)
+        var maxLineDev = 0.0
+        if directDist > 12 {
+            for p in points {
+                let d = pointToSegDist(px: p.x, py: p.y, ax: first.x, ay: first.y, bx: last.x, by: last.y)
+                if d > maxLineDev { maxLineDev = d }
+            }
+        }
+        if directDist > 12 && totalLen / directDist < 1.12 && maxLineDev / directDist < 0.065 {
             var p0 = CGPoint(x: first.x, y: first.y)
             var p1 = CGPoint(x: last.x, y: last.y)
             p0 = snapEndpoint(p0, existingStrokes: existingStrokes)
@@ -199,14 +206,15 @@ enum ShapeRecognizer {
             }
         }
 
-        // 3. Mathematical Curves (sin / cos / parabola x² / cubic x³) for left-to-right curves
-        if !isClosed && bw > 40 && abs(last.x - first.x) > bw * 0.6 {
+        // 3. Mathematical Curves (sin / cos / parabola x² / cubic x³ & S-curve with extrema)
+        if !isClosed && bw > 24 && bh > 8 && abs(last.x - first.x) > bw * 0.50 {
             let sorted = points.sorted { $0.x < $1.x }
             let x0 = sorted.first!.x
             let x1 = sorted.last!.x
             let spanX = max(1, x1 - x0)
             let midY = (minY + maxY) * 0.5
             let ampY = max(4, bh * 0.5)
+            let drawnRightToLeft = first.x > last.x
 
             func fitError(_ fn: (Double) -> Double) -> Double {
                 var sum = 0.0
@@ -222,27 +230,33 @@ enum ShapeRecognizer {
                 ("sin曲線", { t in sin(t * 2.0 * .pi) }),
                 ("−sin曲線", { t in -sin(t * 2.0 * .pi) }),
                 ("cos曲線", { t in cos(t * 2.0 * .pi) }),
-                ("放物線 (x²)", { t in let u = t * 2 - 1; return 2 * u * u - 1 }),
-                ("放物線 (−x²)", { t in let u = t * 2 - 1; return 1 - 2 * u * u }),
-                ("3次曲線 (x³)", { t in let u = t * 2 - 1; return u * u * u }),
-                ("3次曲線 (−x³)", { t in let u = t * 2 - 1; return -(u * u * u) }),
+                ("−cos曲線", { t in -cos(t * 2.0 * .pi) }),
+                ("sin半周期", { t in 2.0 * sin(t * .pi) - 1.0 }),
+                ("−sin半周期", { t in 1.0 - 2.0 * sin(t * .pi) }),
+                ("放物線 (x²)", { t in let u = t * 2.0 - 1.0; return 2.0 * u * u - 1.0 }),
+                ("放物線 (−x²)", { t in let u = t * 2.0 - 1.0; return 1.0 - 2.0 * u * u }),
+                ("3次曲線 (x³)", { t in let u = t * 2.0 - 1.0; return u * u * u }),
+                ("3次曲線 (−x³)", { t in let u = t * 2.0 - 1.0; return -(u * u * u) }),
+                ("3次曲線 (N字)", { t in let u = (t * 2.0 - 1.0) * 1.15; return max(-1.0, min(1.0, (u * u * u - 0.85 * u) / 0.55)) }),
+                ("3次曲線 (逆N字)", { t in let u = (t * 2.0 - 1.0) * 1.15; return max(-1.0, min(1.0, -(u * u * u - 0.85 * u) / 0.55)) }),
             ]
 
-            if let best = candidates.min(by: { fitError($0.1) < fitError($1.1) }), fitError(best.1) < 0.28 {
+            if let best = candidates.min(by: { fitError($0.1) < fitError($1.1) }), fitError(best.1) < 0.36 {
                 var curvePts: [StrokePoint] = []
-                let steps = 48
+                let steps = 56
                 for i in 0...steps {
-                    let t = Double(i) / Double(steps)
+                    let rawT = Double(i) / Double(steps)
+                    let t = drawnRightToLeft ? (1.0 - rawT) : rawT
                     let x = x0 + t * spanX
                     let y = midY - best.1(t) * ampY
-                    curvePts.append(StrokePoint(x: x, y: y, pressure: 0.5, timestampMs: 0, width: baseW))
+                    curvePts.append(StrokePoint(x: x, y: y, pressure: 0.55, timestampMs: 0, width: baseW))
                 }
                 return RecognizedShape(
                     kind: .mathCurve,
                     labelJa: best.0,
                     isClosed: false,
                     points: curvePts,
-                    vertices: [CGPoint(x: x0, y: curvePts.first!.y), CGPoint(x: x1, y: curvePts.last!.y)]
+                    vertices: [CGPoint(x: curvePts.first!.x, y: curvePts.first!.y), CGPoint(x: curvePts.last!.x, y: curvePts.last!.y)]
                 )
             }
         }
@@ -517,46 +531,84 @@ enum ShapeRecognizer {
             return out
 
         case .LINE_CURVE_ARROW:
-            if arrowMode == .NONE, let snapped = recognize(points: stroke.points, existingStrokes: existingStrokes) {
-                out.points = snapped.points
-                out.isStraightLine = (snapped.kind == .line)
-                if snapped.isClosed && autoFill {
-                    out.fillColorArgb = stroke.colorArgb
-                }
-                return out
-            }
-            // Straight line vs smooth quadratic curve
-            let chord = max(1.0, hypot(Double(end.x - start.x), Double(end.y - start.y)))
-            var maxDev = 0.0
-            var furthest = stroke.points[stroke.points.count / 2]
-            for pt in stroke.points {
-                let d = pointToSegDist(px: pt.x, py: pt.y, ax: Double(start.x), ay: Double(start.y), bx: Double(end.x), by: Double(end.y))
-                if d > maxDev { maxDev = d; furthest = pt }
-            }
             var body: [StrokePoint] = []
-            if maxDev / chord < 0.14 {
-                // Crisp straight line
-                let steps = 20
-                for i in 0...steps {
-                    let t = Double(i) / Double(steps)
-                    body.append(StrokePoint(
-                        x: Double(start.x) + (Double(end.x) - Double(start.x)) * t,
-                        y: Double(start.y) + (Double(end.y) - Double(start.y)) * t,
-                        pressure: 0.65
-                    ))
+            if let snapped = recognize(points: stroke.points, existingStrokes: existingStrokes) {
+                if arrowMode == .NONE {
+                    out.points = snapped.points
+                    out.isStraightLine = (snapped.kind == .line)
+                    if snapped.isClosed && autoFill {
+                        out.fillColorArgb = stroke.colorArgb
+                    }
+                    return out
+                } else if snapped.kind == .mathCurve || snapped.kind == .line {
+                    body = snapped.points
                 }
-                out.isStraightLine = (arrowMode == .NONE)
-            } else {
-                // Smooth quadratic Bézier curve through furthest midpoint
-                let ctrlX = 2.0 * furthest.x - 0.5 * (Double(start.x) + Double(end.x))
-                let ctrlY = 2.0 * furthest.y - 0.5 * (Double(start.y) + Double(end.y))
-                let steps = 32
-                for i in 0...steps {
-                    let t = Double(i) / Double(steps)
-                    let omt = 1.0 - t
-                    let x = omt * omt * Double(start.x) + 2.0 * omt * t * ctrlX + t * t * Double(end.x)
-                    let y = omt * omt * Double(start.y) + 2.0 * omt * t * ctrlY + t * t * Double(end.y)
-                    body.append(StrokePoint(x: x, y: y, pressure: 0.65))
+            }
+            if body.isEmpty {
+                // Straight line vs smooth curve (single arc OR multi-inflection Catmull-Rom spline)
+                let chord = max(1.0, hypot(Double(end.x - start.x), Double(end.y - start.y)))
+                var maxDev = 0.0
+                var furthest = stroke.points[stroke.points.count / 2]
+                var minSigned = 0.0
+                var maxSigned = 0.0
+                let ux = (Double(end.x) - Double(start.x)) / chord
+                let uy = (Double(end.y) - Double(start.y)) / chord
+                for pt in stroke.points {
+                    let d = pointToSegDist(px: pt.x, py: pt.y, ax: Double(start.x), ay: Double(start.y), bx: Double(end.x), by: Double(end.y))
+                    if d > maxDev { maxDev = d; furthest = pt }
+                    let cross = (pt.x - Double(start.x)) * uy - (pt.y - Double(start.y)) * ux
+                    if cross < minSigned { minSigned = cross }
+                    if cross > maxSigned { maxSigned = cross }
+                }
+                if maxDev / chord < 0.08 {
+                    // Crisp straight line
+                    let steps = 20
+                    for i in 0...steps {
+                        let t = Double(i) / Double(steps)
+                        body.append(StrokePoint(
+                            x: Double(start.x) + (Double(end.x) - Double(start.x)) * t,
+                            y: Double(start.y) + (Double(end.y) - Double(start.y)) * t,
+                            pressure: 0.65,
+                            width: stroke.baseWidth
+                        ))
+                    }
+                    out.isStraightLine = (arrowMode == .NONE)
+                } else if minSigned < -chord * 0.05 && maxSigned > chord * 0.05 {
+                    // S-curve / wave (has points on BOTH sides of the chord): smooth Catmull-Rom spline!
+                    let ctrl = rdpSimplifyOpen(points: stroke.points, eps: max(4.0, chord * 0.03))
+                    if ctrl.count >= 3 {
+                        let segSteps = 12
+                        for i in 0..<(ctrl.count - 1) {
+                            let p0x = Double(ctrl[max(0, i - 1)].x), p0y = Double(ctrl[max(0, i - 1)].y)
+                            let p1x = Double(ctrl[i].x), p1y = Double(ctrl[i].y)
+                            let p2x = Double(ctrl[i + 1].x), p2y = Double(ctrl[i + 1].y)
+                            let p3x = Double(ctrl[min(ctrl.count - 1, i + 2)].x), p3y = Double(ctrl[min(ctrl.count - 1, i + 2)].y)
+                            for s in 0..<segSteps {
+                                let t = Double(s) / Double(segSteps)
+                                let t2 = t * t
+                                let t3 = t2 * t
+                                let x = 0.5 * ((2 * p1x) + (-p0x + p2x) * t + (2 * p0x - 5 * p1x + 4 * p2x - p3x) * t2 + (-p0x + 3 * p1x - 3 * p2x + p3x) * t3)
+                                let y = 0.5 * ((2 * p1y) + (-p0y + p2y) * t + (2 * p0y - 5 * p1y + 4 * p2y - p3y) * t2 + (-p0y + 3 * p1y - 3 * p2y + p3y) * t3)
+                                body.append(StrokePoint(x: x, y: y, pressure: 0.65, width: stroke.baseWidth))
+                            }
+                        }
+                        if let lastC = ctrl.last {
+                            body.append(StrokePoint(x: Double(lastC.x), y: Double(lastC.y), pressure: 0.65, width: stroke.baseWidth))
+                        }
+                    }
+                }
+                if body.isEmpty {
+                    // Smooth single-arc quadratic Bézier curve through furthest midpoint
+                    let ctrlX = 2.0 * furthest.x - 0.5 * (Double(start.x) + Double(end.x))
+                    let ctrlY = 2.0 * furthest.y - 0.5 * (Double(start.y) + Double(end.y))
+                    let steps = 32
+                    for i in 0...steps {
+                        let t = Double(i) / Double(steps)
+                        let omt = 1.0 - t
+                        let x = omt * omt * Double(start.x) + 2.0 * omt * t * ctrlX + t * t * Double(end.x)
+                        let y = omt * omt * Double(start.y) + 2.0 * omt * t * ctrlY + t * t * Double(end.y)
+                        body.append(StrokePoint(x: x, y: y, pressure: 0.65, width: stroke.baseWidth))
+                    }
                 }
             }
             let wingLen = max(11.0, min(26.0, stroke.baseWidth * 4.2))
