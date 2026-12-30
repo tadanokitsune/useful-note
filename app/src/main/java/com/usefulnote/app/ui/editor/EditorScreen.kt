@@ -1294,6 +1294,9 @@ view.shapeArrowMode = shapeArrowMode
                             view.holdToSnapEnabled = state.preferences.holdToSnapEnabled
                             view.holdToSnapDelayMs = state.preferences.holdToSnapDelayMs
                             view.hasStylusDoubleTapAction = state.preferences.stylusDoubleTapAction != com.usefulnote.app.model.StylusButtonAction.NONE
+                            view.hasThreeFingerSwipeAction =
+                                state.preferences.threeFingerSwipeLeftAction != com.usefulnote.app.model.GestureAction.NONE ||
+                                state.preferences.threeFingerSwipeRightAction != com.usefulnote.app.model.GestureAction.NONE
                             view.writingGuideStyle = state.writingGuideStyle
                             view.lassoSelection = state.lassoSelection
                             view.zoomBoxTargetRect = if (state.isZoomBoxVisible && !isReadOnlyMode) state.zoomBoxTargetRect else null
@@ -1387,6 +1390,9 @@ view.shapeArrowMode = shapeArrowMode
                                     view.holdToSnapEnabled = state.preferences.holdToSnapEnabled
                                     view.holdToSnapDelayMs = state.preferences.holdToSnapDelayMs
                                     view.hasStylusDoubleTapAction = state.preferences.stylusDoubleTapAction != com.usefulnote.app.model.StylusButtonAction.NONE
+                                    view.hasThreeFingerSwipeAction =
+                                        state.preferences.threeFingerSwipeLeftAction != com.usefulnote.app.model.GestureAction.NONE ||
+                                        state.preferences.threeFingerSwipeRightAction != com.usefulnote.app.model.GestureAction.NONE
                                     view.writingGuideStyle = state.writingGuideStyle
                                     view.isDarkTheme = state.preferences.darkMode
                                     view.isReadOnlyMode = isReadOnlyMode

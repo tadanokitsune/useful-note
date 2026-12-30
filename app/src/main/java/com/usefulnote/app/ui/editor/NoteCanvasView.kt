@@ -408,6 +408,7 @@ class NoteCanvasView(context: Context) : View(context) {
 
     // Stylus hardware side-button & double-tap state
     var hasStylusDoubleTapAction: Boolean = true
+    var hasThreeFingerSwipeAction: Boolean = true
     var fingerRole: com.usefulnote.app.model.FingerRole = com.usefulnote.app.model.FingerRole.SCROLL_ONLY
     var autoFillClosedShapes: Boolean = false
     var isZoomLocked: Boolean = false
@@ -553,6 +554,10 @@ class NoteCanvasView(context: Context) : View(context) {
     private var didPinchInMultiTouch = false
     private var multiTouchStartFocusX = 0f
     private var multiTouchStartFocusY = 0f
+    private var multiTouchStartPanX = 0f
+    private var multiTouchStartPanY = 0f
+    private var multiTouchStartZoom = 1f
+    private var lockedPanForThreeFinger = false
     private var lastPanFocusX = 0f
     private var lastPanFocusY = 0f
     private var stylusSeenRecently = false
@@ -1647,10 +1652,29 @@ class NoteCanvasView(context: Context) : View(context) {
                     didPinchInMultiTouch = false
                     multiTouchStartFocusX = fx
                     multiTouchStartFocusY = fy
+                    multiTouchStartPanX = panX
+                    multiTouchStartPanY = panY
+                    multiTouchStartZoom = zoomScale
+                    lockedPanForThreeFinger = hasThreeFingerSwipeAction && event.pointerCount >= 3
                 } else {
                     multiTouchMaxPointers = max(multiTouchMaxPointers, event.pointerCount)
+                    if (hasThreeFingerSwipeAction && event.pointerCount >= 3 && !lockedPanForThreeFinger) {
+                        // 3rd finger landed -> revert any tiny 2-finger drift and lock page position for 3-finger swipe
+                        lockedPanForThreeFinger = true
+                        didPinchInMultiTouch = false
+                        panX = multiTouchStartPanX
+                        panY = multiTouchStartPanY
+                        zoomScale = multiTouchStartZoom
+                        multiTouchStartFocusX = fx
+                        multiTouchStartFocusY = fy
+                        lastPanFocusX = fx
+                        lastPanFocusY = fy
+                        panVelX = 0f
+                        panVelY = 0f
+                        invalidate()
+                    }
                 }
-                if (!isZoomLocked) {
+                if (!isZoomLocked && !lockedPanForThreeFinger) {
                     scaleDetector.onTouchEvent(event)
                 }
                 when (event.actionMasked) {
@@ -1671,15 +1695,17 @@ class NoteCanvasView(context: Context) : View(context) {
                         panVelY = panVelY * 0.4f + (dy / dt) * 0.6f
                         lastPanTimeNs = now
                         multiTouchMovedDist += hypot(dx, dy)
-                        if (!isZoomLocked) {
-                            panX += dx
+                        if (!lockedPanForThreeFinger) {
+                            if (!isZoomLocked) {
+                                panX += dx
+                            }
+                            panY += dy
+                            clampPan()
+                            checkContinuousScrollPageSwitch()
+                            invalidate()
                         }
-                        panY += dy
-                        clampPan()
                         lastPanFocusX = fx
                         lastPanFocusY = fy
-                        checkContinuousScrollPageSwitch()
-                        invalidate()
                     }
                 }
                 return true
@@ -1692,6 +1718,7 @@ class NoteCanvasView(context: Context) : View(context) {
                     val swipeDx = lastPanFocusX - multiTouchStartFocusX
                     val swipeDy = lastPanFocusY - multiTouchStartFocusY
                     val isThreeFingerHorizontalSwipe = event.actionMasked == MotionEvent.ACTION_UP &&
+                        hasThreeFingerSwipeAction &&
                         multiTouchMaxPointers >= 3 &&
                         !didPinchInMultiTouch &&
                         duration <= 500L &&
@@ -1717,7 +1744,7 @@ class NoteCanvasView(context: Context) : View(context) {
                             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             callbacks?.onThreeFingerTapRedo()
                         }
-                    } else if (event.actionMasked == MotionEvent.ACTION_UP && multiTouchMovedDist >= 24f) {
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP && !lockedPanForThreeFinger && multiTouchMovedDist >= 24f) {
                         startMomentumScroll(panVelX, panVelY)
                     }
                     panVelX = 0f
@@ -1726,6 +1753,7 @@ class NoteCanvasView(context: Context) : View(context) {
                     multiTouchMaxPointers = 0
                     multiTouchMovedDist = 0f
                     didPinchInMultiTouch = false
+                    lockedPanForThreeFinger = false
                 }
                 return true
             }

@@ -3432,6 +3432,10 @@ export default function App() {
                     else if (act === 'TOGGLE_ERASER') setActiveTool((t) => (t === 'ERASER' ? 'PEN' : 'ERASER'));
                     else if (act === 'TOGGLE_LASSO') setActiveTool((t) => (t === 'LASSO' ? 'PEN' : 'LASSO'));
                   }}
+                  hasThreeFingerSwipeAction={
+                    (preferences.threeFingerSwipeLeftAction ?? 'UNDO') !== 'NONE' ||
+                    (preferences.threeFingerSwipeRightAction ?? 'REDO') !== 'NONE'
+                  }
                   onThreeFingerSwipeLeft={() => {
                     const act = preferences.threeFingerSwipeLeftAction ?? 'UNDO';
                     if (act === 'UNDO') handleUndo();

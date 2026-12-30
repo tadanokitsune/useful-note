@@ -197,6 +197,7 @@ interface NoteCanvasProps {
   onSelectionViewRectChanged?: (rect: { left: number; top: number; right: number; bottom: number } | null) => void;
   onTwoFingerUndo?: () => void;
   onThreeFingerRedo?: () => void;
+  hasThreeFingerSwipeAction?: boolean;
   onThreeFingerSwipeLeft?: () => void;
   onThreeFingerSwipeRight?: () => void;
 }
@@ -244,6 +245,10 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     didPinchInMultiTouch: false,
     multiTouchStartMidX: 0,
     multiTouchStartMidY: 0,
+    multiTouchStartPanX: 0,
+    multiTouchStartPanY: 0,
+    multiTouchStartScale: 1,
+    lockedPanForThreeFinger: false,
     isSinglePanning: false,
     panStartX: 0,
     panStartY: 0,
@@ -1124,6 +1129,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           const pts = Array.from(st.activePointers.values());
           const midX = (pts[0].x + pts[1].x) * 0.5;
           const midY = (pts[0].y + pts[1].y) * 0.5;
+          const has3Swipe = p.hasThreeFingerSwipeAction !== false;
           if (!st.isMultiTouch) {
             st.isMultiTouch = true;
             st.multiTouchStartMs = performance.now();
@@ -1132,8 +1138,24 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
             st.didPinchInMultiTouch = false;
             st.multiTouchStartMidX = midX;
             st.multiTouchStartMidY = midY;
+            st.multiTouchStartPanX = v.panX;
+            st.multiTouchStartPanY = v.panY;
+            st.multiTouchStartScale = v.scale;
+            st.lockedPanForThreeFinger = has3Swipe && st.activePointers.size >= 3;
           } else {
             st.multiTouchMaxCount = Math.max(st.multiTouchMaxCount, st.activePointers.size);
+            if (has3Swipe && st.activePointers.size >= 3 && !st.lockedPanForThreeFinger) {
+              st.lockedPanForThreeFinger = true;
+              st.didPinchInMultiTouch = false;
+              v.panX = st.multiTouchStartPanX;
+              v.panY = st.multiTouchStartPanY;
+              v.scale = st.multiTouchStartScale;
+              st.multiTouchStartMidX = midX;
+              st.multiTouchStartMidY = midY;
+              st.panVelX = 0;
+              st.panVelY = 0;
+              redraw();
+            }
           }
           st.pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
           st.pinchStartScale = v.scale;
@@ -1555,27 +1577,29 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         st.lastPanTs = nowTs;
         st.multiTouchMoved += Math.hypot(dx, dy);
 
-        if (!p.zoomLockEnabled && st.pinchStartDist > 10) {
-          const pinchRatio = dist / st.pinchStartDist;
-          if (Math.abs(pinchRatio - 1) > 0.03) {
-            st.didPinchInMultiTouch = true;
+        if (!st.lockedPanForThreeFinger) {
+          if (!p.zoomLockEnabled && st.pinchStartDist > 10) {
+            const pinchRatio = dist / st.pinchStartDist;
+            if (Math.abs(pinchRatio - 1) > 0.03) {
+              st.didPinchInMultiTouch = true;
+            }
+            const maxScale = Math.max(v.fitScale * 6.0, 12.0);
+            const newScale = Math.max(0.35, Math.min(maxScale, st.pinchStartScale * pinchRatio));
+            const ratio = newScale / v.scale;
+            v.panX = midX - (midX - v.panX) * ratio + dx;
+            v.panY = midY - (midY - v.panY) * ratio + dy;
+            v.scale = newScale;
+            p.onZoomPercentChanged?.(Math.round((v.scale / v.fitScale) * 100));
+          } else {
+            v.panY += dy;
           }
-          const maxScale = Math.max(v.fitScale * 6.0, 12.0);
-          const newScale = Math.max(0.35, Math.min(maxScale, st.pinchStartScale * pinchRatio));
-          const ratio = newScale / v.scale;
-          v.panX = midX - (midX - v.panX) * ratio + dx;
-          v.panY = midY - (midY - v.panY) * ratio + dy;
-          v.scale = newScale;
-          p.onZoomPercentChanged?.(Math.round((v.scale / v.fitScale) * 100));
-        } else {
-          v.panY += dy;
+          clampPan();
+          checkContinuousScrollPageSwitch();
+          ensurePdfRendered();
+          redraw();
         }
-        clampPan();
         st.pinchLastMidX = midX;
         st.pinchLastMidY = midY;
-        checkContinuousScrollPageSwitch();
-        ensurePdfRendered();
-        redraw();
         return;
       }
 
@@ -1849,6 +1873,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           const swipeDx = st.pinchLastMidX - st.multiTouchStartMidX;
           const swipeDy = st.pinchLastMidY - st.multiTouchStartMidY;
           const isThreeFingerHorizontalSwipe =
+            p.hasThreeFingerSwipeAction !== false &&
             st.multiTouchMaxCount >= 3 &&
             !st.didPinchInMultiTouch &&
             dur <= 500 &&
@@ -1861,7 +1886,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           } else if (!st.didPinchInMultiTouch && dur <= 240 && st.multiTouchMoved < 18) {
             if (st.multiTouchMaxCount === 2) p.onTwoFingerUndo?.();
             else if (st.multiTouchMaxCount >= 3) p.onThreeFingerRedo?.();
-          } else if (st.multiTouchMoved >= 24) {
+          } else if (!st.lockedPanForThreeFinger && st.multiTouchMoved >= 24) {
             startMomentumScroll(st.panVelX, st.panVelY, () => redraw());
           }
           st.panVelX = 0;
@@ -1870,6 +1895,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
           st.multiTouchMaxCount = 0;
           st.multiTouchMoved = 0;
           st.didPinchInMultiTouch = false;
+          st.lockedPanForThreeFinger = false;
         }
         return;
       }
