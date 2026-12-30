@@ -560,7 +560,12 @@ struct HomeView: View {
             }
             Button(store.tr("cancel"), role: .cancel) { renameFolderTarget = nil }
         }
-        .background(
+        .background(filePresenterLayer)
+    }
+
+    @ViewBuilder
+    private var filePresenterLayer: some View {
+        ZStack {
             Color.clear
                 .fileImporter(
                     isPresented: $showFileImporter,
@@ -575,24 +580,18 @@ struct HomeView: View {
                         store.importDocument(url: url, folder: selectedFolder == "ALL" ? "" : selectedFolder)
                     }
                 }
-        )
-        .background(
             Color.clear
                 .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder]) { res in
                     if case .success(let url) = res {
                         store.setCloudSyncFolder(url)
                     }
                 }
-        )
-        .background(
             Color.clear
                 .fileImporter(isPresented: $showSyncFilePicker, allowedContentTypes: [.json]) { res in
                     if case .success(let url) = res {
                         store.setCloudSyncFile(url)
                     }
                 }
-        )
-        .background(
             Color.clear
                 .fileExporter(
                     isPresented: $showSyncFileCreator,
@@ -604,8 +603,6 @@ struct HomeView: View {
                         store.setCloudSyncFile(url)
                     }
                 }
-        )
-        .background(
             Color.clear
                 .fileExporter(
                     isPresented: $showBackupExporter,
@@ -617,15 +614,13 @@ struct HomeView: View {
                         store.showBanner("バックアップファイルを保存しました")
                     }
                 }
-        )
-        .background(
             Color.clear
                 .fileImporter(isPresented: $showBackupImporter, allowedContentTypes: [.json]) { res in
                     if case .success(let url) = res {
                         store.restoreManualBackup(from: url)
                     }
                 }
-        )
+        }
     }
 
     private var cloudIconColor: Color {

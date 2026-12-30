@@ -302,36 +302,33 @@ struct SettingsSheet: View {
                 }
             }
         }
-        .background(
+        .background(internalFilePresenters)
+    }
+
+    @ViewBuilder
+    private var internalFilePresenters: some View {
+        ZStack {
             Color.clear
                 .fileImporter(isPresented: $showInternalFolderPicker, allowedContentTypes: [.folder]) { res in
                     if case .success(let url) = res { store.setCloudSyncFolder(url) }
                 }
-        )
-        .background(
             Color.clear
                 .fileImporter(isPresented: $showInternalSyncFilePicker, allowedContentTypes: [.json]) { res in
                     if case .success(let url) = res { store.setCloudSyncFile(url) }
                 }
-        )
-        .background(
             Color.clear
                 .fileExporter(isPresented: $showInternalSyncFileCreator, document: exportDoc, contentType: .json, defaultFilename: "UfulNoteSync.json") { res in
                     if case .success(let url) = res { store.setCloudSyncFile(url) }
                 }
-        )
-        .background(
             Color.clear
                 .fileExporter(isPresented: $showInternalBackupExporter, document: exportDoc, contentType: .json, defaultFilename: "UfulNote_Backup.json") { res in
                     if case .success = res { store.showBanner("バックアップファイルを保存しました") }
                 }
-        )
-        .background(
             Color.clear
                 .fileImporter(isPresented: $showInternalBackupImporter, allowedContentTypes: [.json]) { res in
                     if case .success(let url) = res { store.restoreManualBackup(from: url) }
                 }
-        )
+        }
     }
 }
 
