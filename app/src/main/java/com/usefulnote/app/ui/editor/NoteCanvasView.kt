@@ -807,12 +807,12 @@ class NoteCanvasView(context: Context) : View(context) {
                 guide = if (isCurrent) writingGuideStyle else WritingGuideStyle.NONE
             )
 
-            // Evict stale tile immediately if page contents changed (prevents erased strokes ghosting on pan/zoom!)
+            // Evict stale or recycled tile immediately if page contents changed (prevents erased strokes ghosting or recycled bitmap crash!)
             val rawExisting = pageTileCache[pData.id]
-            val existingTile = if (rawExisting != null && rawExisting.contentKey == contentKey) {
+            val existingTile = if (rawExisting != null && !rawExisting.bitmap.isRecycled && rawExisting.contentKey == contentKey) {
                 rawExisting
             } else {
-                rawExisting?.bitmap?.recycle()
+                if (rawExisting != null && !rawExisting.bitmap.isRecycled) rawExisting.bitmap.recycle()
                 pageTileCache.remove(pData.id)
                 null
             }

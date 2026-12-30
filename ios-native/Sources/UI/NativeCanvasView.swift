@@ -333,6 +333,11 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             snappedShape = nil
             snappedStrokeId = nil
         }
+        if let sid = snappedStrokeId, !page.strokes.contains(where: { $0.id == sid }) {
+            snappedShape = nil
+            snappedStrokeId = nil
+            draggingVertexIdx = -1
+        }
         if lastFitResetTrigger != store.fitResetTrigger {
             lastFitResetTrigger = store.fitResetTrigger
             fitPageToView(page)

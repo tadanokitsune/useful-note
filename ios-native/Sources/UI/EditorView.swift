@@ -21,6 +21,8 @@ struct EditorView: View {
     @State private var exportFileName = ""
     @State private var exportIncludePaper = true
     @State private var sharePayload: SharePayload? = nil
+    @State private var pendingExportMenuAction: (() -> Void)? = nil
+    @State private var pendingShareAfterExport: SharePayload? = nil
     @State private var showPhotoPicker = false
     @State private var showSettingsSheet = false
     @State private var showLassoPopover = false
@@ -473,8 +475,18 @@ struct EditorView: View {
                 }
             }
         }
-        .sheet(isPresented: $showExportMenuSheet) { exportMenuSheetView }
-        .sheet(isPresented: $showExportSheet) { exportSheetView }
+        .sheet(isPresented: $showExportMenuSheet, onDismiss: {
+            if let action = pendingExportMenuAction {
+                pendingExportMenuAction = nil
+                action()
+            }
+        }) { exportMenuSheetView }
+        .sheet(isPresented: $showExportSheet, onDismiss: {
+            if let payload = pendingShareAfterExport {
+                pendingShareAfterExport = nil
+                sharePayload = payload
+            }
+        }) { exportSheetView }
         .sheet(isPresented: $showPresentationSheet) { presentationModeSheetView }
         .sheet(isPresented: $showMarginSheet) { MarginExpandSheet(store: store) }
         .sheet(isPresented: $showPhotoPicker) {
@@ -497,13 +509,11 @@ struct EditorView: View {
         .sheet(item: $store.croppingImageItem) { imgItem in
             ImageCropSheet(store: store, item: imgItem)
         }
-        .sheet(isPresented: Binding(
-            get: { store.dictionaryLookupWord != nil },
-            set: { if !$0 { store.dictionaryLookupWord = nil } }
-        )) {
-            if let word = store.dictionaryLookupWord {
-                DictionaryLookupSheet(term: word)
-            }
+        .sheet(item: Binding<DictionaryWordItem?>(
+            get: { store.dictionaryLookupWord.map { DictionaryWordItem(term: $0) } },
+            set: { if $0 == nil { store.dictionaryLookupWord = nil } }
+        )) { item in
+            DictionaryLookupSheet(term: item.term)
         }
         .alert("マイステッカーとして保存", isPresented: $showSaveStickerAlert) {
             TextField("ステッカー名", text: $stickerNameInput)
@@ -2038,10 +2048,8 @@ struct EditorView: View {
                             guard let nb = store.currentNotebook else { return }
                             exportScopeAll = false
                             exportFileName = "\(nb.title)_P\(store.currentPageIndex + 1)"
+                            pendingExportMenuAction = { showExportSheet = true }
                             showExportMenuSheet = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                showExportSheet = true
-                            }
                         } label: {
                             HStack(spacing: 14) {
                                 Image(systemName: "doc.badge.arrow.up")
@@ -2067,10 +2075,8 @@ struct EditorView: View {
                             exportRangeStart = 1
                             exportRangeEnd = nb.pages.count
                             exportFileName = nb.title
+                            pendingExportMenuAction = { showExportSheet = true }
                             showExportMenuSheet = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                showExportSheet = true
-                            }
                         } label: {
                             HStack(spacing: 14) {
                                 Image(systemName: "book.closed")
@@ -2092,8 +2098,7 @@ struct EditorView: View {
 
                         Button {
                             guard let nb = store.currentNotebook else { return }
-                            showExportMenuSheet = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            pendingExportMenuAction = {
                                 let ok = store.repository.printNotebook(
                                     nb,
                                     includePaperBackground: exportIncludePaper,
@@ -2103,6 +2108,7 @@ struct EditorView: View {
                                     store.showBanner("プリントを開始できませんでした")
                                 }
                             }
+                            showExportMenuSheet = false
                         } label: {
                             HStack(spacing: 14) {
                                 Image(systemName: "printer")
@@ -2160,10 +2166,8 @@ struct EditorView: View {
                 flattened: exportPdfFlattened,
                 includeSearchableOcr: exportPdfSearchableOcr
             ) {
+                pendingShareAfterExport = SharePayload(items: [pdfUrl])
                 showExportSheet = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    sharePayload = SharePayload(items: [pdfUrl])
-                }
             }
         } else {
             let urls = store.repository.exportPagesAsImages(
@@ -2177,10 +2181,8 @@ struct EditorView: View {
                 customFileName: exportFileName
             )
             if !urls.isEmpty {
+                pendingShareAfterExport = SharePayload(items: urls)
                 showExportSheet = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    sharePayload = SharePayload(items: urls)
-                }
             }
         }
     }
@@ -2746,6 +2748,11 @@ private struct TextBoxEditorSheet: View {
             }
         }
     }
+}
+
+private struct DictionaryWordItem: Identifiable {
+    let term: String
+    var id: String { term }
 }
 
 private struct SharePayload: Identifiable {

@@ -26,6 +26,7 @@ struct HomeView: View {
     @State private var exportSyncDoc = SyncJsonDocument(data: Data("{}".utf8))
     @State private var showBackupExporter = false
     @State private var showBackupImporter = false
+    @State private var pendingSettingsAction: (() -> Void)? = nil
 
     @State private var renameTarget: Notebook? = nil
     @State private var renameInput: String = ""
@@ -433,30 +434,35 @@ struct HomeView: View {
         .sheet(item: $coverEditTarget) { nb in
             CoverPickerSheet(notebook: nb, store: store)
         }
-        .sheet(isPresented: $showSettingsSheet) {
+        .sheet(isPresented: $showSettingsSheet, onDismiss: {
+            if let action = pendingSettingsAction {
+                pendingSettingsAction = nil
+                action()
+            }
+        }) {
             SettingsSheet(
                 store: store,
                 onPickCloudFolder: {
+                    pendingSettingsAction = { showFolderPicker = true }
                     showSettingsSheet = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showFolderPicker = true }
                 },
                 onPickCloudSyncFile: {
+                    pendingSettingsAction = { showSyncFilePicker = true }
                     showSettingsSheet = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showSyncFilePicker = true }
                 },
                 onCreateCloudSyncFile: {
-                    showSettingsSheet = false
                     exportSyncDoc = SyncJsonDocument(data: store.buildInitialSyncFileData())
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showSyncFileCreator = true }
+                    pendingSettingsAction = { showSyncFileCreator = true }
+                    showSettingsSheet = false
                 },
                 onExportBackup: {
-                    showSettingsSheet = false
                     exportSyncDoc = SyncJsonDocument(data: store.buildInitialSyncFileData())
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showBackupExporter = true }
+                    pendingSettingsAction = { showBackupExporter = true }
+                    showSettingsSheet = false
                 },
                 onRestoreBackup: {
+                    pendingSettingsAction = { showBackupImporter = true }
                     showSettingsSheet = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showBackupImporter = true }
                 }
             )
         }
@@ -554,54 +560,72 @@ struct HomeView: View {
             }
             Button(store.tr("cancel"), role: .cancel) { renameFolderTarget = nil }
         }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: [
-                .pdf,
-                .image,
-                UTType(filenameExtension: "docx") ?? .data,
-                UTType(filenameExtension: "pptx") ?? .data
-            ]
-        ) { res in
-            if case .success(let url) = res {
-                store.importDocument(url: url, folder: selectedFolder == "ALL" ? "" : selectedFolder)
-            }
-        }
-        .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder]) { res in
-            if case .success(let url) = res {
-                store.setCloudSyncFolder(url)
-            }
-        }
-        .fileImporter(isPresented: $showSyncFilePicker, allowedContentTypes: [.json]) { res in
-            if case .success(let url) = res {
-                store.setCloudSyncFile(url)
-            }
-        }
-        .fileExporter(
-            isPresented: $showSyncFileCreator,
-            document: exportSyncDoc,
-            contentType: .json,
-            defaultFilename: "UfulNoteSync.json"
-        ) { res in
-            if case .success(let url) = res {
-                store.setCloudSyncFile(url)
-            }
-        }
-        .fileExporter(
-            isPresented: $showBackupExporter,
-            document: exportSyncDoc,
-            contentType: .json,
-            defaultFilename: "UfulNote_Backup.json"
-        ) { res in
-            if case .success = res {
-                store.showBanner("バックアップファイルを保存しました")
-            }
-        }
-        .fileImporter(isPresented: $showBackupImporter, allowedContentTypes: [.json]) { res in
-            if case .success(let url) = res {
-                store.restoreManualBackup(from: url)
-            }
-        }
+        .background(
+            Color.clear
+                .fileImporter(
+                    isPresented: $showFileImporter,
+                    allowedContentTypes: [
+                        .pdf,
+                        .image,
+                        UTType(filenameExtension: "docx") ?? .data,
+                        UTType(filenameExtension: "pptx") ?? .data
+                    ]
+                ) { res in
+                    if case .success(let url) = res {
+                        store.importDocument(url: url, folder: selectedFolder == "ALL" ? "" : selectedFolder)
+                    }
+                }
+        )
+        .background(
+            Color.clear
+                .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder]) { res in
+                    if case .success(let url) = res {
+                        store.setCloudSyncFolder(url)
+                    }
+                }
+        )
+        .background(
+            Color.clear
+                .fileImporter(isPresented: $showSyncFilePicker, allowedContentTypes: [.json]) { res in
+                    if case .success(let url) = res {
+                        store.setCloudSyncFile(url)
+                    }
+                }
+        )
+        .background(
+            Color.clear
+                .fileExporter(
+                    isPresented: $showSyncFileCreator,
+                    document: exportSyncDoc,
+                    contentType: .json,
+                    defaultFilename: "UfulNoteSync.json"
+                ) { res in
+                    if case .success(let url) = res {
+                        store.setCloudSyncFile(url)
+                    }
+                }
+        )
+        .background(
+            Color.clear
+                .fileExporter(
+                    isPresented: $showBackupExporter,
+                    document: exportSyncDoc,
+                    contentType: .json,
+                    defaultFilename: "UfulNote_Backup.json"
+                ) { res in
+                    if case .success = res {
+                        store.showBanner("バックアップファイルを保存しました")
+                    }
+                }
+        )
+        .background(
+            Color.clear
+                .fileImporter(isPresented: $showBackupImporter, allowedContentTypes: [.json]) { res in
+                    if case .success(let url) = res {
+                        store.restoreManualBackup(from: url)
+                    }
+                }
+        )
     }
 
     private var cloudIconColor: Color {

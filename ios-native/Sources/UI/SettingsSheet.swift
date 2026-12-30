@@ -215,7 +215,7 @@ struct SettingsSheet: View {
                         if let cb = onCreateCloudSyncFile { cb() }
                         else {
                             exportDoc = SettingsJsonDocument(data: store.buildInitialSyncFileData())
-                            showInternalSyncFileCreator = true
+                            DispatchQueue.main.async { showInternalSyncFileCreator = true }
                         }
                     }
                     Button("Google Drive / OneDriveの同期ファイルを選択") {
@@ -237,7 +237,7 @@ struct SettingsSheet: View {
                         if let cb = onExportBackup { cb() }
                         else {
                             exportDoc = SettingsJsonDocument(data: store.buildInitialSyncFileData())
-                            showInternalBackupExporter = true
+                            DispatchQueue.main.async { showInternalBackupExporter = true }
                         }
                     } label: {
                         Label("バックアップファイルを保存 (.json)", systemImage: "square.and.arrow.up")
@@ -302,21 +302,36 @@ struct SettingsSheet: View {
                 }
             }
         }
-        .fileImporter(isPresented: $showInternalFolderPicker, allowedContentTypes: [.folder]) { res in
-            if case .success(let url) = res { store.setCloudSyncFolder(url) }
-        }
-        .fileImporter(isPresented: $showInternalSyncFilePicker, allowedContentTypes: [.json]) { res in
-            if case .success(let url) = res { store.setCloudSyncFile(url) }
-        }
-        .fileExporter(isPresented: $showInternalSyncFileCreator, document: exportDoc, contentType: .json, defaultFilename: "UfulNoteSync.json") { res in
-            if case .success(let url) = res { store.setCloudSyncFile(url) }
-        }
-        .fileExporter(isPresented: $showInternalBackupExporter, document: exportDoc, contentType: .json, defaultFilename: "UfulNote_Backup.json") { res in
-            if case .success = res { store.showBanner("バックアップファイルを保存しました") }
-        }
-        .fileImporter(isPresented: $showInternalBackupImporter, allowedContentTypes: [.json]) { res in
-            if case .success(let url) = res { store.restoreManualBackup(from: url) }
-        }
+        .background(
+            Color.clear
+                .fileImporter(isPresented: $showInternalFolderPicker, allowedContentTypes: [.folder]) { res in
+                    if case .success(let url) = res { store.setCloudSyncFolder(url) }
+                }
+        )
+        .background(
+            Color.clear
+                .fileImporter(isPresented: $showInternalSyncFilePicker, allowedContentTypes: [.json]) { res in
+                    if case .success(let url) = res { store.setCloudSyncFile(url) }
+                }
+        )
+        .background(
+            Color.clear
+                .fileExporter(isPresented: $showInternalSyncFileCreator, document: exportDoc, contentType: .json, defaultFilename: "UfulNoteSync.json") { res in
+                    if case .success(let url) = res { store.setCloudSyncFile(url) }
+                }
+        )
+        .background(
+            Color.clear
+                .fileExporter(isPresented: $showInternalBackupExporter, document: exportDoc, contentType: .json, defaultFilename: "UfulNote_Backup.json") { res in
+                    if case .success = res { store.showBanner("バックアップファイルを保存しました") }
+                }
+        )
+        .background(
+            Color.clear
+                .fileImporter(isPresented: $showInternalBackupImporter, allowedContentTypes: [.json]) { res in
+                    if case .success(let url) = res { store.restoreManualBackup(from: url) }
+                }
+        )
     }
 }
 
