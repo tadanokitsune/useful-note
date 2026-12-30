@@ -1474,7 +1474,8 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         st.multiTouchMoved += Math.hypot(dx, dy);
 
         if (!p.zoomLockEnabled && st.pinchStartDist > 10) {
-          const newScale = Math.max(0.35, Math.min(8.0, st.pinchStartScale * (dist / st.pinchStartDist)));
+          const maxScale = Math.max(v.fitScale * 6.0, 12.0);
+          const newScale = Math.max(0.35, Math.min(maxScale, st.pinchStartScale * (dist / st.pinchStartDist)));
           const ratio = newScale / v.scale;
           v.panX = midX - (midX - v.panX) * ratio + dx;
           v.panY = midY - (midY - v.panY) * ratio + dy;
@@ -2033,7 +2034,8 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         if (p.zoomLockEnabled) return;
         const factor = Math.exp(-e.deltaY * 0.008);
         const clampedFactor = Math.max(0.8, Math.min(1.25, factor));
-        const newScale = Math.max(0.35, Math.min(8.0, v.scale * clampedFactor));
+        const maxScale = Math.max(v.fitScale * 6.0, 12.0);
+        const newScale = Math.max(0.35, Math.min(maxScale, v.scale * clampedFactor));
         const ratio = newScale / v.scale;
         v.panX = cssX - (cssX - v.panX) * ratio;
         v.panY = cssY - (cssY - v.panY) * ratio;
@@ -2073,7 +2075,8 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       const cssX = typeof e.clientX === 'number' && e.clientX > 0 ? e.clientX - rect.left : gestureAnchorX;
       const cssY = typeof e.clientY === 'number' && e.clientY > 0 ? e.clientY - rect.top : gestureAnchorY;
       const v = viewRef.current;
-      const newScale = Math.max(0.35, Math.min(8.0, gestureStartScale * gScale));
+      const maxScale = Math.max(v.fitScale * 6.0, 12.0);
+      const newScale = Math.max(0.35, Math.min(maxScale, gestureStartScale * gScale));
       const ratio = newScale / v.scale;
       v.panX = cssX - (cssX - v.panX) * ratio;
       v.panY = cssY - (cssY - v.panY) * ratio;

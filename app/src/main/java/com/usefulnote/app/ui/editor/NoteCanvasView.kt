@@ -443,7 +443,7 @@ class NoteCanvasView(context: Context) : View(context) {
                 if (kotlin.math.abs(factor - 1f) > 0.02f) {
                     multiTouchMovedDist += 30f
                 }
-                val newScale = (zoomScale * factor).coerceIn(minZoomScale(), 8.0f)
+                val newScale = (zoomScale * factor).coerceIn(minZoomScale(), maxZoomScale())
                 val ratio = newScale / zoomScale
                 val fx = detector.focusX
                 val fy = detector.focusY
@@ -660,6 +660,10 @@ class NoteCanvasView(context: Context) : View(context) {
         if (width <= 0 || height <= 0) return 0.3f
         val fit = min((width - 40f) / page.widthPt, (height - 40f) / page.heightPt)
         return (fit * 0.7f).coerceAtLeast(0.2f)
+    }
+
+    private fun maxZoomScale(): Float {
+        return max(fitBaselineScale * 6.0f, 12.0f)
     }
 
     private fun viewToPage(vx: Float, vy: Float): Pair<Float, Float> {
