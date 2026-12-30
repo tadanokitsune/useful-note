@@ -318,9 +318,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   value={stabilizationToPercent(stab)}
                   onChange={(e) => {
                     const pct = parseInt(e.target.value, 10);
-                    const nextCfg = stabilizationFromPercent(pct, stab.tailFlickCorrection);
+                    const nextCfg = {
+                      ...stabilizationFromPercent(pct, stab.tailFlickCorrection),
+                      pressureSensitivity: stab.pressureSensitivity ?? 0.5,
+                    };
                     onUpdatePreferences({
                       stabilization: nextCfg,
+                      penStabilizations: {
+                        ...(preferences.penStabilizations || {}),
+                        [stabEditPen]: nextCfg,
+                      },
+                    });
+                  }}
+                />
+                <div className="meter-ticks">
+                  <span>0%</span>
+                  <span>25%</span>
+                  <span>50%</span>
+                  <span>75%</span>
+                  <span>100%</span>
+                </div>
+              </div>
+
+              <div className="form-row">
+                <div className="row-between">
+                  <label>{t(`pen_${stabEditPen}`)} — 筆圧検知</label>
+                  <strong style={{ fontSize: 13, color: 'var(--accent)' }}>
+                    {(() => {
+                      const pct = Math.round((stab.pressureSensitivity ?? (stabEditPen === 'BALLPOINT' || stabEditPen === 'HIGHLIGHTER' ? 0 : 0.5)) * 100);
+                      return pct === 0 ? '0% (OFF)' : pct === 100 ? '100% (MAX)' : `${pct}%`;
+                    })()}
+                  </strong>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round((stab.pressureSensitivity ?? (stabEditPen === 'BALLPOINT' || stabEditPen === 'HIGHLIGHTER' ? 0 : 0.5)) * 100)}
+                  onChange={(e) => {
+                    const sens = parseInt(e.target.value, 10) / 100;
+                    const nextCfg = { ...stab, pressureSensitivity: sens };
+                    onUpdatePreferences({
                       penStabilizations: {
                         ...(preferences.penStabilizations || {}),
                         [stabEditPen]: nextCfg,

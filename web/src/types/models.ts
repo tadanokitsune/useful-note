@@ -199,6 +199,7 @@ export interface StabilizationConfig {
   tailFlickStrength: number;
   cornerPreservation: number;
   velocityWidthDynamics: number;
+  pressureSensitivity?: number;
 }
 
 export interface PenQuickBarConfig {

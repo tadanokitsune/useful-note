@@ -405,8 +405,46 @@ fun PenSettingsSheet(
                             com.usefulnote.app.model.StabilizationConfig.fromPercent(
                                 percent = p,
                                 velocityDynamics = cur.velocityWidthDynamics,
-                                preserveTailFlick = cur.tailFlickCorrection
+                                preserveTailFlick = cur.tailFlickCorrection,
+                                pressureSensitivity = cur.pressureSensitivity
                             )
+                        }
+                    },
+                    valueRange = 0f..100f,
+                    steps = 19
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    listOf("0%", "25%", "50%", "75%", "100%").forEach { tick ->
+                        Text(tick, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                val pressPercent = stab.pressurePercent()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("${stabEditPenType.labelJa} の筆圧検知", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = when (pressPercent) {
+                            0 -> "0% (OFF)"
+                            100 -> "100% (MAX)"
+                            else -> "${pressPercent}%"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = pressPercent.toFloat(),
+                    onValueChange = { v ->
+                        val p = (v / 5f).roundToInt() * 5
+                        onUpdateStabilizationForPen(stabEditPenType) { cur ->
+                            cur.copy(pressureSensitivity = p / 100f)
                         }
                     },
                     valueRange = 0f..100f,

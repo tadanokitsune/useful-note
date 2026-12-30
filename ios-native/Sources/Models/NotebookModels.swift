@@ -730,17 +730,60 @@ struct StabilizationConfig: Codable, Equatable {
     var tailFlickStrength: Double = 0.55
     var cornerPreservation: Double = 0.6
     var velocityWidthDynamics: Double = 0.5
+    var pressureSensitivity: Double = 0.5
 
-    static func preset(_ level: StabilizationLevel) -> StabilizationConfig {
+    init(
+        level: StabilizationLevel = .MEDIUM,
+        smoothingStrength: Double = 0.45,
+        jitterFilterStrength: Double = 0.35,
+        tailFlickCorrection: Bool = true,
+        tailFlickStrength: Double = 0.55,
+        cornerPreservation: Double = 0.6,
+        velocityWidthDynamics: Double = 0.5,
+        pressureSensitivity: Double = 0.5
+    ) {
+        self.level = level
+        self.smoothingStrength = smoothingStrength
+        self.jitterFilterStrength = jitterFilterStrength
+        self.tailFlickCorrection = tailFlickCorrection
+        self.tailFlickStrength = tailFlickStrength
+        self.cornerPreservation = cornerPreservation
+        self.velocityWidthDynamics = velocityWidthDynamics
+        self.pressureSensitivity = pressureSensitivity
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        level = (try? c.decode(StabilizationLevel.self, forKey: .level)) ?? .MEDIUM
+        smoothingStrength = try c.decodeIfPresent(Double.self, forKey: .smoothingStrength) ?? 0.45
+        jitterFilterStrength = try c.decodeIfPresent(Double.self, forKey: .jitterFilterStrength) ?? 0.35
+        tailFlickCorrection = try c.decodeIfPresent(Bool.self, forKey: .tailFlickCorrection) ?? true
+        tailFlickStrength = try c.decodeIfPresent(Double.self, forKey: .tailFlickStrength) ?? 0.55
+        cornerPreservation = try c.decodeIfPresent(Double.self, forKey: .cornerPreservation) ?? 0.6
+        velocityWidthDynamics = try c.decodeIfPresent(Double.self, forKey: .velocityWidthDynamics) ?? 0.5
+        pressureSensitivity = try c.decodeIfPresent(Double.self, forKey: .pressureSensitivity) ?? 0.5
+    }
+
+    static func defaultPressure(for pen: PenType) -> Double {
+        switch pen {
+        case .BALLPOINT: return 0.0
+        case .FOUNTAIN: return 0.60
+        case .BRUSH: return 0.85
+        case .PENCIL: return 0.55
+        case .HIGHLIGHTER: return 0.0
+        }
+    }
+
+    static func preset(_ level: StabilizationLevel, pressureSensitivity: Double = 0.5) -> StabilizationConfig {
         switch level {
         case .OFF:
-            return StabilizationConfig(level: .OFF, smoothingStrength: 0, jitterFilterStrength: 0, tailFlickCorrection: false, tailFlickStrength: 0, cornerPreservation: 1, velocityWidthDynamics: 0.35)
+            return StabilizationConfig(level: .OFF, smoothingStrength: 0, jitterFilterStrength: 0, tailFlickCorrection: false, tailFlickStrength: 0, cornerPreservation: 1, velocityWidthDynamics: 0.35, pressureSensitivity: pressureSensitivity)
         case .WEAK:
-            return StabilizationConfig(level: .WEAK, smoothingStrength: 0.25, jitterFilterStrength: 0.2, tailFlickCorrection: true, tailFlickStrength: 0.35, cornerPreservation: 0.75, velocityWidthDynamics: 0.45)
+            return StabilizationConfig(level: .WEAK, smoothingStrength: 0.25, jitterFilterStrength: 0.2, tailFlickCorrection: true, tailFlickStrength: 0.35, cornerPreservation: 0.75, velocityWidthDynamics: 0.45, pressureSensitivity: pressureSensitivity)
         case .MEDIUM:
-            return StabilizationConfig(level: .MEDIUM, smoothingStrength: 0.45, jitterFilterStrength: 0.35, tailFlickCorrection: true, tailFlickStrength: 0.55, cornerPreservation: 0.6, velocityWidthDynamics: 0.5)
+            return StabilizationConfig(level: .MEDIUM, smoothingStrength: 0.45, jitterFilterStrength: 0.35, tailFlickCorrection: true, tailFlickStrength: 0.55, cornerPreservation: 0.6, velocityWidthDynamics: 0.5, pressureSensitivity: pressureSensitivity)
         case .STRONG:
-            return StabilizationConfig(level: .STRONG, smoothingStrength: 0.70, jitterFilterStrength: 0.55, tailFlickCorrection: true, tailFlickStrength: 0.75, cornerPreservation: 0.5, velocityWidthDynamics: 0.55)
+            return StabilizationConfig(level: .STRONG, smoothingStrength: 0.70, jitterFilterStrength: 0.55, tailFlickCorrection: true, tailFlickStrength: 0.75, cornerPreservation: 0.5, velocityWidthDynamics: 0.55, pressureSensitivity: pressureSensitivity)
         }
     }
 
@@ -749,9 +792,13 @@ struct StabilizationConfig: Codable, Equatable {
         return min(100, max(0, Int(round((smoothingStrength / 0.88) * 100.0))))
     }
 
-    static func fromPercent(_ percent: Int) -> StabilizationConfig {
+    var pressurePercent: Int {
+        min(100, max(0, Int(round(pressureSensitivity * 100.0))))
+    }
+
+    static func fromPercent(_ percent: Int, preservingPressure: Double = 0.5) -> StabilizationConfig {
         let p = min(100, max(0, percent))
-        if p == 0 { return .preset(.OFF) }
+        if p == 0 { return .preset(.OFF, pressureSensitivity: preservingPressure) }
         let t = Double(p) / 100.0
         let lvl: StabilizationLevel = p <= 35 ? .WEAK : (p <= 68 ? .MEDIUM : .STRONG)
         return StabilizationConfig(
@@ -761,7 +808,8 @@ struct StabilizationConfig: Codable, Equatable {
             tailFlickCorrection: true,
             tailFlickStrength: t * 0.85,
             cornerPreservation: 1.0 - t * 0.55,
-            velocityWidthDynamics: 0.4 + t * 0.25
+            velocityWidthDynamics: 0.4 + t * 0.25,
+            pressureSensitivity: preservingPressure
         )
     }
 }
@@ -980,7 +1028,12 @@ struct AppPreferences: Codable, Equatable {
     }
 
     func stabilization(for pen: PenType) -> StabilizationConfig {
-        penStabilizations[pen.rawValue] ?? stabilization
+        if let custom = penStabilizations[pen.rawValue] {
+            return custom
+        }
+        var fallback = stabilization
+        fallback.pressureSensitivity = StabilizationConfig.defaultPressure(for: pen)
+        return fallback
     }
 
     func barConfig(for pen: PenType) -> PenQuickBarConfig {

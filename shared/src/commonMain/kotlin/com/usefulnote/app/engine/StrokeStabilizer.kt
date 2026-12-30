@@ -283,35 +283,50 @@ class StrokeStabilizer(
         prevWidth: Float,
         progress: Float
     ): Float {
-        if (!penType.usesPressureAndVelocity) return baseWidth
+        if (penType == PenType.HIGHLIGHTER) return baseWidth
+
+        val pSens = config.pressureSensitivity.coerceIn(0f, 1f)
+        val stylusPressScale = if (isStylusInput && pSens > 0.001f) {
+            val norm = (pressure.coerceIn(0.05f, 1f) - 0.42f) * 2.0f
+            (1.0f + norm * (0.78f * pSens)).coerceIn(0.28f, 1.85f)
+        } else {
+            1.0f
+        }
+
+        if (penType == PenType.BALLPOINT) {
+            val target = (baseWidth * stylusPressScale).coerceIn(baseWidth * 0.28f, baseWidth * 1.85f)
+            return prevWidth * 0.65f + target * 0.35f
+        }
 
         val dyn = config.velocityWidthDynamics.coerceIn(0f, 1f)
         // Normalize velocity: typical phone finger writing is 0.05..0.9 pt/ms
         val velFactor = (1f - (velocity / 0.85f).coerceIn(0f, 1f)) // slow=1, fast=0
-        val pressFactor = if (isStylusInput) pressure.coerceIn(0.15f, 1f) else (0.35f + 0.65f * velFactor)
+        val pressFactor = if (isStylusInput) {
+            (0.5f * (1f - pSens) + pressure.coerceIn(0.15f, 1f) * pSens)
+        } else {
+            (0.35f + 0.65f * velFactor)
+        }
 
         val targetWidth = when (penType) {
             PenType.FOUNTAIN -> {
-                // Classic 35° calligraphy nib modulation + velocity feel
                 val nibAngle = (35.0 * PI / 180.0).toFloat()
                 val nibFactor = 0.72f + 0.38f * abs(sin(angle - nibAngle))
                 val speedMod = 0.88f + 0.24f * pressFactor
-                baseWidth * (1f - dyn + dyn * nibFactor * speedMod)
+                baseWidth * (1f - dyn + dyn * nibFactor * speedMod) * stylusPressScale
             }
             PenType.BRUSH -> {
-                // Expressive calligraphy brush: slow/heavy = thick, fast/light = thin
                 val brushScale = 0.48f + 0.92f * pressFactor.pow(1.1f)
-                baseWidth * (1f - dyn + dyn * brushScale)
+                baseWidth * (1f - dyn + dyn * brushScale) * (0.85f + 0.15f * stylusPressScale)
             }
             PenType.PENCIL -> {
                 val pencilScale = 0.78f + 0.34f * pressFactor
-                baseWidth * pencilScale
+                baseWidth * pencilScale * stylusPressScale
             }
             else -> baseWidth
         }
 
         // Smooth width transitions to avoid abrupt bulges
-        val clamped = targetWidth.coerceIn(baseWidth * 0.32f, baseWidth * 1.50f)
+        val clamped = targetWidth.coerceIn(baseWidth * 0.28f, baseWidth * 1.80f)
         return prevWidth * 0.68f + clamped * 0.32f
     }
 

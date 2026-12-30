@@ -101,7 +101,8 @@ data class StabilizationConfig(
     val tailFlickCorrection: Boolean = StabilizationLevel.MAX.tailFlickCorrection,
     val tailFlickStrength: Float = StabilizationLevel.MAX.tailFlickStrength,
     val cornerPreservation: Float = StabilizationLevel.MAX.cornerPreservation,
-    val velocityWidthDynamics: Float = 0.65f
+    val velocityWidthDynamics: Float = 0.65f,
+    val pressureSensitivity: Float = 0.5f
 ) {
     fun toPercent(): Int {
         if (level == StabilizationLevel.OFF || smoothingStrength <= 0.001f) return 0
@@ -109,8 +110,14 @@ data class StabilizationConfig(
         return ((smoothingStrength / 0.88f) * 100f).toInt().coerceIn(0, 100)
     }
 
+    fun pressurePercent(): Int = (pressureSensitivity * 100f).toInt().coerceIn(0, 100)
+
     companion object {
-        fun fromLevel(level: StabilizationLevel, velocityDynamics: Float = 0.65f): StabilizationConfig {
+        fun fromLevel(
+            level: StabilizationLevel,
+            velocityDynamics: Float = 0.65f,
+            pressureSensitivity: Float = 0.5f
+        ): StabilizationConfig {
             return StabilizationConfig(
                 level = level,
                 smoothingStrength = level.smoothing,
@@ -118,15 +125,21 @@ data class StabilizationConfig(
                 tailFlickCorrection = level.tailFlickCorrection,
                 tailFlickStrength = level.tailFlickStrength,
                 cornerPreservation = level.cornerPreservation,
-                velocityWidthDynamics = velocityDynamics
+                velocityWidthDynamics = velocityDynamics,
+                pressureSensitivity = pressureSensitivity
             )
         }
 
-        fun fromPercent(percent: Int, velocityDynamics: Float = 0.65f, preserveTailFlick: Boolean? = null): StabilizationConfig {
+        fun fromPercent(
+            percent: Int,
+            velocityDynamics: Float = 0.65f,
+            preserveTailFlick: Boolean? = null,
+            pressureSensitivity: Float = 0.5f
+        ): StabilizationConfig {
             val p = percent.coerceIn(0, 100)
-            if (p == 0) return fromLevel(StabilizationLevel.OFF, velocityDynamics)
+            if (p == 0) return fromLevel(StabilizationLevel.OFF, velocityDynamics, pressureSensitivity)
             if (p == 100) {
-                val m = fromLevel(StabilizationLevel.MAX, velocityDynamics)
+                val m = fromLevel(StabilizationLevel.MAX, velocityDynamics, pressureSensitivity)
                 return if (preserveTailFlick != null) m.copy(tailFlickCorrection = preserveTailFlick) else m
             }
             val t = p / 100f
@@ -143,7 +156,8 @@ data class StabilizationConfig(
                 tailFlickCorrection = preserveTailFlick ?: true,
                 tailFlickStrength = t * 0.85f,
                 cornerPreservation = 1.0f - t * 0.55f,
-                velocityWidthDynamics = velocityDynamics
+                velocityWidthDynamics = velocityDynamics,
+                pressureSensitivity = pressureSensitivity
             )
         }
     }

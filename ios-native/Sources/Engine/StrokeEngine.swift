@@ -66,24 +66,39 @@ final class StrokeStabilizer {
         // Subtle natural calligraphy start/end taper for Fountain & Brush
         if penType == .FOUNTAIN || penType == .BRUSH {
             let startBoost = penType == .BRUSH ? 1.14 : 1.08
-            let headCount = min(4, smoothed.count)
+            let headCount = min(5, smoothed.count)
             for i in 0..<headCount {
                 let t = Double(i) / Double(max(1, headCount - 1))
-                let boost = startBoost - (startBoost - 1.0) * t
+                let st = t * t * (3.0 - 2.0 * t)
+                let boost = startBoost - (startBoost - 1.0) * st
                 smoothed[i].width = smoothed[i].width * boost
             }
-            // Detect flick ("harai") vs stop ("tome") at end
-            if smoothed.count >= 5 {
+            // Detect flick ("harai") vs stop ("tome") at end using smooth distance-based taper
+            if smoothed.count >= 4 {
                 let n = smoothed.count
-                let tailDist = hypot(smoothed[n - 1].x - smoothed[n - 3].x, smoothed[n - 1].y - smoothed[n - 3].y)
-                let tailDt = max(1.0, Double(smoothed[n - 1].timestampMs - smoothed[n - 3].timestampMs))
+                let lookback = min(3, n - 1)
+                let tailDist = hypot(smoothed[n - 1].x - smoothed[n - 1 - lookback].x, smoothed[n - 1].y - smoothed[n - 1 - lookback].y)
+                let tailDt = max(1.0, Double(smoothed[n - 1].timestampMs - smoothed[n - 1 - lookback].timestampMs))
                 let endVel = tailDist / tailDt
-                if endVel > 0.55 {
-                    let taperCount = min(5, n / 2)
-                    for k in 0..<taperCount {
-                        let idx = n - 1 - k
-                        let factor = max(0.28, Double(k + 1) / Double(taperCount + 1))
-                        smoothed[idx].width *= factor
+                if endVel > 0.48 {
+                    // Measure arc length backwards over the last ~20..32pt and apply smoothstep taper
+                    let taperLen = min(34.0, max(12.0, endVel * 22.0))
+                    var accDist = 0.0
+                    var startIdx = n - 1
+                    while startIdx > 1 && accDist < taperLen {
+                        accDist += hypot(smoothed[startIdx].x - smoothed[startIdx - 1].x, smoothed[startIdx].y - smoothed[startIdx - 1].y)
+                        startIdx -= 1
+                    }
+                    let totalArc = max(1.0, accDist)
+                    var dFromEnd = 0.0
+                    for idx in stride(from: n - 1, through: startIdx, by: -1) {
+                        if idx < n - 1 {
+                            dFromEnd += hypot(smoothed[idx + 1].x - smoothed[idx].x, smoothed[idx + 1].y - smoothed[idx].y)
+                        }
+                        let u = min(1.0, max(0.0, dFromEnd / totalArc)) // 0 at tip, 1 at taper start
+                        let smooth = u * u * (3.0 - 2.0 * u)
+                        let factor = 0.14 + 0.86 * smooth
+                        smoothed[idx].width = max(0.32, smoothed[idx].width * factor)
                     }
                 }
             }
@@ -92,16 +107,27 @@ final class StrokeStabilizer {
     }
 
     private func computeWidth(velocity: Double, pressure: Double, isStart: Bool) -> Double {
-        if penType == .HIGHLIGHTER || penType == .BALLPOINT {
+        if penType == .HIGHLIGHTER {
             return baseWidth
         }
+        let pSens = max(0.0, min(1.0, config.pressureSensitivity))
+        // Natural Apple Pencil pressure curve: 0% = uniform width, 100% = wide dynamic range
+        let pressFactor: Double
+        if isPrecisionPointer && pSens > 0.001 {
+            let norm = (pressure - 0.42) * 2.0 // roughly -0.74 .. +1.16
+            pressFactor = max(0.26, min(1.85, 1.0 + norm * (0.78 * pSens)))
+        } else {
+            pressFactor = 1.0
+        }
+        if penType == .BALLPOINT {
+            return max(0.35, baseWidth * pressFactor)
+        }
         if penType == .PENCIL {
-            return baseWidth * (0.78 + 0.36 * pressure)
+            return max(0.35, baseWidth * pressFactor)
         }
         let velFactor = max(0.55, min(1.18, 1.08 - velocity * 0.22 * config.velocityWidthDynamics))
-        let pressFactor = isPrecisionPointer ? (0.65 + 0.65 * pressure) : 1.0
-        let startFactor = isStart ? (penType == .BRUSH ? 1.12 : 1.06) : 1.0
-        return max(0.4, baseWidth * velFactor * pressFactor * startFactor)
+        let startFactor = isStart ? (penType == .BRUSH ? 1.10 : 1.05) : 1.0
+        return max(0.35, baseWidth * velFactor * pressFactor * startFactor)
     }
 }
 

@@ -1177,7 +1177,8 @@ struct EditorView: View {
             Text("太さ: \(String(format: "%.1f", store.penSettings.widthPt)) pt").font(.caption.bold())
             Slider(value: $store.penSettings.widthPt, in: 0.5...12.0, step: 0.2)
 
-            let stabPct = store.preferences.stabilization(for: store.penSettings.penType).percent
+            let curStabCfg = store.preferences.stabilization(for: store.penSettings.penType)
+            let stabPct = curStabCfg.percent
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("手ブレ補正（このペン専用）").font(.caption.bold()).foregroundStyle(.secondary)
@@ -1191,7 +1192,41 @@ struct EditorView: View {
                         get: { Double(stabPct) },
                         set: { v in
                             let p = Int(round(v))
-                            store.updatePreferences { $0.penStabilizations[store.penSettings.penType.rawValue] = .fromPercent(p) }
+                            let curP = store.preferences.stabilization(for: store.penSettings.penType).pressureSensitivity
+                            store.updatePreferences {
+                                $0.penStabilizations[store.penSettings.penType.rawValue] = .fromPercent(p, preservingPressure: curP)
+                            }
+                        }
+                    ),
+                    in: 0...100,
+                    step: 5
+                )
+                HStack {
+                    Text("0%"); Spacer(); Text("25%"); Spacer(); Text("50%"); Spacer(); Text("75%"); Spacer(); Text("100%")
+                }
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
+            }
+
+            let pressPct = curStabCfg.pressurePercent
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("筆圧検知（このペン専用）").font(.caption.bold()).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(pressPct == 0 ? "0% (OFF)" : (pressPct == 100 ? "100% (MAX)" : "\(pressPct)%"))
+                        .font(.caption.bold().monospacedDigit())
+                        .foregroundStyle(Color.accentColor)
+                }
+                Slider(
+                    value: Binding(
+                        get: { Double(pressPct) },
+                        set: { v in
+                            let sens = Double(Int(round(v))) / 100.0
+                            store.updatePreferences { prefs in
+                                var cfg = prefs.stabilization(for: store.penSettings.penType)
+                                cfg.pressureSensitivity = sens
+                                prefs.penStabilizations[store.penSettings.penType.rawValue] = cfg
+                            }
                         }
                     ),
                     in: 0...100,

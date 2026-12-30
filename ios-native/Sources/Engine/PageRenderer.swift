@@ -281,8 +281,16 @@ enum PageRenderer {
             return
         }
 
-        // Uniform-width fast path for dashed/dotted/ballpoint/snapped shapes
-        if stroke.lineStyle != .SOLID || stroke.penType == .BALLPOINT || stroke.isShape || stroke.isStraightLine {
+        // Detect if stroke actually has varying widths (pressure or calligraphy taper)
+        let hasVaryingWidth: Bool = {
+            if stroke.lineStyle != .SOLID || stroke.isShape || stroke.isStraightLine { return false }
+            if stroke.penType == .FOUNTAIN || stroke.penType == .BRUSH || stroke.penType == .PENCIL { return true }
+            guard let w0 = stroke.points.first?.width else { return false }
+            return stroke.points.contains { abs($0.width - w0) > 0.08 }
+        }()
+
+        // Uniform-width fast path for dashed/dotted/uniform ballpoint/snapped shapes
+        if !hasVaryingWidth {
             ctx.setLineWidth(CGFloat(stroke.baseWidth))
             ctx.move(to: CGPoint(x: stroke.points[0].x, y: stroke.points[0].y))
             for i in 1..<stroke.points.count {
@@ -296,19 +304,124 @@ enum PageRenderer {
             }
             ctx.strokePath()
         } else {
-            // Variable-width smooth calligraphic rendering for Fountain, Brush & Pencil
-            for i in 1..<stroke.points.count {
-                let p0 = stroke.points[i - 1]
-                let p1 = stroke.points[i]
-                let w = CGFloat(max(0.4, (p0.width + p1.width) * 0.5))
-                ctx.setLineWidth(w)
-                ctx.move(to: CGPoint(x: p0.x, y: p0.y))
-                ctx.addLine(to: CGPoint(x: p1.x, y: p1.y))
-                ctx.strokePath()
-            }
+            // Smooth variable-width ribbon outline fill (zero stepping on flicks/harai & pressure transitions!)
+            drawSmoothVariableWidthRibbon(in: ctx, points: stroke.points)
         }
 
         ctx.restoreGState()
+    }
+
+    private static func drawSmoothVariableWidthRibbon(in ctx: CGContext, points: [StrokePoint]) {
+        guard points.count >= 2 else { return }
+
+        // 1. Subdivide long segments (e.g. fast flick/harai tails) & smoothly interpolate width
+        var dense: [(x: CGFloat, y: CGFloat, r: CGFloat)] = []
+        dense.reserveCapacity(points.count * 2)
+        for i in 0..<points.count {
+            let p = points[i]
+            let r = CGFloat(max(0.16, p.width * 0.5))
+            if i == 0 {
+                dense.append((CGFloat(p.x), CGFloat(p.y), r))
+            } else {
+                let prev = dense[dense.count - 1]
+                let dx = CGFloat(p.x) - prev.x
+                let dy = CGFloat(p.y) - prev.y
+                let dist = hypot(dx, dy)
+                if dist < 0.2 {
+                    // Update radius if stationary
+                    dense[dense.count - 1].r = max(prev.r, r)
+                    continue
+                }
+                let steps = max(1, min(12, Int(ceil(dist / 2.0))))
+                if steps == 1 {
+                    dense.append((CGFloat(p.x), CGFloat(p.y), r))
+                } else {
+                    for s in 1...steps {
+                        let t = CGFloat(s) / CGFloat(steps)
+                        // Smoothstep width interpolation eliminates any stair-stepping
+                        let st = t * t * (3.0 - 2.0 * t)
+                        dense.append((
+                            prev.x + dx * t,
+                            prev.y + dy * t,
+                            prev.r + (r - prev.r) * st
+                        ))
+                    }
+                }
+            }
+        }
+
+        guard dense.count >= 2 else {
+            let p = dense[0]
+            ctx.fillEllipse(in: CGRect(x: p.x - p.r, y: p.y - p.r, width: p.r * 2, height: p.r * 2))
+            return
+        }
+
+        // 2. Build left & right smooth offset edges along smoothed tangents
+        let n = dense.count
+        var leftPts: [CGPoint] = []
+        var rightPts: [CGPoint] = []
+        leftPts.reserveCapacity(n)
+        rightPts.reserveCapacity(n)
+
+        var lastNx: CGFloat = 0
+        var lastNy: CGFloat = 1
+
+        for i in 0..<n {
+            let pPrev = dense[max(0, i - 1)]
+            let pNext = dense[min(n - 1, i + 1)]
+            let tx = pNext.x - pPrev.x
+            let ty = pNext.y - pPrev.y
+            let len = hypot(tx, ty)
+            let nx: CGFloat
+            let ny: CGFloat
+            if len > 0.001 {
+                nx = -ty / len
+                ny = tx / len
+                lastNx = nx
+                lastNy = ny
+            } else {
+                nx = lastNx
+                ny = lastNy
+            }
+            let c = dense[i]
+            leftPts.append(CGPoint(x: c.x + nx * c.r, y: c.y + ny * c.r))
+            rightPts.append(CGPoint(x: c.x - nx * c.r, y: c.y - ny * c.r))
+        }
+
+        // 3. Construct closed smooth polygon ribbon with rounded start/end caps
+        let path = CGMutablePath()
+        let firstC = dense[0]
+        let startAngleR = atan2(rightPts[0].y - firstC.y, rightPts[0].x - firstC.x)
+        let startAngleL = atan2(leftPts[0].y - firstC.y, leftPts[0].x - firstC.x)
+        path.addArc(center: CGPoint(x: firstC.x, y: firstC.y), radius: firstC.r, startAngle: startAngleR, endAngle: startAngleL, clockwise: false)
+
+        // Left outline forward (quadratic midpoint smoothing)
+        for i in 1..<n {
+            let prev = leftPts[i - 1]
+            let curr = leftPts[i]
+            let mid = CGPoint(x: (prev.x + curr.x) * 0.5, y: (prev.y + curr.y) * 0.5)
+            path.addQuadCurve(to: mid, control: prev)
+        }
+        path.addLine(to: leftPts[n - 1])
+
+        // End round cap (razor-smooth fine tip on harai, natural round stop on tome)
+        let lastC = dense[n - 1]
+        let endAngleL = atan2(leftPts[n - 1].y - lastC.y, leftPts[n - 1].x - lastC.x)
+        let endAngleR = atan2(rightPts[n - 1].y - lastC.y, rightPts[n - 1].x - lastC.x)
+        path.addArc(center: CGPoint(x: lastC.x, y: lastC.y), radius: lastC.r, startAngle: endAngleL, endAngle: endAngleR, clockwise: false)
+
+        // Right outline backward (quadratic midpoint smoothing)
+        for i in stride(from: n - 2, through: 0, by: -1) {
+            let prev = rightPts[i + 1]
+            let curr = rightPts[i]
+            let mid = CGPoint(x: (prev.x + curr.x) * 0.5, y: (prev.y + curr.y) * 0.5)
+            path.addQuadCurve(to: mid, control: prev)
+        }
+        path.addLine(to: rightPts[0])
+        path.closeSubpath()
+
+        ctx.addPath(path)
+        ctx.fillPath(using: .winding)
     }
 
     static func drawPastedImage(in ctx: CGContext, item: PastedImage, image: UIImage?) {
