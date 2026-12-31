@@ -936,7 +936,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             let width = store.penSettings.widthPt
             let colorArgb = store.penSettings.colorArgb
             let lineStyle = store.penSettings.lineStyle
-            if store.shapeToolMode == .LINE_CURVE_ARROW {
+            if store.shapeToolMode == .LINE_CURVE_ARROW || store.shapeToolMode == .CURVE {
                 let stab = StrokeStabilizer(config: .preset(.MEDIUM), penType: .BALLPOINT, baseWidth: width, isPrecisionPointer: isPencil)
                 let ts = Int64(Date().timeIntervalSince1970 * 1000)
                 let pts = stab.addPoint(x: Double(pt.x), y: Double(pt.y), pressure: 0.65, timestampMs: ts)
@@ -1361,6 +1361,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                 st,
                 mode: store.shapeToolMode,
                 arrowMode: store.shapeArrowMode,
+                curvePreset: store.shapeCurvePreset,
                 existingStrokes: activePage?.strokes ?? [],
                 autoFill: store.preferences.autoFillClosedShapes
             )

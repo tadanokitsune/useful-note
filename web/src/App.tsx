@@ -70,6 +70,7 @@ import {
   Group,
   Ungroup,
   Globe,
+  Activity,
 } from 'lucide-react';
 import type {
   ActiveTool,
@@ -80,6 +81,7 @@ import type {
   HighlighterSettings,
   LassoMode,
   LassoSelectionDto,
+  MathCurvePreset,
   Notebook,
   PageData,
   PaperBackgroundColor,
@@ -89,6 +91,7 @@ import type {
   PenSettings,
   PenType,
   RectBounds,
+  ShapeToolMode,
   StabilizationLevel,
   StickerItem,
   Stroke,
@@ -101,6 +104,7 @@ import {
   COVER_TEMPLATES,
   FOLDER_COLOR_PALETTE,
   hexToArgb,
+  MATH_CURVE_PRESETS,
   PAPER_BG_COLORS,
   PAPER_SIZES,
   PAPER_TEMPLATES,
@@ -201,9 +205,12 @@ export default function App() {
   const [presentationMirrorMode, setPresentationMirrorMode] = useState<'FULL_SCREEN' | 'PRESENTER_PAGE' | 'FULL_PAGE'>('PRESENTER_PAGE');
   const [showPresentationModal, setShowPresentationModal] = useState(false);
   const hideEditorChrome = isPresentation && presentationMirrorMode !== 'FULL_SCREEN';
-  const [shapeToolMode, setShapeToolMode] = useState<'LINE_CURVE_ARROW' | 'RECTANGLE' | 'ELLIPSE'>('LINE_CURVE_ARROW');
+  const [shapeToolMode, setShapeToolMode] = useState<ShapeToolMode>('LINE_CURVE_ARROW');
   const [shapeArrowMode, setShapeArrowMode] = useState<'NONE' | 'END' | 'BOTH'>('NONE');
+  const [shapeCurvePreset, setShapeCurvePreset] = useState<MathCurvePreset>('PARABOLA');
   const [showShapeSettingsPopover, setShowShapeSettingsPopover] = useState(false);
+  const [showCurvePresetPopover, setShowCurvePresetPopover] = useState(false);
+  const [showShapeWidthPopover, setShowShapeWidthPopover] = useState(false);
   const [shapeBarPos, setShapeBarPos] = useState({ x: 0, y: 0 });
   const [undoBarPos, setUndoBarPos] = useState({ x: 0, y: 0 });
   const [isReadOnly, setIsReadOnly] = useState(false);
@@ -3222,6 +3229,7 @@ export default function App() {
                   scratchToEraseEnabled={preferences.scratchToEraseEnabled !== false}
                   shapeToolMode={shapeToolMode}
                   shapeArrowMode={shapeArrowMode}
+                  shapeCurvePreset={shapeCurvePreset}
                   autoFillClosedShapes={preferences.autoFillClosedShapes}
                   writingGuideStyle={writingGuide}
                   lassoSelection={lassoSelection}
@@ -3590,11 +3598,34 @@ export default function App() {
                       </button>
                       <button
                         type="button"
+                        className={`icon-btn ${shapeToolMode === 'CURVE' ? 'active' : ''}`}
+                        title="曲線特化（数学グラフ曲線）"
+                        onClick={() => {
+                          if (shapeToolMode === 'CURVE') {
+                            setShowCurvePresetPopover((v) => !v);
+                            setShowShapeSettingsPopover(false);
+                            setShowShapeWidthPopover(false);
+                          } else {
+                            setShapeToolMode('CURVE');
+                            setShowShapeSettingsPopover(false);
+                          }
+                        }}
+                      >
+                        <Activity size={16} />
+                      </button>
+                      <button
+                        type="button"
                         className={`icon-btn ${shapeToolMode === 'RECTANGLE' ? 'active' : ''}`}
                         title="四角（再タップで設定）"
                         onClick={() => {
-                          if (shapeToolMode === 'RECTANGLE') setShowShapeSettingsPopover((v) => !v);
-                          else setShapeToolMode('RECTANGLE');
+                          if (shapeToolMode === 'RECTANGLE') {
+                            setShowShapeSettingsPopover((v) => !v);
+                            setShowCurvePresetPopover(false);
+                            setShowShapeWidthPopover(false);
+                          } else {
+                            setShapeToolMode('RECTANGLE');
+                            setShowCurvePresetPopover(false);
+                          }
                         }}
                       >
                         <Square size={16} />
@@ -3604,13 +3635,72 @@ export default function App() {
                         className={`icon-btn ${shapeToolMode === 'ELLIPSE' ? 'active' : ''}`}
                         title="円（再タップで設定）"
                         onClick={() => {
-                          if (shapeToolMode === 'ELLIPSE') setShowShapeSettingsPopover((v) => !v);
-                          else setShapeToolMode('ELLIPSE');
+                          if (shapeToolMode === 'ELLIPSE') {
+                            setShowShapeSettingsPopover((v) => !v);
+                            setShowCurvePresetPopover(false);
+                            setShowShapeWidthPopover(false);
+                          } else {
+                            setShapeToolMode('ELLIPSE');
+                            setShowCurvePresetPopover(false);
+                          }
                         }}
                       >
                         <Circle size={16} />
                       </button>
+                      {shapeToolMode === 'CURVE' && (
+                        <>
+                          <span style={{ width: 1, height: 18, background: 'var(--border, #cbd5e1)' }} />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowCurvePresetPopover((v) => !v);
+                              setShowShapeSettingsPopover(false);
+                              setShowShapeWidthPopover(false);
+                            }}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              padding: '4px 10px',
+                              borderRadius: 999,
+                              border: 'none',
+                              background: 'rgba(37, 99, 235, 0.14)',
+                              color: 'var(--accent, #2563eb)',
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {MATH_CURVE_PRESETS.find((c) => c.id === shapeCurvePreset)?.shortLabelJa ?? '二次関数 x²'}
+                            <ChevronDown size={12} />
+                          </button>
+                        </>
+                      )}
                       <span style={{ width: 1, height: 18, background: 'var(--border, #cbd5e1)' }} />
+                      <button
+                        type="button"
+                        title="線の太さを調整"
+                        onClick={() => {
+                          setShowShapeWidthPopover((v) => !v);
+                          setShowShapeSettingsPopover(false);
+                          setShowCurvePresetPopover(false);
+                        }}
+                        style={{
+                          padding: '4px 8px',
+                          borderRadius: 999,
+                          border: '1px solid var(--border, #cbd5e1)',
+                          background: 'var(--surface-2, #f1f5f9)',
+                          color: 'var(--text, #0f172a)',
+                          fontSize: 11,
+                          fontWeight: 600,
+                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {penSettings.widthPt.toFixed(1)}pt
+                      </button>
                       {[0xff1a1c20 | 0, 0xff1d4ed8 | 0, 0xffdc2626 | 0, 0xff15803d | 0, 0xffd97706 | 0].map((argb) => {
                         const hex = '#' + (argb & 0xffffff).toString(16).padStart(6, '0');
                         const sel = penSettings.colorArgb === argb;
@@ -3632,6 +3722,107 @@ export default function App() {
                         );
                       })}
                     </div>
+
+                    {showCurvePresetPopover && (
+                      <div
+                        style={{
+                          width: 250,
+                          maxHeight: 340,
+                          overflowY: 'auto',
+                          padding: 10,
+                          borderRadius: 14,
+                          background: 'var(--surface, #fff)',
+                          border: '1px solid var(--border, #e2e8f0)',
+                          boxShadow: '0 8px 24px rgba(0,0,0,0.18)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                          <strong style={{ fontSize: 12 }}>変換する曲線を選択</strong>
+                          <button className="icon-btn" onClick={() => setShowCurvePresetPopover(false)}>×</button>
+                        </div>
+                        {MATH_CURVE_PRESETS.map((preset) => {
+                          const isSel = shapeCurvePreset === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => {
+                                setShapeCurvePreset(preset.id);
+                                setShowCurvePresetPopover(false);
+                              }}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                padding: '7px 10px',
+                                borderRadius: 8,
+                                border: 'none',
+                                background: isSel ? 'rgba(37, 99, 235, 0.14)' : 'var(--surface-2, #f8fafc)',
+                                color: isSel ? 'var(--accent, #2563eb)' : 'var(--text, #0f172a)',
+                                textAlign: 'left',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <div>
+                                <div style={{ fontSize: 13, fontWeight: 600 }}>{preset.shortLabelJa}</div>
+                                <div style={{ fontSize: 10, opacity: 0.7 }}>{preset.detailJa}</div>
+                              </div>
+                              {isSel && <Check size={14} />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {showShapeWidthPopover && (
+                      <div
+                        style={{
+                          width: 235,
+                          padding: 12,
+                          borderRadius: 14,
+                          background: 'var(--surface, #fff)',
+                          border: '1px solid var(--border, #e2e8f0)',
+                          boxShadow: '0 8px 24px rgba(0,0,0,0.18)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <strong style={{ fontSize: 12 }}>線の太さ</strong>
+                          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent, #2563eb)', fontFamily: 'ui-monospace, monospace' }}>
+                            {penSettings.widthPt.toFixed(1)} pt
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            width: '100%',
+                            height: Math.max(1.5, Math.min(16, penSettings.widthPt)),
+                            borderRadius: 999,
+                            background: argbToHex(penSettings.colorArgb),
+                            margin: '4px 0',
+                          }}
+                        />
+                        <input
+                          type="range"
+                          min={0.5}
+                          max={16}
+                          step={0.5}
+                          value={Math.max(0.5, Math.min(16, penSettings.widthPt))}
+                          onChange={(e) => setPenSettings((p) => ({ ...p, widthPt: parseFloat(e.target.value) }))}
+                        />
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, opacity: 0.65 }}>
+                          <span>0.5</span>
+                          <span>4</span>
+                          <span>8</span>
+                          <span>12</span>
+                          <span>16pt</span>
+                        </div>
+                      </div>
+                    )}
 
                     {showShapeSettingsPopover && (
                       <div
@@ -4483,6 +4674,7 @@ export default function App() {
                   scratchToEraseEnabled={preferences.scratchToEraseEnabled !== false}
                   shapeToolMode={shapeToolMode}
                   shapeArrowMode={shapeArrowMode}
+                  shapeCurvePreset={shapeCurvePreset}
                     autoFillClosedShapes={preferences.autoFillClosedShapes}
                     writingGuideStyle={writingGuide}
                     lassoSelection={null}

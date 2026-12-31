@@ -11,8 +11,36 @@ export type ActiveTool =
   | 'LASER'
   | 'HAND';
 
-export type ShapeToolMode = 'LINE_CURVE_ARROW' | 'RECTANGLE' | 'ELLIPSE';
+export type ShapeToolMode = 'LINE_CURVE_ARROW' | 'CURVE' | 'RECTANGLE' | 'ELLIPSE';
 export type ShapeArrowMode = 'NONE' | 'END' | 'BOTH';
+export type MathCurvePreset =
+  | 'PARABOLA'
+  | 'CUBIC'
+  | 'QUARTIC'
+  | 'SIN'
+  | 'COS'
+  | 'TAN'
+  | 'EXPONENTIAL'
+  | 'LOGARITHMIC'
+  | 'RECIPROCAL'
+  | 'SQRT'
+  | 'GAUSSIAN'
+  | 'SMOOTH_FREE';
+
+export const MATH_CURVE_PRESETS: { id: MathCurvePreset; shortLabelJa: string; detailJa: string }[] = [
+  { id: 'PARABOLA', shortLabelJa: '二次関数 x²', detailJa: '放物線（下に凸 / 上に凸）' },
+  { id: 'CUBIC', shortLabelJa: '三次関数 x³', detailJa: 'S字・変曲点あり' },
+  { id: 'QUARTIC', shortLabelJa: '四次関数 x⁴', detailJa: 'W字 / M字グラフ' },
+  { id: 'SIN', shortLabelJa: 'sin x', detailJa: 'サイン波（1周期）' },
+  { id: 'COS', shortLabelJa: 'cos x', detailJa: 'コサイン波（1周期）' },
+  { id: 'TAN', shortLabelJa: 'tan x', detailJa: 'タンジェント曲線' },
+  { id: 'EXPONENTIAL', shortLabelJa: '指数関数 aˣ', detailJa: '急上昇・減衰カーブ' },
+  { id: 'LOGARITHMIC', shortLabelJa: '対数関数 log x', detailJa: '急立ち上がり→緩やか' },
+  { id: 'RECIPROCAL', shortLabelJa: '反比例 1/x', detailJa: '双曲線（漸近線）' },
+  { id: 'SQRT', shortLabelJa: '平方根 √x', detailJa: '横向き放物線の半枝' },
+  { id: 'GAUSSIAN', shortLabelJa: '正規分布', detailJa: '釣鐘型（ガウス曲線）' },
+  { id: 'SMOOTH_FREE', shortLabelJa: '自由曲線', detailJa: '手書きを滑らかに補正' },
+];
 export type HomeItemSize = 'SMALL' | 'MEDIUM' | 'LARGE';
 
 export type PenType = 'FOUNTAIN' | 'BALLPOINT' | 'BRUSH' | 'PENCIL' | 'HIGHLIGHTER';

@@ -240,6 +240,7 @@ class NoteCanvasView(context: Context) : View(context) {
     var activeTool: ActiveTool = ActiveTool.PEN
     var shapeToolMode: com.usefulnote.app.model.ShapeToolMode = com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW
     var shapeArrowMode: com.usefulnote.app.model.ShapeArrowMode = com.usefulnote.app.model.ShapeArrowMode.NONE
+    var shapeCurvePreset: com.usefulnote.app.model.MathCurvePreset = com.usefulnote.app.model.MathCurvePreset.PARABOLA
     var lassoMode: LassoMode = LassoMode.FREEHAND
     var penSettings: PenSettings = PenSettings()
     var highlighterSettings: HighlighterSettings = HighlighterSettings()
@@ -2823,7 +2824,9 @@ class NoteCanvasView(context: Context) : View(context) {
         val stroke = activeStroke ?: return
         val snapped = snappedShape
         val finalStroke = if (activeTool == ActiveTool.SHAPE) {
-            val rawPts = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW) {
+            val rawPts = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW ||
+                shapeToolMode == com.usefulnote.app.model.ShapeToolMode.CURVE
+            ) {
                 stabilizer?.finishStroke() ?: stroke.points
             } else {
                 stroke.points
@@ -2832,7 +2835,8 @@ class NoteCanvasView(context: Context) : View(context) {
                 rawPoints = rawPts,
                 mode = shapeToolMode,
                 arrowMode = shapeArrowMode,
-                baseWidth = stroke.baseWidth
+                baseWidth = stroke.baseWidth,
+                curvePreset = shapeCurvePreset
             )
             stroke.copy(
                 penType = PenType.BALLPOINT,

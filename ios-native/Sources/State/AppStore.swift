@@ -65,6 +65,7 @@ final class AppStore: ObservableObject {
     @Published var lassoMode: LassoMode = .FREEHAND
     @Published var shapeToolMode: ShapeToolMode = .LINE_CURVE_ARROW
     @Published var shapeArrowMode: ShapeArrowMode = .NONE
+    @Published var shapeCurvePreset: MathCurvePreset = .PARABOLA
     @Published var penSettings: PenSettings = PenSettings()
     @Published var highlighterSettings: HighlighterSettings = HighlighterSettings()
     @Published var eraserMode: EraserMode = .STANDARD

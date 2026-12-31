@@ -18,8 +18,25 @@ enum class ActiveTool(val labelJa: String) {
 @Serializable
 enum class ShapeToolMode(val labelJa: String) {
     LINE_CURVE_ARROW("直線・曲線・矢印"),
+    CURVE("曲線特化"),
     RECTANGLE("四角"),
     ELLIPSE("円")
+}
+
+@Serializable
+enum class MathCurvePreset(val shortLabelJa: String, val detailJa: String) {
+    PARABOLA("二次関数 x²", "放物線（下に凸 / 上に凸）"),
+    CUBIC("三次関数 x³", "S字・変曲点あり"),
+    QUARTIC("四次関数 x⁴", "W字 / M字グラフ"),
+    SIN("sin x", "サイン波（1周期）"),
+    COS("cos x", "コサイン波（1周期）"),
+    TAN("tan x", "タンジェント曲線"),
+    EXPONENTIAL("指数関数 aˣ", "急上昇・減衰カーブ"),
+    LOGARITHMIC("対数関数 log x", "急立ち上がり→緩やか"),
+    RECIPROCAL("反比例 1/x", "双曲線（漸近線）"),
+    SQRT("平方根 √x", "横向き放物線の半枝"),
+    GAUSSIAN("正規分布", "釣鐘型（ガウス曲線）"),
+    SMOOTH_FREE("自由曲線", "手書きを滑らかに補正")
 }
 
 @Serializable

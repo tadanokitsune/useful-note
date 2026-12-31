@@ -536,6 +536,7 @@ enum ShapeRecognizer {
         _ stroke: Stroke,
         mode: ShapeToolMode,
         arrowMode: ShapeArrowMode,
+        curvePreset: MathCurvePreset = .PARABOLA,
         existingStrokes: [Stroke],
         autoFill: Bool
     ) -> Stroke {
@@ -554,6 +555,10 @@ enum ShapeRecognizer {
         case .ELLIPSE:
             out.points = buildEllipsePoints(from: start, to: end)
             if autoFill { out.fillColorArgb = stroke.colorArgb }
+            return out
+
+        case .CURVE:
+            out.points = buildMathCurvePoints(rawPoints: stroke.points, preset: curvePreset, baseWidth: stroke.baseWidth)
             return out
 
         case .LINE_CURVE_ARROW:
@@ -653,6 +658,145 @@ enum ShapeRecognizer {
             out.points = finalPts
             return out
         }
+    }
+
+    /// Curve-specialized mode generator: fits the user-selected math curve cleanly into the
+    /// drawn bounding box while respecting stroke orientation (convex/concave, rising/falling).
+    static func buildMathCurvePoints(
+        rawPoints: [StrokePoint],
+        preset: MathCurvePreset,
+        baseWidth: Double
+    ) -> [StrokePoint] {
+        guard rawPoints.count >= 2 else { return rawPoints }
+        let first = rawPoints.first!
+        let last = rawPoints.last!
+        let mid = rawPoints[rawPoints.count / 2]
+        let q1 = rawPoints[rawPoints.count / 4]
+        let q3 = rawPoints[(rawPoints.count * 3) / 4]
+
+        var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
+        for p in rawPoints {
+            minX = min(minX, p.x); maxX = max(maxX, p.x)
+            minY = min(minY, p.y); maxY = max(maxY, p.y)
+        }
+        let w = max(16.0, maxX - minX)
+        let h = max(16.0, maxY - minY)
+        let leftToRight = last.x >= first.x
+        let leftY = leftToRight ? first.y : last.y
+        let rightY = leftToRight ? last.y : first.y
+        let rising = leftY >= rightY // screen Y decreases upward
+        let avgEndY = (first.y + last.y) * 0.5
+
+        if preset == .SMOOTH_FREE {
+            let chord = max(1.0, hypot(last.x - first.x, last.y - first.y))
+            let ctrl = rdpSimplifyOpen(points: rawPoints, eps: max(4.0, chord * 0.025))
+            guard ctrl.count >= 3 else { return rawPoints }
+            var out: [StrokePoint] = []
+            let segSteps = 12
+            for i in 0..<(ctrl.count - 1) {
+                let p0x = Double(ctrl[max(0, i - 1)].x), p0y = Double(ctrl[max(0, i - 1)].y)
+                let p1x = Double(ctrl[i].x), p1y = Double(ctrl[i].y)
+                let p2x = Double(ctrl[i + 1].x), p2y = Double(ctrl[i + 1].y)
+                let p3x = Double(ctrl[min(ctrl.count - 1, i + 2)].x), p3y = Double(ctrl[min(ctrl.count - 1, i + 2)].y)
+                for s in 0..<segSteps {
+                    let t = Double(s) / Double(segSteps)
+                    let t2 = t * t, t3 = t2 * t
+                    let x = 0.5 * ((2 * p1x) + (-p0x + p2x) * t + (2 * p0x - 5 * p1x + 4 * p2x - p3x) * t2 + (-p0x + 3 * p1x - 3 * p2x + p3x) * t3)
+                    let y = 0.5 * ((2 * p1y) + (-p0y + p2y) * t + (2 * p0y - 5 * p1y + 4 * p2y - p3y) * t2 + (-p0y + 3 * p1y - 3 * p2y + p3y) * t3)
+                    out.append(StrokePoint(x: x, y: y, pressure: 0.65, width: baseWidth))
+                }
+            }
+            if let lp = ctrl.last {
+                out.append(StrokePoint(x: Double(lp.x), y: Double(lp.y), pressure: 0.65, width: baseWidth))
+            }
+            return out
+        }
+
+        let steps = 72
+        let hasCubicExtrema: Bool = {
+            let endMinY = min(first.y, last.y)
+            let endMaxY = max(first.y, last.y)
+            return (minY < endMinY - h * 0.10) || (maxY > endMaxY + h * 0.10)
+        }()
+        let quarticWShape = avgEndY < ((q1.y + q3.y) * 0.5)
+        let sinUpFirst = (leftToRight ? q1.y : q3.y) < leftY
+        let cosStartTop = leftY < (minY + h * 0.5)
+        let gaussPeakUp = mid.y < avgEndY
+
+        var result: [StrokePoint] = []
+        result.reserveCapacity(steps + 1)
+        for i in 0...steps {
+            let u = Double(i) / Double(steps) // 0..1 left to right
+            let yNorm: Double
+            switch preset {
+            case .PARABOLA:
+                let s = 2.0 * u - 1.0
+                let isUShape = mid.y > avgEndY
+                yNorm = isUShape ? (1.0 - s * s) : (s * s)
+            case .CUBIC:
+                if hasCubicExtrema {
+                    // S-curve with local max & min: y = s^3 - 3s on [-1.92, 1.92]
+                    let s = (2.0 * u - 1.0) * 1.92
+                    let raw = (s * s * s - 3.0 * s) / 2.0 // [-1, 1] at extrema
+                    let clamped = max(-1.0, min(1.0, raw))
+                    yNorm = rising ? (0.5 - 0.5 * clamped) : (0.5 + 0.5 * clamped)
+                } else {
+                    let s = 2.0 * u - 1.0
+                    let v = (s * s * s + 1.0) * 0.5
+                    yNorm = rising ? (1.0 - v) : v
+                }
+            case .QUARTIC:
+                // Classic W / M curve: s^4 - 2s^2 on [-1.52, 1.52] (min -1 at ±1, max ~0.72 at ends)
+                let s = (2.0 * u - 1.0) * 1.52
+                let raw = s * s * s * s - 2.0 * s * s
+                let maxVal = pow(1.52, 4.0) - 2.0 * pow(1.52, 2.0)
+                let norm = (raw - (-1.0)) / (maxVal - (-1.0)) // 0 at troughs, 1 at ends
+                yNorm = quarticWShape ? (1.0 - norm) : norm
+            case .SIN:
+                let v = sin(2.0 * Double.pi * u)
+                yNorm = sinUpFirst ? (0.5 - 0.5 * v) : (0.5 + 0.5 * v)
+            case .COS:
+                let v = cos(2.0 * Double.pi * u)
+                yNorm = cosStartTop ? (0.5 - 0.5 * v) : (0.5 + 0.5 * v)
+            case .TAN:
+                let maxA = 0.43 * Double.pi
+                let a = (u - 0.5) * 2.0 * maxA
+                let v = tan(a) / tan(maxA)
+                yNorm = rising ? (0.5 - 0.5 * v) : (0.5 + 0.5 * v)
+            case .EXPONENTIAL:
+                let k = 3.2
+                let denom = exp(k) - 1.0
+                if rising {
+                    let v = (exp(k * u) - 1.0) / denom
+                    yNorm = 1.0 - v
+                } else {
+                    let v = (exp(k * (1.0 - u)) - 1.0) / denom
+                    yNorm = 1.0 - v
+                }
+            case .LOGARITHMIC:
+                let v = log(1.0 + 24.0 * u) / log(25.0)
+                yNorm = rising ? (1.0 - v) : v
+            case .RECIPROCAL:
+                let eps = 0.14
+                let fMax = 1.0 / eps
+                let fMin = 1.0 / (eps + 1.0)
+                let v = (1.0 / (eps + u) - fMin) / (fMax - fMin)
+                yNorm = rising ? v : (1.0 - v)
+            case .SQRT:
+                let v = sqrt(u)
+                yNorm = rising ? (1.0 - v) : v
+            case .GAUSSIAN:
+                let s = (u - 0.5) * 5.2
+                let g = exp(-0.5 * s * s)
+                yNorm = gaussPeakUp ? (1.0 - g) : g
+            case .SMOOTH_FREE:
+                yNorm = 0.5
+            }
+            let x = minX + u * w
+            let y = minY + max(0.0, min(1.0, yNorm)) * h
+            result.append(StrokePoint(x: x, y: y, pressure: 0.65, width: baseWidth))
+        }
+        return leftToRight ? result : result.reversed()
     }
 }
 

@@ -16,6 +16,7 @@ import type {
   StrokePoint,
   ShapeToolMode,
   ShapeArrowMode,
+  MathCurvePreset,
   TextBoxItem,
   WritingGuideStyle,
 } from '../types/models';
@@ -72,11 +73,175 @@ function webArrowWings(tipX: number, tipY: number, fromX: number, fromY: number,
   ];
 }
 
+function rdpSimplifyWeb(pts: StrokePoint[], eps: number): StrokePoint[] {
+  if (pts.length <= 2) return pts;
+  const first = pts[0], last = pts[pts.length - 1];
+  const dx = last.x - first.x, dy = last.y - first.y;
+  const len = Math.max(1e-4, Math.hypot(dx, dy));
+  let maxDist = 0, idx = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const d = Math.abs(dy * pts[i].x - dx * pts[i].y + last.x * first.y - last.y * first.x) / len;
+    if (d > maxDist) { maxDist = d; idx = i; }
+  }
+  if (maxDist > eps) {
+    const left = rdpSimplifyWeb(pts.slice(0, idx + 1), eps);
+    const right = rdpSimplifyWeb(pts.slice(idx), eps);
+    return [...left.slice(0, -1), ...right];
+  }
+  return [first, last];
+}
+
+function buildWebMathCurvePoints(
+  rawPoints: StrokePoint[],
+  preset: MathCurvePreset,
+  baseWidth: number
+): StrokePoint[] {
+  if (rawPoints.length < 2) return rawPoints;
+  const first = rawPoints[0];
+  const last = rawPoints[rawPoints.length - 1];
+  const mid = rawPoints[Math.floor(rawPoints.length / 2)];
+  const q1 = rawPoints[Math.floor(rawPoints.length / 4)];
+  const q3 = rawPoints[Math.floor((rawPoints.length * 3) / 4)];
+
+  let minX = first.x, maxX = first.x, minY = first.y, maxY = first.y;
+  for (const p of rawPoints) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const w = Math.max(16, maxX - minX);
+  const h = Math.max(16, maxY - minY);
+  const leftToRight = last.x >= first.x;
+  const leftY = leftToRight ? first.y : last.y;
+  const rightY = leftToRight ? last.y : first.y;
+  const rising = leftY >= rightY;
+  const avgEndY = (first.y + last.y) * 0.5;
+
+  if (preset === 'SMOOTH_FREE') {
+    const chord = Math.max(1, Math.hypot(last.x - first.x, last.y - first.y));
+    const ctrl = rdpSimplifyWeb(rawPoints, Math.max(4, chord * 0.025));
+    if (ctrl.length < 3) return rawPoints;
+    const out: StrokePoint[] = [];
+    const segSteps = 12;
+    for (let i = 0; i < ctrl.length - 1; i++) {
+      const p0 = ctrl[Math.max(0, i - 1)];
+      const p1 = ctrl[i];
+      const p2 = ctrl[i + 1];
+      const p3 = ctrl[Math.min(ctrl.length - 1, i + 2)];
+      for (let s = 0; s < segSteps; s++) {
+        const t = s / segSteps, t2 = t * t, t3 = t2 * t;
+        const x = 0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
+        const y = 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
+        out.push({ x, y, pressure: 0.65, width: baseWidth, timestampMs: 0 });
+      }
+    }
+    const lp = ctrl[ctrl.length - 1];
+    out.push({ x: lp.x, y: lp.y, pressure: 0.65, width: baseWidth, timestampMs: 0 });
+    return out;
+  }
+
+  const steps = 72;
+  const endMinY = Math.min(first.y, last.y);
+  const endMaxY = Math.max(first.y, last.y);
+  const hasCubicExtrema = minY < endMinY - h * 0.1 || maxY > endMaxY + h * 0.1;
+  const quarticWShape = avgEndY < (q1.y + q3.y) * 0.5;
+  const sinUpFirst = (leftToRight ? q1.y : q3.y) < leftY;
+  const cosStartTop = leftY < minY + h * 0.5;
+  const gaussPeakUp = mid.y < avgEndY;
+
+  const result: StrokePoint[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps;
+    let yNorm = 0.5;
+    switch (preset) {
+      case 'PARABOLA': {
+        const s = 2 * u - 1;
+        yNorm = mid.y > avgEndY ? 1 - s * s : s * s;
+        break;
+      }
+      case 'CUBIC': {
+        if (hasCubicExtrema) {
+          const s = (2 * u - 1) * 1.92;
+          const raw = Math.max(-1, Math.min(1, (s * s * s - 3 * s) / 2));
+          yNorm = rising ? 0.5 - 0.5 * raw : 0.5 + 0.5 * raw;
+        } else {
+          const s = 2 * u - 1;
+          const v = (s * s * s + 1) * 0.5;
+          yNorm = rising ? 1 - v : v;
+        }
+        break;
+      }
+      case 'QUARTIC': {
+        const s = (2 * u - 1) * 1.52;
+        const raw = s * s * s * s - 2 * s * s;
+        const maxVal = Math.pow(1.52, 4) - 2 * Math.pow(1.52, 2);
+        const norm = (raw + 1) / (maxVal + 1);
+        yNorm = quarticWShape ? 1 - norm : norm;
+        break;
+      }
+      case 'SIN': {
+        const v = Math.sin(2 * Math.PI * u);
+        yNorm = sinUpFirst ? 0.5 - 0.5 * v : 0.5 + 0.5 * v;
+        break;
+      }
+      case 'COS': {
+        const v = Math.cos(2 * Math.PI * u);
+        yNorm = cosStartTop ? 0.5 - 0.5 * v : 0.5 + 0.5 * v;
+        break;
+      }
+      case 'TAN': {
+        const maxA = 0.43 * Math.PI;
+        const a = (u - 0.5) * 2 * maxA;
+        const v = Math.tan(a) / Math.tan(maxA);
+        yNorm = rising ? 0.5 - 0.5 * v : 0.5 + 0.5 * v;
+        break;
+      }
+      case 'EXPONENTIAL': {
+        const k = 3.2;
+        const denom = Math.exp(k) - 1;
+        const v = rising ? (Math.exp(k * u) - 1) / denom : (Math.exp(k * (1 - u)) - 1) / denom;
+        yNorm = 1 - v;
+        break;
+      }
+      case 'LOGARITHMIC': {
+        const v = Math.log(1 + 24 * u) / Math.log(25);
+        yNorm = rising ? 1 - v : v;
+        break;
+      }
+      case 'RECIPROCAL': {
+        const eps = 0.14;
+        const fMax = 1 / eps;
+        const fMin = 1 / (eps + 1);
+        const v = (1 / (eps + u) - fMin) / (fMax - fMin);
+        yNorm = rising ? v : 1 - v;
+        break;
+      }
+      case 'SQRT': {
+        const v = Math.sqrt(u);
+        yNorm = rising ? 1 - v : v;
+        break;
+      }
+      case 'GAUSSIAN': {
+        const s = (u - 0.5) * 5.2;
+        const g = Math.exp(-0.5 * s * s);
+        yNorm = gaussPeakUp ? 1 - g : g;
+        break;
+      }
+    }
+    const x = minX + u * w;
+    const y = minY + Math.max(0, Math.min(1, yNorm)) * h;
+    result.push({ x, y, pressure: 0.65, width: baseWidth, timestampMs: 0 });
+  }
+  return leftToRight ? result : result.reverse();
+}
+
 function finalizeWebShapeStroke(
   rawPoints: StrokePoint[],
   mode: ShapeToolMode,
   arrowMode: ShapeArrowMode,
-  baseWidth: number
+  baseWidth: number,
+  curvePreset: MathCurvePreset = 'PARABOLA'
 ): { points: StrokePoint[]; isClosed: boolean } {
   if (rawPoints.length < 2) return { points: rawPoints, isClosed: false };
   const start = rawPoints[0];
@@ -86,6 +251,9 @@ function finalizeWebShapeStroke(
   }
   if (mode === 'ELLIPSE') {
     return { points: buildWebDragEllipse(start.x, start.y, end.x, end.y, baseWidth), isClosed: true };
+  }
+  if (mode === 'CURVE') {
+    return { points: buildWebMathCurvePoints(rawPoints, curvePreset, baseWidth), isClosed: false };
   }
   if (arrowMode === 'NONE') {
     const rec = SharedEngine.recognizeShape(rawPoints, baseWidth, []);
@@ -149,6 +317,7 @@ interface NoteCanvasProps {
   activeTool: ActiveTool;
   shapeToolMode?: ShapeToolMode;
   shapeArrowMode?: ShapeArrowMode;
+  shapeCurvePreset?: MathCurvePreset;
   lassoMode: LassoMode;
   penSettings: PenSettings;
   highlighterSettings: HighlighterSettings;
@@ -2022,7 +2191,8 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
             finalStroke.points,
             p.shapeToolMode ?? 'LINE_CURVE_ARROW',
             p.shapeArrowMode ?? 'NONE',
-            finalStroke.baseWidth
+            finalStroke.baseWidth,
+            p.shapeCurvePreset ?? 'PARABOLA'
           );
           finalStroke = {
             ...finalStroke,

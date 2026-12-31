@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CleaningServices
@@ -318,7 +320,10 @@ fun EditorScreen(
     val hideEditorChrome = isPresentationMode && presentationMirrorMode != PresentationMirrorMode.FULL_SCREEN
     var shapeToolMode by remember { mutableStateOf(com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW) }
     var shapeArrowMode by remember { mutableStateOf(com.usefulnote.app.model.ShapeArrowMode.NONE) }
+    var shapeCurvePreset by remember { mutableStateOf(com.usefulnote.app.model.MathCurvePreset.PARABOLA) }
     var showShapeSettingsPopup by remember { mutableStateOf(false) }
+    var showCurvePresetPopup by remember { mutableStateOf(false) }
+    var showShapeWidthPopup by remember { mutableStateOf(false) }
     var shapeBarOffsetX by remember { mutableFloatStateOf(0f) }
     var shapeBarOffsetY by remember { mutableFloatStateOf(0f) }
     var undoBarOffsetX by remember { mutableFloatStateOf(0f) }
@@ -1281,6 +1286,7 @@ fun EditorScreen(
                             view.activeTool = if (isPresentationMode) ActiveTool.LASER else state.activeTool
 view.shapeToolMode = shapeToolMode
 view.shapeArrowMode = shapeArrowMode
+                            view.shapeCurvePreset = shapeCurvePreset
                             view.lassoMode = state.lassoMode
                             view.penSettings = state.penSettings
                             view.highlighterSettings = state.highlighterSettings
@@ -1378,6 +1384,7 @@ view.shapeArrowMode = shapeArrowMode
                                     view.activeTool = if (isPresentationMode) ActiveTool.LASER else state.activeTool
 view.shapeToolMode = shapeToolMode
 view.shapeArrowMode = shapeArrowMode
+                                    view.shapeCurvePreset = shapeCurvePreset
                                     view.penSettings = state.penSettings
                                     view.highlighterSettings = state.highlighterSettings
                                     view.eraserMode = state.eraserMode
@@ -1841,7 +1848,28 @@ view.shapeArrowMode = shapeArrowMode
                                         modifier = Modifier.padding(7.dp).size(19.dp)
                                     )
                                 }
-                                // 2. Rectangle
+                                // 2. Curve-specialized mode (math graph curves)
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.CURVE)
+                                        MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    modifier = Modifier.clickable {
+                                        if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.CURVE) {
+                                            showCurvePresetPopup = true
+                                        } else {
+                                            shapeToolMode = com.usefulnote.app.model.ShapeToolMode.CURVE
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        androidx.compose.material.icons.Icons.AutoMirrored.Filled.ShowChart,
+                                        contentDescription = "曲線特化",
+                                        tint = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.CURVE)
+                                            MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(7.dp).size(19.dp)
+                                    )
+                                }
+                                // 3. Rectangle
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.RECTANGLE)
@@ -1862,7 +1890,7 @@ view.shapeArrowMode = shapeArrowMode
                                         modifier = Modifier.padding(7.dp).size(19.dp)
                                     )
                                 }
-                                // 3. Circle / Ellipse
+                                // 4. Circle / Ellipse
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.ELLIPSE)
@@ -1883,12 +1911,146 @@ view.shapeArrowMode = shapeArrowMode
                                         modifier = Modifier.padding(7.dp).size(19.dp)
                                     )
                                 }
+                                // Curve preset name pill (in the pen-slot area when CURVE mode is active)
+                                if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.CURVE) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .height(20.dp)
+                                            .background(MaterialTheme.colorScheme.outlineVariant)
+                                    )
+                                    Box {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                            modifier = Modifier.clickable { showCurvePresetPopup = true }
+                                        ) {
+                                            Text(
+                                                text = "${shapeCurvePreset.shortLabelJa} ▾",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = showCurvePresetPopup,
+                                            onDismissRequest = { showCurvePresetPopup = false }
+                                        ) {
+                                            Text(
+                                                "変換する曲線を選択",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                            )
+                                            com.usefulnote.app.model.MathCurvePreset.entries.forEach { preset ->
+                                                val isSel = shapeCurvePreset == preset
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Column {
+                                                            Text(
+                                                                preset.shortLabelJa,
+                                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                                                color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                            Text(
+                                                                preset.detailJa,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    },
+                                                    trailingIcon = if (isSel) {
+                                                        {
+                                                            Icon(
+                                                                Icons.Default.Check,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                    } else null,
+                                                    onClick = {
+                                                        shapeCurvePreset = preset
+                                                        showCurvePresetPopup = false
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier
                                         .width(1.dp)
                                         .height(20.dp)
                                         .background(MaterialTheme.colorScheme.outlineVariant)
                                 )
+                                // Numeric width readout (left of color dots; tap for meter-style width slider)
+                                Box {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.clickable { showShapeWidthPopup = true }
+                                    ) {
+                                        Text(
+                                            text = String.format(java.util.Locale.US, "%.1fpt", state.penSettings.widthPt),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showShapeWidthPopup,
+                                        onDismissRequest = { showShapeWidthPopup = false }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .width(230.dp)
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("線の太さ", style = MaterialTheme.typography.labelMedium)
+                                                Text(
+                                                    String.format(java.util.Locale.US, "%.1f pt", state.penSettings.widthPt),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(state.penSettings.widthPt.coerceIn(1.5f, 16f).dp)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(Color(state.penSettings.colorArgb))
+                                            )
+                                            Slider(
+                                                value = state.penSettings.widthPt.coerceIn(0.5f, 16f),
+                                                onValueChange = { v ->
+                                                    val snapped = kotlin.math.round(v * 2f) / 2f
+                                                    onChangeWidth(snapped)
+                                                },
+                                                valueRange = 0.5f..16f,
+                                                steps = 30
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                listOf("0.5", "4", "8", "12", "16pt").forEach { tick ->
+                                                    Text(tick, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 quickShapeColors.forEach { argb ->
                                     val sel = state.penSettings.colorArgb == argb
                                     Box(

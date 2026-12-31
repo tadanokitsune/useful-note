@@ -34,6 +34,8 @@ struct EditorView: View {
     @State private var shapeBarOffset: CGSize = .zero
     @State private var shapeBarDragBase: CGSize = .zero
     @State private var showShapeOptionsPopover = false
+    @State private var showCurvePresetPopover = false
+    @State private var showShapeWidthPopover = false
     @State private var undoBarOffset: CGSize = .zero
     @State private var undoBarDragBase: CGSize = .zero
     @State private var tbMoveStart: (x: Double, y: Double, vr: CGRect)? = nil
@@ -768,7 +770,24 @@ struct EditorView: View {
             }
             .buttonStyle(.plain)
 
-            // 2. Rectangle mode
+            // 2. Curve-specialized mode (math graph curves)
+            Button {
+                if store.shapeToolMode == .CURVE {
+                    showCurvePresetPopover = true
+                } else {
+                    store.shapeToolMode = .CURVE
+                }
+            } label: {
+                Image(systemName: "waveform.path")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(store.shapeToolMode == .CURVE ? .white : .primary)
+                    .frame(width: 34, height: 32)
+                    .background(store.shapeToolMode == .CURVE ? Color.accentColor : Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+
+            // 3. Rectangle mode
             Button {
                 if store.shapeToolMode == .RECTANGLE {
                     showShapeOptionsPopover = true
@@ -785,7 +804,7 @@ struct EditorView: View {
             }
             .buttonStyle(.plain)
 
-            // 3. Circle / Ellipse mode
+            // 4. Circle / Ellipse mode
             Button {
                 if store.shapeToolMode == .ELLIPSE {
                     showShapeOptionsPopover = true
@@ -802,7 +821,49 @@ struct EditorView: View {
             }
             .buttonStyle(.plain)
 
+            // Curve name selector in the pen-slot area when CURVE mode is active
+            if store.shapeToolMode == .CURVE {
+                Divider().frame(height: 20)
+                Button {
+                    showCurvePresetPopover = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(store.shapeCurvePreset.shortLabelJa)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor.opacity(0.14))
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showCurvePresetPopover) {
+                    curvePresetPopover
+                }
+            }
+
             Divider().frame(height: 20)
+
+            // Numeric width readout (left of color dots; tap for meter-style width slider)
+            Button {
+                showShapeWidthPopover = true
+            } label: {
+                Text(String(format: "%.1fpt", store.penSettings.widthPt))
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color(.secondarySystemFill))
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showShapeWidthPopover) {
+                shapeWidthPopover
+            }
 
             // Quick color dots
             ForEach(quickColors, id: \.self) { argb in
@@ -846,6 +907,93 @@ struct EditorView: View {
                     shapeBarDragBase = shapeBarOffset
                 }
         )
+    }
+
+    private var curvePresetPopover: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("変換する曲線を選択")
+                .font(.caption.bold())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(MathCurvePreset.allCases) { preset in
+                        let isSel = store.shapeCurvePreset == preset
+                        Button {
+                            store.shapeCurvePreset = preset
+                            showCurvePresetPopover = false
+                        } label: {
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(preset.shortLabelJa)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(isSel ? Color.accentColor : .primary)
+                                    Text(preset.detailJa)
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if isSel {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(isSel ? Color.accentColor.opacity(0.14) : Color(.secondarySystemBackground))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .frame(maxHeight: 340)
+        }
+        .padding(12)
+        .frame(width: 240)
+    }
+
+    private var shapeWidthPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("線の太さ")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(String(format: "%.1f pt", store.penSettings.widthPt))
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color.accentColor)
+            }
+            // Live stroke width preview line
+            RoundedRectangle(cornerRadius: store.penSettings.widthPt * 0.5)
+                .fill(store.penSettings.colorArgb.swiftUIColor)
+                .frame(height: max(1.5, min(16.0, store.penSettings.widthPt)))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+
+            Slider(
+                value: Binding(
+                    get: { store.penSettings.widthPt },
+                    set: { store.penSettings.widthPt = (round($0 * 2.0) / 2.0) }
+                ),
+                in: 0.5...16.0,
+                step: 0.5
+            )
+            HStack {
+                Text("0.5").font(.system(size: 10)).foregroundStyle(.secondary)
+                Spacer()
+                Text("4").font(.system(size: 10)).foregroundStyle(.secondary)
+                Spacer()
+                Text("8").font(.system(size: 10)).foregroundStyle(.secondary)
+                Spacer()
+                Text("12").font(.system(size: 10)).foregroundStyle(.secondary)
+                Spacer()
+                Text("16pt").font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .frame(width: 230)
     }
 
     private var shapeSettingsPopover: some View {

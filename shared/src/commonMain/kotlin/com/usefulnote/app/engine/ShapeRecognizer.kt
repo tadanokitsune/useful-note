@@ -1268,7 +1268,8 @@ object ShapeRecognizer {
         rawPoints: List<StrokePoint>,
         mode: com.usefulnote.app.model.ShapeToolMode,
         arrowMode: com.usefulnote.app.model.ShapeArrowMode,
-        baseWidth: Float
+        baseWidth: Float,
+        curvePreset: com.usefulnote.app.model.MathCurvePreset = com.usefulnote.app.model.MathCurvePreset.PARABOLA
     ): Pair<List<StrokePoint>, Boolean> {
         if (rawPoints.size < 2) return rawPoints to false
         val start = rawPoints.first()
@@ -1279,6 +1280,9 @@ object ShapeRecognizer {
 
             com.usefulnote.app.model.ShapeToolMode.ELLIPSE ->
                 buildDragEllipsePoints(start.x, start.y, end.x, end.y, baseWidth) to true
+
+            com.usefulnote.app.model.ShapeToolMode.CURVE ->
+                buildMathCurvePoints(rawPoints, curvePreset, baseWidth) to false
 
             com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW -> {
                 if (arrowMode == com.usefulnote.app.model.ShapeArrowMode.NONE) {
@@ -1334,5 +1338,152 @@ object ShapeRecognizer {
                 finalPts to false
             }
         }
+    }
+
+    /**
+     * Curve-specialized mode generator: fits the user-selected mathematical curve cleanly
+     * into the drawn bounding box while respecting stroke orientation (convex/concave, rising/falling).
+     */
+    fun buildMathCurvePoints(
+        rawPoints: List<StrokePoint>,
+        preset: com.usefulnote.app.model.MathCurvePreset,
+        baseWidth: Float
+    ): List<StrokePoint> {
+        if (rawPoints.size < 2) return rawPoints
+        val first = rawPoints.first()
+        val last = rawPoints.last()
+        val mid = rawPoints[rawPoints.size / 2]
+        val q1 = rawPoints[rawPoints.size / 4]
+        val q3 = rawPoints[(rawPoints.size * 3) / 4]
+
+        var minX = first.x
+        var maxX = first.x
+        var minY = first.y
+        var maxY = first.y
+        for (p in rawPoints) {
+            if (p.x < minX) minX = p.x
+            if (p.x > maxX) maxX = p.x
+            if (p.y < minY) minY = p.y
+            if (p.y > maxY) maxY = p.y
+        }
+        val w = max(16f, maxX - minX)
+        val h = max(16f, maxY - minY)
+        val leftToRight = last.x >= first.x
+        val leftY = if (leftToRight) first.y else last.y
+        val rightY = if (leftToRight) last.y else first.y
+        val rising = leftY >= rightY
+        val avgEndY = (first.y + last.y) * 0.5f
+
+        if (preset == com.usefulnote.app.model.MathCurvePreset.SMOOTH_FREE) {
+            val chord = max(1f, hypot(last.x - first.x, last.y - first.y))
+            val ctrl = rdpSimplify(rawPoints, max(4f, chord * 0.025f))
+            if (ctrl.size < 3) return rawPoints
+            val out = mutableListOf<StrokePoint>()
+            val segSteps = 12
+            for (i in 0 until ctrl.size - 1) {
+                val p0 = ctrl[max(0, i - 1)]
+                val p1 = ctrl[i]
+                val p2 = ctrl[i + 1]
+                val p3 = ctrl[min(ctrl.lastIndex, i + 2)]
+                for (s in 0 until segSteps) {
+                    val t = s.toFloat() / segSteps
+                    val t2 = t * t
+                    val t3 = t2 * t
+                    val x = 0.5f * ((2f * p1.x) + (-p0.x + p2.x) * t + (2f * p0.x - 5f * p1.x + 4f * p2.x - p3.x) * t2 + (-p0.x + 3f * p1.x - 3f * p2.x + p3.x) * t3)
+                    val y = 0.5f * ((2f * p1.y) + (-p0.y + p2.y) * t + (2f * p0.y - 5f * p1.y + 4f * p2.y - p3.y) * t2 + (-p0.y + 3f * p1.y - 3f * p2.y + p3.y) * t3)
+                    out.add(StrokePoint(x = x, y = y, pressure = 0.65f, width = baseWidth))
+                }
+            }
+            out.add(StrokePoint(x = ctrl.last().x, y = ctrl.last().y, pressure = 0.65f, width = baseWidth))
+            return out
+        }
+
+        val steps = 72
+        val endMinY = min(first.y, last.y)
+        val endMaxY = max(first.y, last.y)
+        val hasCubicExtrema = (minY < endMinY - h * 0.10f) || (maxY > endMaxY + h * 0.10f)
+        val quarticWShape = avgEndY < ((q1.y + q3.y) * 0.5f)
+        val sinUpFirst = (if (leftToRight) q1.y else q3.y) < leftY
+        val cosStartTop = leftY < (minY + h * 0.5f)
+        val gaussPeakUp = mid.y < avgEndY
+
+        val result = ArrayList<StrokePoint>(steps + 1)
+        for (i in 0..steps) {
+            val u = i.toDouble() / steps
+            val yNorm: Double = when (preset) {
+                com.usefulnote.app.model.MathCurvePreset.PARABOLA -> {
+                    val s = 2.0 * u - 1.0
+                    val isUShape = mid.y > avgEndY
+                    if (isUShape) 1.0 - s * s else s * s
+                }
+                com.usefulnote.app.model.MathCurvePreset.CUBIC -> {
+                    if (hasCubicExtrema) {
+                        val s = (2.0 * u - 1.0) * 1.92
+                        val raw = ((s * s * s - 3.0 * s) / 2.0).coerceIn(-1.0, 1.0)
+                        if (rising) 0.5 - 0.5 * raw else 0.5 + 0.5 * raw
+                    } else {
+                        val s = 2.0 * u - 1.0
+                        val v = (s * s * s + 1.0) * 0.5
+                        if (rising) 1.0 - v else v
+                    }
+                }
+                com.usefulnote.app.model.MathCurvePreset.QUARTIC -> {
+                    val s = (2.0 * u - 1.0) * 1.52
+                    val raw = s * s * s * s - 2.0 * s * s
+                    val maxVal = 1.52 * 1.52 * 1.52 * 1.52 - 2.0 * 1.52 * 1.52
+                    val norm = (raw + 1.0) / (maxVal + 1.0)
+                    if (quarticWShape) 1.0 - norm else norm
+                }
+                com.usefulnote.app.model.MathCurvePreset.SIN -> {
+                    val v = sin(2.0 * PI * u)
+                    if (sinUpFirst) 0.5 - 0.5 * v else 0.5 + 0.5 * v
+                }
+                com.usefulnote.app.model.MathCurvePreset.COS -> {
+                    val v = cos(2.0 * PI * u)
+                    if (cosStartTop) 0.5 - 0.5 * v else 0.5 + 0.5 * v
+                }
+                com.usefulnote.app.model.MathCurvePreset.TAN -> {
+                    val maxA = 0.43 * PI
+                    val a = (u - 0.5) * 2.0 * maxA
+                    val v = kotlin.math.tan(a) / kotlin.math.tan(maxA)
+                    if (rising) 0.5 - 0.5 * v else 0.5 + 0.5 * v
+                }
+                com.usefulnote.app.model.MathCurvePreset.EXPONENTIAL -> {
+                    val k = 3.2
+                    val denom = kotlin.math.exp(k) - 1.0
+                    val v = if (rising) {
+                        (kotlin.math.exp(k * u) - 1.0) / denom
+                    } else {
+                        (kotlin.math.exp(k * (1.0 - u)) - 1.0) / denom
+                    }
+                    1.0 - v
+                }
+                com.usefulnote.app.model.MathCurvePreset.LOGARITHMIC -> {
+                    val v = kotlin.math.ln(1.0 + 24.0 * u) / kotlin.math.ln(25.0)
+                    if (rising) 1.0 - v else v
+                }
+                com.usefulnote.app.model.MathCurvePreset.RECIPROCAL -> {
+                    val eps = 0.14
+                    val fMax = 1.0 / eps
+                    val fMin = 1.0 / (eps + 1.0)
+                    val v = (1.0 / (eps + u) - fMin) / (fMax - fMin)
+                    if (rising) v else 1.0 - v
+                }
+                com.usefulnote.app.model.MathCurvePreset.SQRT -> {
+                    val v = sqrt(u)
+                    if (rising) 1.0 - v else v
+                }
+                com.usefulnote.app.model.MathCurvePreset.GAUSSIAN -> {
+                    val s = (u - 0.5) * 5.2
+                    val g = kotlin.math.exp(-0.5 * s * s)
+                    if (gaussPeakUp) 1.0 - g else g
+                }
+                com.usefulnote.app.model.MathCurvePreset.SMOOTH_FREE -> 0.5
+            }
+            val x = minX + (u * w).toFloat()
+            val y = minY + (yNorm.coerceIn(0.0, 1.0) * h).toFloat()
+            result.add(StrokePoint(x = x, y = y, pressure = 0.65f, width = baseWidth))
+        }
+        return if (leftToRight) result else result.reversed()
     }
 }

@@ -213,13 +213,63 @@ enum ActiveTool: String, Codable, CaseIterable, Identifiable {
 }
 
 enum ShapeToolMode: String, Codable, CaseIterable, Identifiable {
-    case LINE_CURVE_ARROW, RECTANGLE, ELLIPSE
+    case LINE_CURVE_ARROW, CURVE, RECTANGLE, ELLIPSE
     var id: String { rawValue }
     var labelJa: String {
         switch self {
         case .LINE_CURVE_ARROW: return "直線・曲線・矢印"
+        case .CURVE: return "曲線特化"
         case .RECTANGLE: return "四角"
         case .ELLIPSE: return "円"
+        }
+    }
+}
+
+enum MathCurvePreset: String, Codable, CaseIterable, Identifiable {
+    case PARABOLA
+    case CUBIC
+    case QUARTIC
+    case SIN
+    case COS
+    case TAN
+    case EXPONENTIAL
+    case LOGARITHMIC
+    case RECIPROCAL
+    case SQRT
+    case GAUSSIAN
+    case SMOOTH_FREE
+
+    var id: String { rawValue }
+    var shortLabelJa: String {
+        switch self {
+        case .PARABOLA: return "二次関数 x²"
+        case .CUBIC: return "三次関数 x³"
+        case .QUARTIC: return "四次関数 x⁴"
+        case .SIN: return "sin x"
+        case .COS: return "cos x"
+        case .TAN: return "tan x"
+        case .EXPONENTIAL: return "指数関数 aˣ"
+        case .LOGARITHMIC: return "対数関数 log x"
+        case .RECIPROCAL: return "反比例 1/x"
+        case .SQRT: return "平方根 √x"
+        case .GAUSSIAN: return "正規分布"
+        case .SMOOTH_FREE: return "自由曲線"
+        }
+    }
+    var detailJa: String {
+        switch self {
+        case .PARABOLA: return "放物線（下に凸 / 上に凸）"
+        case .CUBIC: return "S字・変曲点あり"
+        case .QUARTIC: return "W字 / M字グラフ"
+        case .SIN: return "サイン波（1周期）"
+        case .COS: return "コサイン波（1周期）"
+        case .TAN: return "タンジェント曲線"
+        case .EXPONENTIAL: return "急上昇・減衰カーブ"
+        case .LOGARITHMIC: return "急立ち上がり→緩やか"
+        case .RECIPROCAL: return "双曲線（漸近線）"
+        case .SQRT: return "横向き放物線の半枝"
+        case .GAUSSIAN: return "釣鐘型（ガウス曲線）"
+        case .SMOOTH_FREE: return "手書きを滑らかに補正"
         }
     }
 }
