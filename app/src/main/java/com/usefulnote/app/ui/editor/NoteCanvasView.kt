@@ -2823,6 +2823,7 @@ class NoteCanvasView(context: Context) : View(context) {
         isSnappingToRulerEdge = false
         val stroke = activeStroke ?: return
         val snapped = snappedShape
+        val visualScale = (zoomScale / resources.displayMetrics.density).coerceAtLeast(0.25f)
         val finalStroke = if (activeTool == ActiveTool.SHAPE) {
             val rawPts = if (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW ||
                 shapeToolMode == com.usefulnote.app.model.ShapeToolMode.CURVE
@@ -2831,19 +2832,36 @@ class NoteCanvasView(context: Context) : View(context) {
             } else {
                 stroke.points
             }
-            val (shapePts, isClosed) = ShapeRecognizer.finalizeShapeToolPoints(
-                rawPoints = rawPts,
-                mode = shapeToolMode,
-                arrowMode = shapeArrowMode,
-                baseWidth = stroke.baseWidth,
-                curvePreset = shapeCurvePreset
-            )
-            stroke.copy(
-                penType = PenType.BALLPOINT,
-                points = shapePts,
-                isShapeSnapped = true,
-                fillAlpha = if (isClosed && autoFillClosedShapes) 0.22f else 0f
-            )
+            // Allow scratch-to-erase in shape tool (line/curve & curve-specialized modes) when overlapping existing strokes
+            val rawStrokeCandidate = stroke.copy(points = rawPts, isShapeSnapped = false)
+            val isShapeScratch = (shapeToolMode == com.usefulnote.app.model.ShapeToolMode.LINE_CURVE_ARROW ||
+                shapeToolMode == com.usefulnote.app.model.ShapeToolMode.CURVE) &&
+                ShapeRecognizer.isScratchOutGesture(rawPts, visualScale) &&
+                run {
+                    val sb = rawStrokeCandidate.bounds()?.expanded(4f) ?: return@run false
+                    page.strokes.any { existing ->
+                        val eb = existing.bounds() ?: return@any false
+                        eb.left <= sb.right && eb.right >= sb.left && eb.top <= sb.bottom && eb.bottom >= sb.top &&
+                            existing.points.any { pt -> sb.contains(pt.x, pt.y) }
+                    }
+                }
+            if (isShapeScratch) {
+                rawStrokeCandidate
+            } else {
+                val (shapePts, isClosed) = ShapeRecognizer.finalizeShapeToolPoints(
+                    rawPoints = rawPts,
+                    mode = shapeToolMode,
+                    arrowMode = shapeArrowMode,
+                    baseWidth = stroke.baseWidth,
+                    curvePreset = shapeCurvePreset
+                )
+                stroke.copy(
+                    penType = PenType.BALLPOINT,
+                    points = shapePts,
+                    isShapeSnapped = true,
+                    fillAlpha = if (isClosed && autoFillClosedShapes) 0.22f else 0f
+                )
+            }
         } else if (snapped != null || wasRulerSnap || (activeTool == ActiveTool.HIGHLIGHTER && highlighterSettings.straightLineMode)) {
             stroke
         } else {
@@ -2854,7 +2872,6 @@ class NoteCanvasView(context: Context) : View(context) {
         stabilizer = null
         snappedShape = null
         if (finalStroke.points.isNotEmpty()) {
-            val visualScale = (zoomScale / resources.displayMetrics.density).coerceAtLeast(0.25f)
             callbacks?.onStrokeCompletedWithScale(finalStroke, visualScale)
             if (snapped != null) {
                 val verts = ShapeRecognizer.extractControlVertices(snapped.kind, finalStroke.points)

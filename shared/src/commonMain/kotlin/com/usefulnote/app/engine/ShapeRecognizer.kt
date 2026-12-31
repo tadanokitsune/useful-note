@@ -1340,9 +1340,32 @@ object ShapeRecognizer {
         }
     }
 
+    private fun fitPolyLeastSquares(xs: DoubleArray, ys: DoubleArray, degree: Int): DoubleArray? {
+        val m = degree + 1
+        if (xs.size < m) return null
+        val a = Array(m) { DoubleArray(m) }
+        val b = DoubleArray(m)
+        val pows = DoubleArray(2 * degree + 1)
+        for (i in xs.indices) {
+            val x = xs[i]
+            val y = ys[i]
+            pows[0] = 1.0
+            for (k in 1..(2 * degree)) pows[k] = pows[k - 1] * x
+            for (r in 0 until m) {
+                b[r] += pows[r] * y
+                for (c in 0 until m) {
+                    a[r][c] += pows[r + c]
+                }
+            }
+        }
+        for (r in 0 until m) a[r][r] += 1e-5
+        return solveLinearSystem(a, b)
+    }
+
     /**
      * Curve-specialized mode generator: fits the user-selected mathematical curve cleanly
-     * into the drawn bounding box while respecting stroke orientation (convex/concave, rising/falling).
+     * into the drawn bounding box while respecting exact hand-drawn shape (least-squares for
+     * x²/x³/x⁴, 4-quadrant detection for 1/x, and orientation for trig/exp/log/sqrt/gaussian).
      */
     fun buildMathCurvePoints(
         rawPoints: List<StrokePoint>,
@@ -1398,11 +1421,47 @@ object ShapeRecognizer {
             return out
         }
 
+        // True least-squares polynomial fitting for PARABOLA (deg 2), CUBIC (deg 3), QUARTIC (deg 4)
+        // Preserves exact local maxima/minima heights, asymmetry, and sign of leading coefficient!
+        if (preset == com.usefulnote.app.model.MathCurvePreset.PARABOLA ||
+            preset == com.usefulnote.app.model.MathCurvePreset.CUBIC ||
+            preset == com.usefulnote.app.model.MathCurvePreset.QUARTIC
+        ) {
+            val deg = when (preset) {
+                com.usefulnote.app.model.MathCurvePreset.PARABOLA -> 2
+                com.usefulnote.app.model.MathCurvePreset.CUBIC -> 3
+                else -> 4
+            }
+            val xs = DoubleArray(rawPoints.size) { 2.0 * ((rawPoints[it].x - minX).toDouble() / w) - 1.0 }
+            val ys = DoubleArray(rawPoints.size) { (rawPoints[it].y - minY).toDouble() / h }
+            val coeffs = fitPolyLeastSquares(xs, ys, deg)
+            if (coeffs != null) {
+                val steps = 72
+                val result = ArrayList<StrokePoint>(steps + 1)
+                for (i in 0..steps) {
+                    val u = i.toDouble() / steps
+                    val t = 2.0 * u - 1.0
+                    val yn = evalPoly(coeffs, t).coerceIn(-0.12, 1.12)
+                    result.add(StrokePoint(x = minX + (u * w).toFloat(), y = minY + (yn * h).toFloat(), pressure = 0.65f, width = baseWidth))
+                }
+                return if (leftToRight) result else result.reversed()
+            }
+        }
+
+        // Detect bow direction relative to chord (leftY -> rightY) for 4-quadrant reciprocal 1/x
+        var bowSum = 0.0
+        var bowCount = 0
+        for (p in rawPoints) {
+            val ux = (p.x - minX).toDouble() / w
+            if (ux > 0.15 && ux < 0.85) {
+                val chordY = leftY + (rightY - leftY) * ux
+                bowSum += (p.y - chordY)
+                bowCount++
+            }
+        }
+        val bowDown = if (bowCount > 0) (bowSum / bowCount > 0.0) else (mid.y > avgEndY)
+
         val steps = 72
-        val endMinY = min(first.y, last.y)
-        val endMaxY = max(first.y, last.y)
-        val hasCubicExtrema = (minY < endMinY - h * 0.10f) || (maxY > endMaxY + h * 0.10f)
-        val quarticWShape = avgEndY < ((q1.y + q3.y) * 0.5f)
         val sinUpFirst = (if (leftToRight) q1.y else q3.y) < leftY
         val cosStartTop = leftY < (minY + h * 0.5f)
         val gaussPeakUp = mid.y < avgEndY
@@ -1413,26 +1472,19 @@ object ShapeRecognizer {
             val yNorm: Double = when (preset) {
                 com.usefulnote.app.model.MathCurvePreset.PARABOLA -> {
                     val s = 2.0 * u - 1.0
-                    val isUShape = mid.y > avgEndY
-                    if (isUShape) 1.0 - s * s else s * s
+                    if (mid.y > avgEndY) 1.0 - s * s else s * s
                 }
                 com.usefulnote.app.model.MathCurvePreset.CUBIC -> {
-                    if (hasCubicExtrema) {
-                        val s = (2.0 * u - 1.0) * 1.92
-                        val raw = ((s * s * s - 3.0 * s) / 2.0).coerceIn(-1.0, 1.0)
-                        if (rising) 0.5 - 0.5 * raw else 0.5 + 0.5 * raw
-                    } else {
-                        val s = 2.0 * u - 1.0
-                        val v = (s * s * s + 1.0) * 0.5
-                        if (rising) 1.0 - v else v
-                    }
+                    val s = 2.0 * u - 1.0
+                    val v = (s * s * s + 1.0) * 0.5
+                    if (rising) 1.0 - v else v
                 }
                 com.usefulnote.app.model.MathCurvePreset.QUARTIC -> {
                     val s = (2.0 * u - 1.0) * 1.52
                     val raw = s * s * s * s - 2.0 * s * s
                     val maxVal = 1.52 * 1.52 * 1.52 * 1.52 - 2.0 * 1.52 * 1.52
                     val norm = (raw + 1.0) / (maxVal + 1.0)
-                    if (quarticWShape) 1.0 - norm else norm
+                    if (avgEndY < ((q1.y + q3.y) * 0.5f)) 1.0 - norm else norm
                 }
                 com.usefulnote.app.model.MathCurvePreset.SIN -> {
                     val v = sin(2.0 * PI * u)
@@ -1463,11 +1515,16 @@ object ShapeRecognizer {
                     if (rising) 1.0 - v else v
                 }
                 com.usefulnote.app.model.MathCurvePreset.RECIPROCAL -> {
+                    // Supports all 4 quadrants: x > 0 (Q1, Q4) AND x < 0 (Q2, Q3)!
                     val eps = 0.14
                     val fMax = 1.0 / eps
                     val fMin = 1.0 / (eps + 1.0)
-                    val v = (1.0 / (eps + u) - fMin) / (fMax - fMin)
-                    if (rising) v else 1.0 - v
+                    fun hyp(t: Double) = (1.0 / (eps + t) - fMin) / (fMax - fMin)
+                    if (rising) {
+                        if (bowDown) 1.0 - hyp(1.0 - u) else hyp(u)
+                    } else {
+                        if (bowDown) 1.0 - hyp(u) else hyp(1.0 - u)
+                    }
                 }
                 com.usefulnote.app.model.MathCurvePreset.SQRT -> {
                     val v = sqrt(u)

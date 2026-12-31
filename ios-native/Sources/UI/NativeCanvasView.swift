@@ -1357,6 +1357,33 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                 let finalPts = stab.finish()
                 if !finalPts.isEmpty { st.points = finalPts }
             }
+            // Allow scratch-to-erase in shape tool (freehand line/curve & curve-specialized modes)
+            if store.preferences.scratchToEraseEnabled &&
+               (store.shapeToolMode == .LINE_CURVE_ARROW || store.shapeToolMode == .CURVE) &&
+               EraserEngine.isScratchGesture(points: st.points, visualScale: Double(viewScale)),
+               let page = activePage {
+                let b = st.bounds
+                let hitIds = Set(page.strokes.filter { other in
+                    let ob = other.bounds
+                    if ob.right < b.left || ob.left > b.right || ob.bottom < b.top || ob.top > b.bottom { return false }
+                    return other.points.contains { pt in
+                        pt.x >= b.left - 3 && pt.x <= b.right + 3 && pt.y >= b.top - 3 && pt.y <= b.bottom + 3
+                    }
+                }.map(\.id))
+                if !hitIds.isEmpty {
+                    isShapeToolStroke = false
+                    shapeDragStartPt = nil
+                    stabilizer = nil
+                    activeStroke = nil
+                    activeTouch = nil
+                    store.mutateCurrentPage(pushUndo: true) { p in
+                        p.strokes.removeAll { hitIds.contains($0.id) }
+                    }
+                    store.showBanner("スクラッチ消しで\(hitIds.count)本の線を消去しました")
+                    setNeedsDisplay()
+                    return
+                }
+            }
             let finalized = ShapeRecognizer.finalizeShapeToolStroke(
                 st,
                 mode: store.shapeToolMode,

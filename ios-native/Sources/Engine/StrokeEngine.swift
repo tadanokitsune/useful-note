@@ -660,8 +660,61 @@ enum ShapeRecognizer {
         }
     }
 
+    private static func fitPolyLeastSquares(xs: [Double], ys: [Double], degree: Int) -> [Double]? {
+        let m = degree + 1
+        guard xs.count >= m else { return nil }
+        var a = Array(repeating: Array(repeating: 0.0, count: m), count: m)
+        var b = Array(repeating: 0.0, count: m)
+        var pows = Array(repeating: 1.0, count: 2 * degree + 1)
+        for i in 0..<xs.count {
+            let x = xs[i], y = ys[i]
+            pows[0] = 1.0
+            for k in 1...(2 * degree) { pows[k] = pows[k - 1] * x }
+            for r in 0..<m {
+                b[r] += pows[r] * y
+                for c in 0..<m {
+                    a[r][c] += pows[r + c]
+                }
+            }
+        }
+        // Mild ridge regularization for numerical stability
+        for r in 0..<m { a[r][r] += 1e-5 }
+        // Gaussian elimination with partial pivoting
+        for col in 0..<m {
+            var pivot = col
+            for row in (col + 1)..<m {
+                if abs(a[row][col]) > abs(a[pivot][col]) { pivot = row }
+            }
+            if abs(a[pivot][col]) < 1e-11 { return nil }
+            if pivot != col {
+                a.swapAt(col, pivot)
+                b.swapAt(col, pivot)
+            }
+            let diag = a[col][col]
+            for row in (col + 1)..<m {
+                let factor = a[row][col] / diag
+                for c in col..<m { a[row][c] -= factor * a[col][c] }
+                b[row] -= factor * b[col]
+            }
+        }
+        var sol = Array(repeating: 0.0, count: m)
+        for r in stride(from: m - 1, through: 0, by: -1) {
+            var sum = b[r]
+            for c in (r + 1)..<m { sum -= a[r][c] * sol[c] }
+            sol[r] = sum / a[r][r]
+        }
+        return sol
+    }
+
+    private static func evalPolyCoeffs(_ coeffs: [Double], t: Double) -> Double {
+        var acc = 0.0, p = 1.0
+        for c in coeffs { acc += c * p; p *= t }
+        return acc
+    }
+
     /// Curve-specialized mode generator: fits the user-selected math curve cleanly into the
-    /// drawn bounding box while respecting stroke orientation (convex/concave, rising/falling).
+    /// drawn bounding box while respecting exact hand-drawn shape (least-squares for x²/x³/x⁴,
+    /// 4-quadrant detection for 1/x, and orientation for trig/exp/log/sqrt/gaussian).
     static func buildMathCurvePoints(
         rawPoints: [StrokePoint],
         preset: MathCurvePreset,
@@ -712,13 +765,40 @@ enum ShapeRecognizer {
             return out
         }
 
+        // Least-squares polynomial fitting for PARABOLA (deg 2), CUBIC (deg 3), QUARTIC (deg 4)
+        // Preserves exact local maxima/minima heights, asymmetry, and sign of leading coefficient!
+        if preset == .PARABOLA || preset == .CUBIC || preset == .QUARTIC {
+            let deg = preset == .PARABOLA ? 2 : (preset == .CUBIC ? 3 : 4)
+            let xs = rawPoints.map { 2.0 * (($0.x - minX) / w) - 1.0 }
+            let ys = rawPoints.map { ($0.y - minY) / h }
+            if let coeffs = fitPolyLeastSquares(xs: xs, ys: ys, degree: deg) {
+                let steps = 72
+                var result: [StrokePoint] = []
+                result.reserveCapacity(steps + 1)
+                for i in 0...steps {
+                    let u = Double(i) / Double(steps)
+                    let t = 2.0 * u - 1.0
+                    let yn = max(-0.12, min(1.12, evalPolyCoeffs(coeffs, t: t)))
+                    result.append(StrokePoint(x: minX + u * w, y: minY + yn * h, pressure: 0.65, width: baseWidth))
+                }
+                return leftToRight ? result : result.reversed()
+            }
+        }
+
+        // Detect bow direction relative to chord (leftY -> rightY) for 4-quadrant reciprocal 1/x
+        var bowSum = 0.0
+        var bowCount = 0
+        for p in rawPoints {
+            let ux = (p.x - minX) / w
+            if ux > 0.15 && ux < 0.85 {
+                let chordY = leftY + (rightY - leftY) * ux
+                bowSum += (p.y - chordY)
+                bowCount += 1
+            }
+        }
+        let bowDown = bowCount > 0 ? (bowSum / Double(bowCount) > 0) : (mid.y > avgEndY)
+
         let steps = 72
-        let hasCubicExtrema: Bool = {
-            let endMinY = min(first.y, last.y)
-            let endMaxY = max(first.y, last.y)
-            return (minY < endMinY - h * 0.10) || (maxY > endMaxY + h * 0.10)
-        }()
-        let quarticWShape = avgEndY < ((q1.y + q3.y) * 0.5)
         let sinUpFirst = (leftToRight ? q1.y : q3.y) < leftY
         let cosStartTop = leftY < (minY + h * 0.5)
         let gaussPeakUp = mid.y < avgEndY
@@ -731,27 +811,17 @@ enum ShapeRecognizer {
             switch preset {
             case .PARABOLA:
                 let s = 2.0 * u - 1.0
-                let isUShape = mid.y > avgEndY
-                yNorm = isUShape ? (1.0 - s * s) : (s * s)
+                yNorm = (mid.y > avgEndY) ? (1.0 - s * s) : (s * s)
             case .CUBIC:
-                if hasCubicExtrema {
-                    // S-curve with local max & min: y = s^3 - 3s on [-1.92, 1.92]
-                    let s = (2.0 * u - 1.0) * 1.92
-                    let raw = (s * s * s - 3.0 * s) / 2.0 // [-1, 1] at extrema
-                    let clamped = max(-1.0, min(1.0, raw))
-                    yNorm = rising ? (0.5 - 0.5 * clamped) : (0.5 + 0.5 * clamped)
-                } else {
-                    let s = 2.0 * u - 1.0
-                    let v = (s * s * s + 1.0) * 0.5
-                    yNorm = rising ? (1.0 - v) : v
-                }
+                let s = 2.0 * u - 1.0
+                let v = (s * s * s + 1.0) * 0.5
+                yNorm = rising ? (1.0 - v) : v
             case .QUARTIC:
-                // Classic W / M curve: s^4 - 2s^2 on [-1.52, 1.52] (min -1 at ±1, max ~0.72 at ends)
                 let s = (2.0 * u - 1.0) * 1.52
                 let raw = s * s * s * s - 2.0 * s * s
                 let maxVal = pow(1.52, 4.0) - 2.0 * pow(1.52, 2.0)
-                let norm = (raw - (-1.0)) / (maxVal - (-1.0)) // 0 at troughs, 1 at ends
-                yNorm = quarticWShape ? (1.0 - norm) : norm
+                let norm = (raw + 1.0) / (maxVal + 1.0)
+                yNorm = (avgEndY < ((q1.y + q3.y) * 0.5)) ? (1.0 - norm) : norm
             case .SIN:
                 let v = sin(2.0 * Double.pi * u)
                 yNorm = sinUpFirst ? (0.5 - 0.5 * v) : (0.5 + 0.5 * v)
@@ -766,22 +836,24 @@ enum ShapeRecognizer {
             case .EXPONENTIAL:
                 let k = 3.2
                 let denom = exp(k) - 1.0
-                if rising {
-                    let v = (exp(k * u) - 1.0) / denom
-                    yNorm = 1.0 - v
-                } else {
-                    let v = (exp(k * (1.0 - u)) - 1.0) / denom
-                    yNorm = 1.0 - v
-                }
+                let v = rising ? (exp(k * u) - 1.0) / denom : (exp(k * (1.0 - u)) - 1.0) / denom
+                yNorm = 1.0 - v
             case .LOGARITHMIC:
                 let v = log(1.0 + 24.0 * u) / log(25.0)
                 yNorm = rising ? (1.0 - v) : v
             case .RECIPROCAL:
+                // Supports all 4 quadrants: x > 0 (Q1, Q4) AND x < 0 (Q2, Q3)!
                 let eps = 0.14
                 let fMax = 1.0 / eps
                 let fMin = 1.0 / (eps + 1.0)
-                let v = (1.0 / (eps + u) - fMin) / (fMax - fMin)
-                yNorm = rising ? v : (1.0 - v)
+                func hyp(_ t: Double) -> Double { (1.0 / (eps + t) - fMin) / (fMax - fMin) }
+                if rising {
+                    // Q2 (x<0, y=-1/x, bowDown) vs Q4 (x>0, y=-1/x, !bowDown)
+                    yNorm = bowDown ? (1.0 - hyp(1.0 - u)) : hyp(u)
+                } else {
+                    // Q1 (x>0, y=+1/x, bowDown) vs Q3 (x<0, y=+1/x, !bowDown)
+                    yNorm = bowDown ? (1.0 - hyp(u)) : hyp(1.0 - u)
+                }
             case .SQRT:
                 let v = sqrt(u)
                 yNorm = rising ? (1.0 - v) : v

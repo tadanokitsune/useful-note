@@ -91,6 +91,56 @@ function rdpSimplifyWeb(pts: StrokePoint[], eps: number): StrokePoint[] {
   return [first, last];
 }
 
+function fitPolyLeastSquaresWeb(xs: number[], ys: number[], degree: number): number[] | null {
+  const m = degree + 1;
+  if (xs.length < m) return null;
+  const a: number[][] = Array.from({ length: m }, () => Array(m).fill(0));
+  const b: number[] = Array(m).fill(0);
+  const pows: number[] = Array(2 * degree + 1).fill(1);
+  for (let i = 0; i < xs.length; i++) {
+    const x = xs[i], y = ys[i];
+    pows[0] = 1;
+    for (let k = 1; k <= 2 * degree; k++) pows[k] = pows[k - 1] * x;
+    for (let r = 0; r < m; r++) {
+      b[r] += pows[r] * y;
+      for (let c = 0; c < m; c++) {
+        a[r][c] += pows[r + c];
+      }
+    }
+  }
+  for (let r = 0; r < m; r++) a[r][r] += 1e-5;
+  for (let col = 0; col < m; col++) {
+    let pivot = col;
+    for (let row = col + 1; row < m; row++) {
+      if (Math.abs(a[row][col]) > Math.abs(a[pivot][col])) pivot = row;
+    }
+    if (Math.abs(a[pivot][col]) < 1e-11) return null;
+    if (pivot !== col) {
+      [a[col], a[pivot]] = [a[pivot], a[col]];
+      [b[col], b[pivot]] = [b[pivot], b[col]];
+    }
+    const diag = a[col][col];
+    for (let row = col + 1; row < m; row++) {
+      const factor = a[row][col] / diag;
+      for (let c = col; c < m; c++) a[row][c] -= factor * a[col][c];
+      b[row] -= factor * b[col];
+    }
+  }
+  const sol: number[] = Array(m).fill(0);
+  for (let r = m - 1; r >= 0; r--) {
+    let sum = b[r];
+    for (let c = r + 1; c < m; c++) sum -= a[r][c] * sol[c];
+    sol[r] = sum / a[r][r];
+  }
+  return sol;
+}
+
+function evalPolyWeb(coeffs: number[], t: number): number {
+  let acc = 0, p = 1;
+  for (const c of coeffs) { acc += c * p; p *= t; }
+  return acc;
+}
+
 function buildWebMathCurvePoints(
   rawPoints: StrokePoint[],
   preset: MathCurvePreset,
@@ -141,11 +191,38 @@ function buildWebMathCurvePoints(
     return out;
   }
 
+  // True least-squares polynomial fitting for PARABOLA (deg 2), CUBIC (deg 3), QUARTIC (deg 4)
+  if (preset === 'PARABOLA' || preset === 'CUBIC' || preset === 'QUARTIC') {
+    const deg = preset === 'PARABOLA' ? 2 : preset === 'CUBIC' ? 3 : 4;
+    const xs = rawPoints.map((p) => 2 * ((p.x - minX) / w) - 1);
+    const ys = rawPoints.map((p) => (p.y - minY) / h);
+    const coeffs = fitPolyLeastSquaresWeb(xs, ys, deg);
+    if (coeffs) {
+      const steps = 72;
+      const result: StrokePoint[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const t = 2 * u - 1;
+        const yn = Math.max(-0.12, Math.min(1.12, evalPolyWeb(coeffs, t)));
+        result.push({ x: minX + u * w, y: minY + yn * h, pressure: 0.65, width: baseWidth, timestampMs: 0 });
+      }
+      return leftToRight ? result : result.reverse();
+    }
+  }
+
+  // Detect bow direction relative to chord (leftY -> rightY) for 4-quadrant reciprocal 1/x
+  let bowSum = 0, bowCount = 0;
+  for (const p of rawPoints) {
+    const ux = (p.x - minX) / w;
+    if (ux > 0.15 && ux < 0.85) {
+      const chordY = leftY + (rightY - leftY) * ux;
+      bowSum += p.y - chordY;
+      bowCount++;
+    }
+  }
+  const bowDown = bowCount > 0 ? bowSum / bowCount > 0 : mid.y > avgEndY;
+
   const steps = 72;
-  const endMinY = Math.min(first.y, last.y);
-  const endMaxY = Math.max(first.y, last.y);
-  const hasCubicExtrema = minY < endMinY - h * 0.1 || maxY > endMaxY + h * 0.1;
-  const quarticWShape = avgEndY < (q1.y + q3.y) * 0.5;
   const sinUpFirst = (leftToRight ? q1.y : q3.y) < leftY;
   const cosStartTop = leftY < minY + h * 0.5;
   const gaussPeakUp = mid.y < avgEndY;
@@ -161,15 +238,9 @@ function buildWebMathCurvePoints(
         break;
       }
       case 'CUBIC': {
-        if (hasCubicExtrema) {
-          const s = (2 * u - 1) * 1.92;
-          const raw = Math.max(-1, Math.min(1, (s * s * s - 3 * s) / 2));
-          yNorm = rising ? 0.5 - 0.5 * raw : 0.5 + 0.5 * raw;
-        } else {
-          const s = 2 * u - 1;
-          const v = (s * s * s + 1) * 0.5;
-          yNorm = rising ? 1 - v : v;
-        }
+        const s = 2 * u - 1;
+        const v = (s * s * s + 1) * 0.5;
+        yNorm = rising ? 1 - v : v;
         break;
       }
       case 'QUARTIC': {
@@ -177,7 +248,7 @@ function buildWebMathCurvePoints(
         const raw = s * s * s * s - 2 * s * s;
         const maxVal = Math.pow(1.52, 4) - 2 * Math.pow(1.52, 2);
         const norm = (raw + 1) / (maxVal + 1);
-        yNorm = quarticWShape ? 1 - norm : norm;
+        yNorm = avgEndY < (q1.y + q3.y) * 0.5 ? 1 - norm : norm;
         break;
       }
       case 'SIN': {
@@ -210,11 +281,16 @@ function buildWebMathCurvePoints(
         break;
       }
       case 'RECIPROCAL': {
+        // Supports all 4 quadrants: x > 0 (Q1, Q4) AND x < 0 (Q2, Q3)!
         const eps = 0.14;
         const fMax = 1 / eps;
         const fMin = 1 / (eps + 1);
-        const v = (1 / (eps + u) - fMin) / (fMax - fMin);
-        yNorm = rising ? v : 1 - v;
+        const hyp = (t: number) => (1 / (eps + t) - fMin) / (fMax - fMin);
+        if (rising) {
+          yNorm = bowDown ? 1 - hyp(1 - u) : hyp(u);
+        } else {
+          yNorm = bowDown ? 1 - hyp(u) : hyp(1 - u);
+        }
         break;
       }
       case 'SQRT': {
@@ -2187,9 +2263,36 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
 
         // Dedicated Shape Tool: instant conversion on pointer-up (no long-press needed!)
         if (p.activeTool === 'SHAPE') {
+          const shapeMode = p.shapeToolMode ?? 'LINE_CURVE_ARROW';
+          // Allow scratch-to-erase in freehand shape modes (LINE_CURVE_ARROW / CURVE)
+          if (
+            p.scratchToEraseEnabled !== false &&
+            (shapeMode === 'LINE_CURVE_ARROW' || shapeMode === 'CURVE') &&
+            SharedEngine.isScratchOut(finalStroke.points, viewRef.current.scale)
+          ) {
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            for (const pt of finalStroke.points) {
+              if (pt.x < minX) minX = pt.x;
+              if (pt.y < minY) minY = pt.y;
+              if (pt.x > maxX) maxX = pt.x;
+              if (pt.y > maxY) maxY = pt.y;
+            }
+            const hasHit = p.page.strokes.some((existing) =>
+              existing.points.some(
+                (pt) => pt.x >= minX - 3 && pt.x <= maxX + 3 && pt.y >= minY - 3 && pt.y <= maxY + 3
+              )
+            );
+            if (hasHit) {
+              st.activeStroke = null;
+              st.snappedShape = null;
+              p.onScratchEraseStrokes({ left: minX, top: minY, right: maxX, bottom: maxY });
+              redraw();
+              return;
+            }
+          }
           const { points: shapePts, isClosed } = finalizeWebShapeStroke(
             finalStroke.points,
-            p.shapeToolMode ?? 'LINE_CURVE_ARROW',
+            shapeMode,
             p.shapeArrowMode ?? 'NONE',
             finalStroke.baseWidth,
             p.shapeCurvePreset ?? 'PARABOLA'
