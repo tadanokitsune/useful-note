@@ -141,6 +141,72 @@ function evalPolyWeb(coeffs: number[], t: number): number {
   return acc;
 }
 
+function solveSinusoidForOmegaWeb(us: number[], ys: number[], omega: number): { a: number; b: number; c: number; rmse: number } | null {
+  const m: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  const rhs = [0, 0, 0];
+  for (let i = 0; i < us.length; i++) {
+    const s = Math.sin(omega * us[i]), c = Math.cos(omega * us[i]), y = ys[i];
+    m[0][0] += s * s; m[0][1] += s * c; m[0][2] += s;
+    m[1][1] += c * c; m[1][2] += c;
+    m[2][2] += 1;
+    rhs[0] += s * y; rhs[1] += c * y; rhs[2] += y;
+  }
+  m[1][0] = m[0][1]; m[2][0] = m[0][2]; m[2][1] = m[1][2];
+  m[0][0] += 1e-6; m[1][1] += 1e-6; m[2][2] += 1e-6;
+  for (let col = 0; col < 3; col++) {
+    let pivot = col;
+    for (let row = col + 1; row < 3; row++) {
+      if (Math.abs(m[row][col]) > Math.abs(m[pivot][col])) pivot = row;
+    }
+    if (Math.abs(m[pivot][col]) < 1e-11) return null;
+    if (pivot !== col) {
+      [m[col], m[pivot]] = [m[pivot], m[col]];
+      [rhs[col], rhs[pivot]] = [rhs[pivot], rhs[col]];
+    }
+    const diag = m[col][col];
+    for (let row = col + 1; row < 3; row++) {
+      const f = m[row][col] / diag;
+      for (let c = col; c < 3; c++) m[row][c] -= f * m[col][c];
+      rhs[row] -= f * rhs[col];
+    }
+  }
+  const sol = [0, 0, 0];
+  for (let r = 2; r >= 0; r--) {
+    let sum = rhs[r];
+    for (let c = r + 1; c < 3; c++) sum -= m[r][c] * sol[c];
+    sol[r] = sum / m[r][r];
+  }
+  let errSq = 0;
+  for (let i = 0; i < us.length; i++) {
+    const pred = sol[0] * Math.sin(omega * us[i]) + sol[1] * Math.cos(omega * us[i]) + sol[2];
+    const d = pred - ys[i];
+    errSq += d * d;
+  }
+  return { a: sol[0], b: sol[1], c: sol[2], rmse: Math.sqrt(errSq / us.length) };
+}
+
+function fitSinusoidFreePeriodWeb(us: number[], ys: number[]): { a: number; b: number; c: number; omega: number } | null {
+  if (us.length < 6) return null;
+  const minW = 0.5 * Math.PI;
+  const maxW = 10.0 * Math.PI;
+  const coarseSteps = 95;
+  let best: { a: number; b: number; c: number; omega: number; rmse: number } | null = null;
+  for (let k = 0; k <= coarseSteps; k++) {
+    const w = minW + ((maxW - minW) * k) / coarseSteps;
+    const fit = solveSinusoidForOmegaWeb(us, ys, w);
+    if (fit && (!best || fit.rmse < best.rmse)) best = { ...fit, omega: w };
+  }
+  if (!best) return null;
+  const centerW = best.omega;
+  const stepW = (maxW - minW) / coarseSteps;
+  for (let k = -10; k <= 10; k++) {
+    const w = Math.max(minW, Math.min(maxW, centerW + (stepW * k) / 10));
+    const fit = solveSinusoidForOmegaWeb(us, ys, w);
+    if (fit && fit.rmse < best.rmse) best = { ...fit, omega: w };
+  }
+  return { a: best.a, b: best.b, c: best.c, omega: best.omega };
+}
+
 function buildWebMathCurvePoints(
   rawPoints: StrokePoint[],
   preset: MathCurvePreset,
@@ -210,6 +276,24 @@ function buildWebMathCurvePoints(
     }
   }
 
+  // Free-period, free-phase sinusoid least-squares fitting for SIN_COS (0.25 to 5 periods!)
+  if (preset === 'SIN_COS') {
+    const us = rawPoints.map((p) => (p.x - minX) / w);
+    const ys = rawPoints.map((p) => (p.y - minY) / h);
+    const fit = fitSinusoidFreePeriodWeb(us, ys);
+    if (fit) {
+      const periods = fit.omega / (2 * Math.PI);
+      const steps = Math.max(72, Math.ceil(periods * 48));
+      const result: StrokePoint[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const yn = Math.max(-0.12, Math.min(1.12, fit.a * Math.sin(fit.omega * u) + fit.b * Math.cos(fit.omega * u) + fit.c));
+        result.push({ x: minX + u * w, y: minY + yn * h, pressure: 0.65, width: baseWidth, timestampMs: 0 });
+      }
+      return leftToRight ? result : result.reverse();
+    }
+  }
+
   // Detect bow direction relative to chord (leftY -> rightY) for 4-quadrant reciprocal 1/x
   let bowSum = 0, bowCount = 0;
   for (const p of rawPoints) {
@@ -224,7 +308,6 @@ function buildWebMathCurvePoints(
 
   const steps = 72;
   const sinUpFirst = (leftToRight ? q1.y : q3.y) < leftY;
-  const cosStartTop = leftY < minY + h * 0.5;
   const gaussPeakUp = mid.y < avgEndY;
 
   const result: StrokePoint[] = [];
@@ -251,14 +334,9 @@ function buildWebMathCurvePoints(
         yNorm = avgEndY < (q1.y + q3.y) * 0.5 ? 1 - norm : norm;
         break;
       }
-      case 'SIN': {
+      case 'SIN_COS': {
         const v = Math.sin(2 * Math.PI * u);
         yNorm = sinUpFirst ? 0.5 - 0.5 * v : 0.5 + 0.5 * v;
-        break;
-      }
-      case 'COS': {
-        const v = Math.cos(2 * Math.PI * u);
-        yNorm = cosStartTop ? 0.5 - 0.5 * v : 0.5 + 0.5 * v;
         break;
       }
       case 'TAN': {

@@ -229,8 +229,7 @@ enum MathCurvePreset: String, Codable, CaseIterable, Identifiable {
     case PARABOLA
     case CUBIC
     case QUARTIC
-    case SIN
-    case COS
+    case SIN_COS
     case TAN
     case EXPONENTIAL
     case LOGARITHMIC
@@ -245,8 +244,7 @@ enum MathCurvePreset: String, Codable, CaseIterable, Identifiable {
         case .PARABOLA: return "二次関数 x²"
         case .CUBIC: return "三次関数 x³"
         case .QUARTIC: return "四次関数 x⁴"
-        case .SIN: return "sin x"
-        case .COS: return "cos x"
+        case .SIN_COS: return "sin / cos"
         case .TAN: return "tan x"
         case .EXPONENTIAL: return "指数関数 aˣ"
         case .LOGARITHMIC: return "対数関数 log x"
@@ -261,8 +259,7 @@ enum MathCurvePreset: String, Codable, CaseIterable, Identifiable {
         case .PARABOLA: return "放物線（下に凸 / 上に凸）"
         case .CUBIC: return "S字・変曲点あり"
         case .QUARTIC: return "W字 / M字グラフ"
-        case .SIN: return "サイン波（1周期）"
-        case .COS: return "コサイン波（1周期）"
+        case .SIN_COS: return "三角関数（周期・位相を自動調整）"
         case .TAN: return "タンジェント曲線"
         case .EXPONENTIAL: return "急上昇・減衰カーブ"
         case .LOGARITHMIC: return "急立ち上がり→緩やか"

@@ -1448,6 +1448,40 @@ object ShapeRecognizer {
             }
         }
 
+        // Free-period, free-phase sinusoid least-squares fitting for SIN_COS (0.25 to 5 periods!)
+        if (preset == com.usefulnote.app.model.MathCurvePreset.SIN_COS && rawPoints.size >= 6) {
+            val us = DoubleArray(rawPoints.size) { (rawPoints[it].x - minX).toDouble() / w }
+            val ys = DoubleArray(rawPoints.size) { (rawPoints[it].y - minY).toDouble() / h }
+            val minW = 0.5 * PI
+            val maxW = 10.0 * PI
+            val coarseSteps = 95
+            var best: SinusoidFit? = null
+            for (k in 0..coarseSteps) {
+                val omega = minW + (maxW - minW) * k.toDouble() / coarseSteps
+                val cand = solveSinusoidForOmega(us, ys, omega) ?: continue
+                if (best == null || cand.rmse < best.rmse) best = cand
+            }
+            if (best != null) {
+                val centerW = best.omega
+                val stepW = (maxW - minW) / coarseSteps
+                for (k in -10..10) {
+                    val omega = (centerW + stepW * k / 10.0).coerceIn(minW, maxW)
+                    val cand = solveSinusoidForOmega(us, ys, omega) ?: continue
+                    if (cand.rmse < best!!.rmse) best = cand
+                }
+                val fit = best!!
+                val periods = fit.omega / (2.0 * PI)
+                val steps = max(72, kotlin.math.ceil(periods * 48.0).toInt())
+                val result = ArrayList<StrokePoint>(steps + 1)
+                for (i in 0..steps) {
+                    val u = i.toDouble() / steps
+                    val yn = (fit.a * sin(fit.omega * u) + fit.b * cos(fit.omega * u) + fit.c).coerceIn(-0.12, 1.12)
+                    result.add(StrokePoint(x = minX + (u * w).toFloat(), y = minY + (yn * h).toFloat(), pressure = 0.65f, width = baseWidth))
+                }
+                return if (leftToRight) result else result.reversed()
+            }
+        }
+
         // Detect bow direction relative to chord (leftY -> rightY) for 4-quadrant reciprocal 1/x
         var bowSum = 0.0
         var bowCount = 0
@@ -1463,7 +1497,6 @@ object ShapeRecognizer {
 
         val steps = 72
         val sinUpFirst = (if (leftToRight) q1.y else q3.y) < leftY
-        val cosStartTop = leftY < (minY + h * 0.5f)
         val gaussPeakUp = mid.y < avgEndY
 
         val result = ArrayList<StrokePoint>(steps + 1)
@@ -1486,13 +1519,9 @@ object ShapeRecognizer {
                     val norm = (raw + 1.0) / (maxVal + 1.0)
                     if (avgEndY < ((q1.y + q3.y) * 0.5f)) 1.0 - norm else norm
                 }
-                com.usefulnote.app.model.MathCurvePreset.SIN -> {
+                com.usefulnote.app.model.MathCurvePreset.SIN_COS -> {
                     val v = sin(2.0 * PI * u)
                     if (sinUpFirst) 0.5 - 0.5 * v else 0.5 + 0.5 * v
-                }
-                com.usefulnote.app.model.MathCurvePreset.COS -> {
-                    val v = cos(2.0 * PI * u)
-                    if (cosStartTop) 0.5 - 0.5 * v else 0.5 + 0.5 * v
                 }
                 com.usefulnote.app.model.MathCurvePreset.TAN -> {
                     val maxA = 0.43 * PI

@@ -17,8 +17,7 @@ export type MathCurvePreset =
   | 'PARABOLA'
   | 'CUBIC'
   | 'QUARTIC'
-  | 'SIN'
-  | 'COS'
+  | 'SIN_COS'
   | 'TAN'
   | 'EXPONENTIAL'
   | 'LOGARITHMIC'
@@ -31,8 +30,7 @@ export const MATH_CURVE_PRESETS: { id: MathCurvePreset; shortLabelJa: string; de
   { id: 'PARABOLA', shortLabelJa: '二次関数 x²', detailJa: '放物線（下に凸 / 上に凸）' },
   { id: 'CUBIC', shortLabelJa: '三次関数 x³', detailJa: 'S字・変曲点あり' },
   { id: 'QUARTIC', shortLabelJa: '四次関数 x⁴', detailJa: 'W字 / M字グラフ' },
-  { id: 'SIN', shortLabelJa: 'sin x', detailJa: 'サイン波（1周期）' },
-  { id: 'COS', shortLabelJa: 'cos x', detailJa: 'コサイン波（1周期）' },
+  { id: 'SIN_COS', shortLabelJa: 'sin / cos', detailJa: '三角関数（周期・位相を自動調整）' },
   { id: 'TAN', shortLabelJa: 'tan x', detailJa: 'タンジェント曲線' },
   { id: 'EXPONENTIAL', shortLabelJa: '指数関数 aˣ', detailJa: '急上昇・減衰カーブ' },
   { id: 'LOGARITHMIC', shortLabelJa: '対数関数 log x', detailJa: '急立ち上がり→緩やか' },

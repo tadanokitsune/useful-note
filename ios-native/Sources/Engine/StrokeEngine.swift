@@ -712,9 +712,79 @@ enum ShapeRecognizer {
         return acc
     }
 
+    private static func solveSinusoidForOmega(us: [Double], ys: [Double], omega: Double) -> (a: Double, b: Double, c: Double, rmse: Double)? {
+        var m = Array(repeating: Array(repeating: 0.0, count: 3), count: 3)
+        var rhs = Array(repeating: 0.0, count: 3)
+        for i in 0..<us.count {
+            let s = sin(omega * us[i])
+            let c = cos(omega * us[i])
+            let y = ys[i]
+            m[0][0] += s * s; m[0][1] += s * c; m[0][2] += s
+            m[1][1] += c * c; m[1][2] += c
+            m[2][2] += 1.0
+            rhs[0] += s * y; rhs[1] += c * y; rhs[2] += y
+        }
+        m[1][0] = m[0][1]; m[2][0] = m[0][2]; m[2][1] = m[1][2]
+        m[0][0] += 1e-6; m[1][1] += 1e-6; m[2][2] += 1e-6
+        // 3x3 Gaussian elimination
+        for col in 0..<3 {
+            var pivot = col
+            for row in (col + 1)..<3 {
+                if abs(m[row][col]) > abs(m[pivot][col]) { pivot = row }
+            }
+            if abs(m[pivot][col]) < 1e-11 { return nil }
+            if pivot != col { m.swapAt(col, pivot); rhs.swapAt(col, pivot) }
+            let diag = m[col][col]
+            for row in (col + 1)..<3 {
+                let f = m[row][col] / diag
+                for c in col..<3 { m[row][c] -= f * m[col][c] }
+                rhs[row] -= f * rhs[col]
+            }
+        }
+        var sol = [0.0, 0.0, 0.0]
+        for r in stride(from: 2, through: 0, by: -1) {
+            var sum = rhs[r]
+            for c in (r + 1)..<3 { sum -= m[r][c] * sol[c] }
+            sol[r] = sum / m[r][r]
+        }
+        var errSq = 0.0
+        for i in 0..<us.count {
+            let pred = sol[0] * sin(omega * us[i]) + sol[1] * cos(omega * us[i]) + sol[2]
+            let d = pred - ys[i]
+            errSq += d * d
+        }
+        return (sol[0], sol[1], sol[2], sqrt(errSq / Double(us.count)))
+    }
+
+    private static func fitSinusoidFreePeriod(us: [Double], ys: [Double]) -> (a: Double, b: Double, c: Double, omega: Double)? {
+        guard us.count >= 6 else { return nil }
+        let minW = 0.5 * Double.pi   // 1/4 period
+        let maxW = 10.0 * Double.pi  // 5 full periods
+        let coarseSteps = 95
+        var best: (a: Double, b: Double, c: Double, omega: Double, rmse: Double)? = nil
+        for k in 0...coarseSteps {
+            let w = minW + (maxW - minW) * Double(k) / Double(coarseSteps)
+            if let fit = solveSinusoidForOmega(us: us, ys: ys, omega: w) {
+                if best == nil || fit.rmse < best!.rmse {
+                    best = (fit.a, fit.b, fit.c, w, fit.rmse)
+                }
+            }
+        }
+        guard let coarseBest = best else { return nil }
+        let stepW = (maxW - minW) / Double(coarseSteps)
+        var refined = coarseBest
+        for k in -10...10 {
+            let w = max(minW, min(maxW, coarseBest.omega + stepW * Double(k) / 10.0))
+            if let fit = solveSinusoidForOmega(us: us, ys: ys, omega: w), fit.rmse < refined.rmse {
+                refined = (fit.a, fit.b, fit.c, w, fit.rmse)
+            }
+        }
+        return (refined.a, refined.b, refined.c, refined.omega)
+    }
+
     /// Curve-specialized mode generator: fits the user-selected math curve cleanly into the
     /// drawn bounding box while respecting exact hand-drawn shape (least-squares for x²/x³/x⁴,
-    /// 4-quadrant detection for 1/x, and orientation for trig/exp/log/sqrt/gaussian).
+    /// free-period/phase sinusoid for sin/cos, 4-quadrant detection for 1/x, etc.).
     static func buildMathCurvePoints(
         rawPoints: [StrokePoint],
         preset: MathCurvePreset,
@@ -766,7 +836,6 @@ enum ShapeRecognizer {
         }
 
         // Least-squares polynomial fitting for PARABOLA (deg 2), CUBIC (deg 3), QUARTIC (deg 4)
-        // Preserves exact local maxima/minima heights, asymmetry, and sign of leading coefficient!
         if preset == .PARABOLA || preset == .CUBIC || preset == .QUARTIC {
             let deg = preset == .PARABOLA ? 2 : (preset == .CUBIC ? 3 : 4)
             let xs = rawPoints.map { 2.0 * (($0.x - minX) / w) - 1.0 }
@@ -779,6 +848,24 @@ enum ShapeRecognizer {
                     let u = Double(i) / Double(steps)
                     let t = 2.0 * u - 1.0
                     let yn = max(-0.12, min(1.12, evalPolyCoeffs(coeffs, t: t)))
+                    result.append(StrokePoint(x: minX + u * w, y: minY + yn * h, pressure: 0.65, width: baseWidth))
+                }
+                return leftToRight ? result : result.reversed()
+            }
+        }
+
+        // Free-period, free-phase sinusoid least-squares fitting for SIN_COS (0.25 to 5 periods!)
+        if preset == .SIN_COS {
+            let us = rawPoints.map { ($0.x - minX) / w }
+            let ys = rawPoints.map { ($0.y - minY) / h }
+            if let fit = fitSinusoidFreePeriod(us: us, ys: ys) {
+                let periods = fit.omega / (2.0 * Double.pi)
+                let steps = max(72, Int(ceil(periods * 48.0)))
+                var result: [StrokePoint] = []
+                result.reserveCapacity(steps + 1)
+                for i in 0...steps {
+                    let u = Double(i) / Double(steps)
+                    let yn = max(-0.12, min(1.12, fit.a * sin(fit.omega * u) + fit.b * cos(fit.omega * u) + fit.c))
                     result.append(StrokePoint(x: minX + u * w, y: minY + yn * h, pressure: 0.65, width: baseWidth))
                 }
                 return leftToRight ? result : result.reversed()
@@ -800,7 +887,6 @@ enum ShapeRecognizer {
 
         let steps = 72
         let sinUpFirst = (leftToRight ? q1.y : q3.y) < leftY
-        let cosStartTop = leftY < (minY + h * 0.5)
         let gaussPeakUp = mid.y < avgEndY
 
         var result: [StrokePoint] = []
@@ -822,12 +908,9 @@ enum ShapeRecognizer {
                 let maxVal = pow(1.52, 4.0) - 2.0 * pow(1.52, 2.0)
                 let norm = (raw + 1.0) / (maxVal + 1.0)
                 yNorm = (avgEndY < ((q1.y + q3.y) * 0.5)) ? (1.0 - norm) : norm
-            case .SIN:
+            case .SIN_COS:
                 let v = sin(2.0 * Double.pi * u)
                 yNorm = sinUpFirst ? (0.5 - 0.5 * v) : (0.5 + 0.5 * v)
-            case .COS:
-                let v = cos(2.0 * Double.pi * u)
-                yNorm = cosStartTop ? (0.5 - 0.5 * v) : (0.5 + 0.5 * v)
             case .TAN:
                 let maxA = 0.43 * Double.pi
                 let a = (u - 0.5) * 2.0 * maxA
