@@ -87,12 +87,97 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     private var textBoxDragStartPt: CGPoint = .zero
     private var textBoxDragLastPt: CGPoint = .zero
 
+    // Alignment (smart snap) guide lines shown in red while moving images / text boxes / selections
+    private struct AlignmentGuideLine {
+        let isVertical: Bool
+        let pos: CGFloat       // x (if vertical) or y (if horizontal) in page pts
+        let start: CGFloat     // y1 (if vertical) or x1 (if horizontal)
+        let end: CGFloat       // y2 (if vertical) or x2 (if horizontal)
+    }
+    private var activeAlignmentGuides: [AlignmentGuideLine] = []
+    private var alignDragOriginRect: CGRect? = nil
+    private var alignDragRawDelta: CGPoint = .zero
+
     // Finger tap vs scroll tracking (for dismissing lasso/text selection on tap outside)
     private var singlePanStartLoc: CGPoint? = nil
     private var singlePanMoved = false
 
     // Apple Pencil palm rejection tracking
     private var lastPencilUpTime: TimeInterval = 0
+
+    private func computeAlignmentSnap(
+        movingRect: CGRect,
+        page: PageData,
+        excludeImageIds: Set<String>,
+        excludeTextBoxIds: Set<String>
+    ) -> (dx: CGFloat, dy: CGFloat, guides: [AlignmentGuideLine]) {
+        let threshold = max(2.5, min(10.0, 6.5 / max(0.3, viewScale)))
+        var xTargets: [(pos: CGFloat, y1: CGFloat, y2: CGFloat)] = [
+            (CGFloat(page.widthPt) * 0.5, 0, CGFloat(page.heightPt))
+        ]
+        var yTargets: [(pos: CGFloat, x1: CGFloat, x2: CGFloat)] = [
+            (CGFloat(page.heightPt) * 0.5, 0, CGFloat(page.widthPt))
+        ]
+
+        for img in page.images where !excludeImageIds.contains(img.id) {
+            let r = img.bounds.cgRect
+            xTargets.append((r.minX, r.minY, r.maxY))
+            xTargets.append((r.midX, r.minY, r.maxY))
+            xTargets.append((r.maxX, r.minY, r.maxY))
+            yTargets.append((r.minY, r.minX, r.maxX))
+            yTargets.append((r.midY, r.minX, r.maxX))
+            yTargets.append((r.maxY, r.minX, r.maxX))
+        }
+        for tb in page.textBoxes where !excludeTextBoxIds.contains(tb.id) {
+            let r = tb.bounds.cgRect
+            xTargets.append((r.minX, r.minY, r.maxY))
+            xTargets.append((r.midX, r.minY, r.maxY))
+            xTargets.append((r.maxX, r.minY, r.maxY))
+            yTargets.append((r.minY, r.minX, r.maxX))
+            yTargets.append((r.midY, r.minX, r.maxX))
+            yTargets.append((r.maxY, r.minX, r.maxX))
+        }
+
+        let mXs = [movingRect.minX, movingRect.midX, movingRect.maxX]
+        let mYs = [movingRect.minY, movingRect.midY, movingRect.maxY]
+
+        var bestDx: CGFloat = 0
+        var bestDistX = threshold + 0.001
+        var bestXLine: AlignmentGuideLine? = nil
+        for mx in mXs {
+            for t in xTargets {
+                let d = abs(t.pos - mx)
+                if d < bestDistX {
+                    bestDistX = d
+                    bestDx = t.pos - mx
+                    let y1 = min(movingRect.minY, t.y1) - 12
+                    let y2 = max(movingRect.maxY, t.y2) + 12
+                    bestXLine = AlignmentGuideLine(isVertical: true, pos: t.pos, start: max(0, y1), end: min(CGFloat(page.heightPt), y2))
+                }
+            }
+        }
+
+        var bestDy: CGFloat = 0
+        var bestDistY = threshold + 0.001
+        var bestYLine: AlignmentGuideLine? = nil
+        for my in mYs {
+            for t in yTargets {
+                let d = abs(t.pos - my)
+                if d < bestDistY {
+                    bestDistY = d
+                    bestDy = t.pos - my
+                    let x1 = min(movingRect.minX, t.x1) - 12
+                    let x2 = max(movingRect.maxX, t.x2) + 12
+                    bestYLine = AlignmentGuideLine(isVertical: false, pos: t.pos, start: max(0, x1), end: min(CGFloat(page.widthPt), x2))
+                }
+            }
+        }
+
+        var guides: [AlignmentGuideLine] = []
+        if let lx = bestXLine { guides.append(lx) }
+        if let ly = bestYLine { guides.append(ly) }
+        return (bestDx, bestDy, guides)
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1000,6 +1085,9 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                 if store.selection.hasElements && r.contains(pt) {
                     isMovingSelection = true
                     selDragLastPt = pt
+                    alignDragOriginRect = b.cgRect
+                    alignDragRawDelta = .zero
+                    activeAlignmentGuides = []
                     return
                 }
             }
@@ -1082,16 +1170,34 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         // Dragging selected TextBox directly (without Lasso!)
         if isDraggingTextBox, let tbId = draggingTextBoxId {
             if hypot(pt.x - textBoxDragStartPt.x, pt.y - textBoxDragStartPt.y) > 4 {
+                if !textBoxDidDrag, let tb = activePage?.textBoxes.first(where: { $0.id == tbId }) {
+                    alignDragOriginRect = tb.bounds.cgRect
+                    alignDragRawDelta = .zero
+                }
                 textBoxDidDrag = true
             }
             if textBoxDidDrag {
-                let dx = Double(pt.x - textBoxDragLastPt.x)
-                let dy = Double(pt.y - textBoxDragLastPt.y)
+                let rawDx = pt.x - textBoxDragLastPt.x
+                let rawDy = pt.y - textBoxDragLastPt.y
                 textBoxDragLastPt = pt
+                alignDragRawDelta.x += rawDx
+                alignDragRawDelta.y += rawDy
+                var applyDx = Double(rawDx)
+                var applyDy = Double(rawDy)
+                if let page = activePage, let origin = alignDragOriginRect,
+                   let curTb = page.textBoxes.first(where: { $0.id == tbId }) {
+                    let cand = origin.offsetBy(dx: alignDragRawDelta.x, dy: alignDragRawDelta.y)
+                    let snap = computeAlignmentSnap(movingRect: cand, page: page, excludeImageIds: [], excludeTextBoxIds: [tbId])
+                    activeAlignmentGuides = snap.guides
+                    let targetX = Double(cand.origin.x + snap.dx)
+                    let targetY = Double(cand.origin.y + snap.dy)
+                    applyDx = targetX - curTb.x
+                    applyDy = targetY - curTb.y
+                }
                 store.mutateCurrentPage(pushUndo: false) { p in
                     if let i = p.textBoxes.firstIndex(where: { $0.id == tbId }) {
-                        p.textBoxes[i].x += dx
-                        p.textBoxes[i].y += dy
+                        p.textBoxes[i].x += applyDx
+                        p.textBoxes[i].y += applyDy
                         updateSelectedTextBoxViewRect(for: p.textBoxes[i])
                     }
                 }
@@ -1199,10 +1305,28 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         }
 
         if isMovingSelection {
-            let dx = Double(pt.x - selDragLastPt.x)
-            let dy = Double(pt.y - selDragLastPt.y)
+            let rawDx = pt.x - selDragLastPt.x
+            let rawDy = pt.y - selDragLastPt.y
             selDragLastPt = pt
-            translateSelection(dx: dx, dy: dy)
+            alignDragRawDelta.x += rawDx
+            alignDragRawDelta.y += rawDy
+            var applyDx = Double(rawDx)
+            var applyDy = Double(rawDy)
+            if let page = activePage, let origin = alignDragOriginRect, let curB = store.selection.bounds {
+                let cand = origin.offsetBy(dx: alignDragRawDelta.x, dy: alignDragRawDelta.y)
+                let snap = computeAlignmentSnap(
+                    movingRect: cand,
+                    page: page,
+                    excludeImageIds: store.selection.imageIds,
+                    excludeTextBoxIds: store.selection.textBoxIds
+                )
+                activeAlignmentGuides = snap.guides
+                let targetX = Double(cand.origin.x + snap.dx)
+                let targetY = Double(cand.origin.y + snap.dy)
+                applyDx = targetX - curB.left
+                applyDy = targetY - curB.top
+            }
+            translateSelection(dx: applyDx, dy: applyDy)
             setNeedsDisplay()
             return
         }
@@ -1312,9 +1436,13 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             draggingTextBoxId = nil
             textBoxDidDrag = false
             textBoxWasAlreadySelected = false
+            activeAlignmentGuides = []
+            alignDragOriginRect = nil
+            alignDragRawDelta = .zero
             activeTouch = nil
             if didDrag {
                 store.persistCurrentNotebook()
+                setNeedsDisplay()
             } else if wasAlready, let tbId = tbId, let page = activePage,
                       let tb = page.textBoxes.first(where: { $0.id == tbId }) {
                 store.textSettings.fontFamily = tb.fontFamily
@@ -1497,8 +1625,12 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             isScalingXOnly = false
             isScalingYOnly = false
             isRotatingSelection = false
+            activeAlignmentGuides = []
+            alignDragOriginRect = nil
+            alignDragRawDelta = .zero
             activeTouch = nil
             store.persistCurrentNotebook()
+            setNeedsDisplay()
             return
         }
 
@@ -1550,6 +1682,9 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         isScalingXOnly = false
         isScalingYOnly = false
         isRotatingSelection = false
+        activeAlignmentGuides = []
+        alignDragOriginRect = nil
+        alignDragRawDelta = .zero
         setNeedsDisplay()
     }
 
@@ -2117,6 +2252,25 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
                 ctx.fillEllipse(in: CGRect(x: rm.x - hr, y: rm.y - hr, width: hr * 2, height: hr * 2))
                 ctx.fillEllipse(in: CGRect(x: bm.x - hr, y: bm.y - hr, width: hr * 2, height: hr * 2))
             }
+        }
+
+        // Red alignment (smart snap) guide lines while moving images / text boxes / selections
+        if !readOnlyOverride, !activeAlignmentGuides.isEmpty {
+            ctx.saveGState()
+            ctx.setStrokeColor(UIColor(red: 0.937, green: 0.267, blue: 0.267, alpha: 0.92).cgColor)
+            ctx.setLineWidth(1.2 / viewScale)
+            ctx.setLineDash(phase: 0, lengths: [5.0 / viewScale, 3.0 / viewScale])
+            for g in activeAlignmentGuides {
+                if g.isVertical {
+                    ctx.move(to: CGPoint(x: g.pos, y: g.start))
+                    ctx.addLine(to: CGPoint(x: g.pos, y: g.end))
+                } else {
+                    ctx.move(to: CGPoint(x: g.start, y: g.pos))
+                    ctx.addLine(to: CGPoint(x: g.end, y: g.pos))
+                }
+            }
+            ctx.strokePath()
+            ctx.restoreGState()
         }
 
         // Selected TextBox direct-move frame

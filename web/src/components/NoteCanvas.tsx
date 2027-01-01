@@ -621,6 +621,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
     isMovingSelection: false,
     selMoveStart: { x: 0, y: 0 },
     selMoveOffset: { x: 0, y: 0 },
+    alignmentGuides: [] as { isVertical: boolean; pos: number; start: number; end: number }[],
     selTransformMode: 'NONE' as 'NONE' | 'CORNER' | 'EDGE_L' | 'EDGE_R' | 'EDGE_T' | 'EDGE_B' | 'ROTATE',
     selPivot: { x: 0, y: 0 },
     selStartDist: 1,
@@ -1103,6 +1104,25 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       if ((st as unknown as { lastSelRectKey?: string }).lastSelRectKey !== key) {
         (st as unknown as { lastSelRectKey?: string }).lastSelRectKey = key;
         p.onSelectionViewRectChanged?.({ left: vl, top: vt, right: vr, bottom: vb });
+      }
+
+      if (st.alignmentGuides.length > 0) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.92)';
+        ctx.lineWidth = 1.3 / Math.max(0.25, v.scale);
+        ctx.setLineDash([5 / Math.max(0.25, v.scale), 3 / Math.max(0.25, v.scale)]);
+        ctx.beginPath();
+        for (const g of st.alignmentGuides) {
+          if (g.isVertical) {
+            ctx.moveTo(g.pos, g.start);
+            ctx.lineTo(g.pos, g.end);
+          } else {
+            ctx.moveTo(g.start, g.pos);
+            ctx.lineTo(g.end, g.pos);
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
       }
 
       ctx.save();
@@ -2147,7 +2167,93 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         p.onEraseAt(px, py, p.eraserRadiusPt / Math.max(0.5, v.scale), p.eraserMode);
         redraw();
       } else if (st.isMovingSelection) {
-        st.selMoveOffset = { x: px - st.selMoveStart.x, y: py - st.selMoveStart.y };
+        const rawDx = px - st.selMoveStart.x;
+        const rawDy = py - st.selMoveStart.y;
+        const sb = p.lassoSelection?.bounds;
+        if (sb) {
+          const threshold = Math.max(2.5, Math.min(10, 6.5 / Math.max(0.3, v.scale)));
+          const candL = sb.left + rawDx;
+          const candT = sb.top + rawDy;
+          const candR = sb.right + rawDx;
+          const candB = sb.bottom + rawDy;
+          const candCx = (candL + candR) * 0.5;
+          const candCy = (candT + candB) * 0.5;
+          const exclImgs = new Set(p.lassoSelection?.imageIds ?? []);
+          const exclTbs = new Set(p.lassoSelection?.textBoxIds ?? []);
+
+          const xTargets: { pos: number; y1: number; y2: number }[] = [
+            { pos: p.page.widthPt * 0.5, y1: 0, y2: p.page.heightPt },
+          ];
+          const yTargets: { pos: number; x1: number; x2: number }[] = [
+            { pos: p.page.heightPt * 0.5, x1: 0, x2: p.page.widthPt },
+          ];
+
+          for (const img of p.page.images) {
+            if (exclImgs.has(img.id)) continue;
+            const l = img.x, r = img.x + img.width, t = img.y, b = img.y + img.height;
+            xTargets.push({ pos: l, y1: t, y2: b }, { pos: (l + r) * 0.5, y1: t, y2: b }, { pos: r, y1: t, y2: b });
+            yTargets.push({ pos: t, x1: l, x2: r }, { pos: (t + b) * 0.5, x1: l, x2: r }, { pos: b, x1: l, x2: r });
+          }
+          for (const tb of p.page.textBoxes) {
+            if (exclTbs.has(tb.id)) continue;
+            const lines = (tb.text || ' ').split('\n');
+            const maxChars = Math.max(1, ...lines.map((ln) => ln.length));
+            const estW = tb.isVertical
+              ? Math.max(tb.fontSizePt * 1.4, lines.length * tb.fontSizePt * 1.35)
+              : Math.min(tb.maxWidthPt ?? 420, Math.max(tb.fontSizePt * 2, maxChars * tb.fontSizePt * 0.68));
+            const estH = tb.isVertical
+              ? Math.max(tb.fontSizePt * 2, maxChars * tb.fontSizePt * 1.05)
+              : Math.max(tb.fontSizePt * 1.4, lines.length * tb.fontSizePt * 1.35);
+            const l = tb.x, r = tb.x + estW, t = tb.y, b = tb.y + estH;
+            xTargets.push({ pos: l, y1: t, y2: b }, { pos: (l + r) * 0.5, y1: t, y2: b }, { pos: r, y1: t, y2: b });
+            yTargets.push({ pos: t, x1: l, x2: r }, { pos: (t + b) * 0.5, x1: l, x2: r }, { pos: b, x1: l, x2: r });
+          }
+
+          let bestDx = 0, bestDistX = threshold + 0.001;
+          let bestXLine: { isVertical: boolean; pos: number; start: number; end: number } | null = null;
+          for (const mx of [candL, candCx, candR]) {
+            for (const t of xTargets) {
+              const d = Math.abs(t.pos - mx);
+              if (d < bestDistX) {
+                bestDistX = d;
+                bestDx = t.pos - mx;
+                bestXLine = {
+                  isVertical: true,
+                  pos: t.pos,
+                  start: Math.max(0, Math.min(candT, t.y1) - 12),
+                  end: Math.min(p.page.heightPt, Math.max(candB, t.y2) + 12),
+                };
+              }
+            }
+          }
+
+          let bestDy = 0, bestDistY = threshold + 0.001;
+          let bestYLine: { isVertical: boolean; pos: number; start: number; end: number } | null = null;
+          for (const my of [candT, candCy, candB]) {
+            for (const t of yTargets) {
+              const d = Math.abs(t.pos - my);
+              if (d < bestDistY) {
+                bestDistY = d;
+                bestDy = t.pos - my;
+                bestYLine = {
+                  isVertical: false,
+                  pos: t.pos,
+                  start: Math.max(0, Math.min(candL, t.x1) - 12),
+                  end: Math.min(p.page.widthPt, Math.max(candR, t.x2) + 12),
+                };
+              }
+            }
+          }
+
+          const guides: { isVertical: boolean; pos: number; start: number; end: number }[] = [];
+          if (bestXLine) guides.push(bestXLine);
+          if (bestYLine) guides.push(bestYLine);
+          st.alignmentGuides = guides;
+          st.selMoveOffset = { x: rawDx + bestDx, y: rawDy + bestDy };
+        } else {
+          st.alignmentGuides = [];
+          st.selMoveOffset = { x: rawDx, y: rawDy };
+        }
         redraw();
       } else if (st.isDraggingLassoRect) {
         st.lassoRectEnd = { x: px, y: py };
@@ -2443,6 +2549,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
 
       if (st.isMovingSelection) {
         st.isMovingSelection = false;
+        st.alignmentGuides = [];
         if (Math.hypot(st.selMoveOffset.x, st.selMoveOffset.y) > 1) {
           p.onSelectionMoved(st.selMoveOffset.x, st.selMoveOffset.y);
         }
@@ -2631,6 +2738,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       st.isPdfSelecting = false;
       st.selTransformMode = 'NONE';
       st.isMovingSelection = false;
+      st.alignmentGuides = [];
       cancelActiveStroke();
     },
     [cancelActiveStroke]

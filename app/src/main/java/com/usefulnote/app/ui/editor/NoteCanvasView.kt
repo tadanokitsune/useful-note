@@ -509,6 +509,102 @@ class NoteCanvasView(context: Context) : View(context) {
     private var selectionDragStartY = 0f
     private var selectionDragOffsetX = 0f
     private var selectionDragOffsetY = 0f
+
+    private data class AlignmentGuideLine(
+        val isVertical: Boolean,
+        val pos: Float,
+        val start: Float,
+        val end: Float
+    )
+    private var activeAlignmentGuides: List<AlignmentGuideLine> = emptyList()
+    private val alignmentGuidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFEF4444.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f
+    }
+
+    private fun computeAlignmentSnap(
+        movingRect: RectBounds,
+        excludeImageIds: Set<String>,
+        excludeTextBoxIds: Set<String>
+    ): Triple<Float, Float, List<AlignmentGuideLine>> {
+        val density = resources.displayMetrics.density
+        val threshold = (6.5f * density / zoomScale.coerceAtLeast(0.25f)).coerceIn(2.5f, 10f)
+        val xTargets = mutableListOf(Triple(page.widthPt * 0.5f, 0f, page.heightPt))
+        val yTargets = mutableListOf(Triple(page.heightPt * 0.5f, 0f, page.widthPt))
+
+        for (img in page.images) {
+            if (img.id in excludeImageIds) continue
+            val r = img.bounds()
+            val cx = (r.left + r.right) * 0.5f
+            val cy = (r.top + r.bottom) * 0.5f
+            xTargets.add(Triple(r.left, r.top, r.bottom))
+            xTargets.add(Triple(cx, r.top, r.bottom))
+            xTargets.add(Triple(r.right, r.top, r.bottom))
+            yTargets.add(Triple(r.top, r.left, r.right))
+            yTargets.add(Triple(cy, r.left, r.right))
+            yTargets.add(Triple(r.bottom, r.left, r.right))
+        }
+        for (tb in page.textBoxes) {
+            if (tb.id in excludeTextBoxIds) continue
+            val r = tb.bounds()
+            val cx = (r.left + r.right) * 0.5f
+            val cy = (r.top + r.bottom) * 0.5f
+            xTargets.add(Triple(r.left, r.top, r.bottom))
+            xTargets.add(Triple(cx, r.top, r.bottom))
+            xTargets.add(Triple(r.right, r.top, r.bottom))
+            yTargets.add(Triple(r.top, r.left, r.right))
+            yTargets.add(Triple(cy, r.left, r.right))
+            yTargets.add(Triple(r.bottom, r.left, r.right))
+        }
+
+        val mXs = floatArrayOf(movingRect.left, (movingRect.left + movingRect.right) * 0.5f, movingRect.right)
+        val mYs = floatArrayOf(movingRect.top, (movingRect.top + movingRect.bottom) * 0.5f, movingRect.bottom)
+
+        var bestDx = 0f
+        var bestDistX = threshold + 0.001f
+        var bestXLine: AlignmentGuideLine? = null
+        for (mx in mXs) {
+            for ((pos, y1, y2) in xTargets) {
+                val d = kotlin.math.abs(pos - mx)
+                if (d < bestDistX) {
+                    bestDistX = d
+                    bestDx = pos - mx
+                    bestXLine = AlignmentGuideLine(
+                        isVertical = true,
+                        pos = pos,
+                        start = max(0f, min(movingRect.top, y1) - 12f),
+                        end = min(page.heightPt, max(movingRect.bottom, y2) + 12f)
+                    )
+                }
+            }
+        }
+
+        var bestDy = 0f
+        var bestDistY = threshold + 0.001f
+        var bestYLine: AlignmentGuideLine? = null
+        for (my in mYs) {
+            for ((pos, x1, x2) in yTargets) {
+                val d = kotlin.math.abs(pos - my)
+                if (d < bestDistY) {
+                    bestDistY = d
+                    bestDy = pos - my
+                    bestYLine = AlignmentGuideLine(
+                        isVertical = false,
+                        pos = pos,
+                        start = max(0f, min(movingRect.left, x1) - 12f),
+                        end = min(page.widthPt, max(movingRect.right, x2) + 12f)
+                    )
+                }
+            }
+        }
+
+        val guides = mutableListOf<AlignmentGuideLine>()
+        bestXLine?.let { guides.add(it) }
+        bestYLine?.let { guides.add(it) }
+        return Triple(bestDx, bestDy, guides)
+    }
+
     private var lastReportedSelL = -9999f
     private var lastReportedSelT = -9999f
     private var lastReportedSelR = -9999f
@@ -1206,6 +1302,21 @@ class NoteCanvasView(context: Context) : View(context) {
                 lastReportedSelR = vr
                 lastReportedSelB = vb
                 post { callbacks?.onSelectionViewRectChanged(vl, vt, vr, vb) }
+            }
+            if (activeAlignmentGuides.isNotEmpty()) {
+                val density = resources.displayMetrics.density
+                alignmentGuidePaint.strokeWidth = (1.3f * density / zoomScale.coerceAtLeast(0.25f))
+                alignmentGuidePaint.pathEffect = DashPathEffect(
+                    floatArrayOf(5f * density / zoomScale, 3f * density / zoomScale),
+                    0f
+                )
+                for (g in activeAlignmentGuides) {
+                    if (g.isVertical) {
+                        canvas.drawLine(g.pos, g.start, g.pos, g.end, alignmentGuidePaint)
+                    } else {
+                        canvas.drawLine(g.start, g.pos, g.end, g.pos, alignmentGuidePaint)
+                    }
+                }
             }
             canvas.save()
             if (isRotatingSelection) {
@@ -2337,8 +2448,24 @@ class NoteCanvasView(context: Context) : View(context) {
                         invalidate()
                     }
                     isDraggingSelection -> {
-                        selectionDragOffsetX = px - selectionDragStartX
-                        selectionDragOffsetY = py - selectionDragStartY
+                        val rawDx = px - selectionDragStartX
+                        val rawDy = py - selectionDragStartY
+                        val sb = lassoSelection.bounds
+                        if (sb != null) {
+                            val cand = RectBounds(sb.left + rawDx, sb.top + rawDy, sb.right + rawDx, sb.bottom + rawDy)
+                            val (snapDx, snapDy, guides) = computeAlignmentSnap(
+                                movingRect = cand,
+                                excludeImageIds = lassoSelection.imageIds,
+                                excludeTextBoxIds = lassoSelection.textBoxIds
+                            )
+                            selectionDragOffsetX = rawDx + snapDx
+                            selectionDragOffsetY = rawDy + snapDy
+                            activeAlignmentGuides = guides
+                        } else {
+                            selectionDragOffsetX = rawDx
+                            selectionDragOffsetY = rawDy
+                            activeAlignmentGuides = emptyList()
+                        }
                         invalidate()
                     }
                     isDraggingLassoRect -> {
@@ -2461,6 +2588,7 @@ class NoteCanvasView(context: Context) : View(context) {
                 }
                 if (isDraggingSelection) {
                     isDraggingSelection = false
+                    activeAlignmentGuides = emptyList()
                     if (hypot(selectionDragOffsetX, selectionDragOffsetY) > 1f) {
                         callbacks?.onSelectionMoved(selectionDragOffsetX, selectionDragOffsetY)
                     }
