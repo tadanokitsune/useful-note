@@ -66,8 +66,9 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
     private var selRotatePivot: CGPoint = .zero
     private var selPrevAngle: CGFloat = 0
 
-    // Zoom target box drag state
+    // Zoom target box drag & bottom-right diagonal resize state
     private var isDraggingZoomTarget = false
+    private var isResizingZoomTarget = false
     private var zoomDragLastPt: CGPoint = .zero
 
     // Ruler drag & edge-snap state
@@ -768,6 +769,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         isDraggingRuler = false
         rulerSnapEdgeSign = 0
         isDraggingZoomTarget = false
+        isResizingZoomTarget = false
         draggingVertexIdx = -1
         isMovingSelection = false
         isScalingSelection = false
@@ -807,6 +809,23 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         if !isPencil {
             if Date().timeIntervalSince1970 - lastPencilUpTime < 0.32 { return }
             if store.preferences.inputMode == .STYLUS_ONLY && !isEffectiveReadOnly {
+                let fingerPt = viewToPage(touch.location(in: self))
+                if store.isZoomBoxOpen {
+                    let zr = store.zoomTargetRect.cgRect
+                    let brHitR = max(14.0, min(28.0, 20.0 / max(0.3, viewScale)))
+                    if hypot(fingerPt.x - zr.maxX, fingerPt.y - zr.maxY) <= brHitR {
+                        isResizingZoomTarget = true
+                        zoomDragLastPt = fingerPt
+                        activeTouch = touch
+                        return
+                    }
+                    if zr.insetBy(dx: -8, dy: -8).contains(fingerPt) {
+                        isDraggingZoomTarget = true
+                        zoomDragLastPt = fingerPt
+                        activeTouch = touch
+                        return
+                    }
+                }
                 cancelActiveStroke()
                 singlePanLastLoc = touch.location(in: self)
                 singlePanStartLoc = singlePanLastLoc
@@ -888,12 +907,22 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             }
         }
 
-        // Dragging Zoom Writing Box target rect on canvas
-        if store.isZoomBoxOpen && store.zoomTargetRect.cgRect.insetBy(dx: -8, dy: -8).contains(pt) {
-            isDraggingZoomTarget = true
-            zoomDragLastPt = pt
-            activeTouch = touch
-            return
+        // Resizing (bottom-right corner) or dragging Zoom Writing Box target rect on canvas
+        if store.isZoomBoxOpen {
+            let zr = store.zoomTargetRect.cgRect
+            let brHitR = max(14.0, min(28.0, 20.0 / max(0.3, viewScale)))
+            if hypot(pt.x - zr.maxX, pt.y - zr.maxY) <= brHitR {
+                isResizingZoomTarget = true
+                zoomDragLastPt = pt
+                activeTouch = touch
+                return
+            }
+            if zr.insetBy(dx: -8, dy: -8).contains(pt) {
+                isDraggingZoomTarget = true
+                zoomDragLastPt = pt
+                activeTouch = touch
+                return
+            }
         }
 
         // Check post-snap blue vertex handles first!
@@ -1215,6 +1244,19 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             return
         }
 
+        if isResizingZoomTarget {
+            if let page = activePage {
+                var r = store.zoomTargetRect
+                let minW = 32.0
+                let minH = 24.0
+                r.right = max(r.left + minW, min(page.widthPt, Double(pt.x)))
+                r.bottom = max(r.top + minH, min(page.heightPt, Double(pt.y)))
+                store.zoomTargetRect = r
+            }
+            setNeedsDisplay()
+            return
+        }
+
         if isDraggingZoomTarget {
             let dx = Double(pt.x - zoomDragLastPt.x)
             let dy = Double(pt.y - zoomDragLastPt.y)
@@ -1467,8 +1509,9 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             return
         }
 
-        if isDraggingZoomTarget {
+        if isDraggingZoomTarget || isResizingZoomTarget {
             isDraggingZoomTarget = false
+            isResizingZoomTarget = false
             activeTouch = nil
             return
         }
@@ -1676,6 +1719,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
         isDraggingRuler = false
         rulerSnapEdgeSign = 0
         isDraggingZoomTarget = false
+        isResizingZoomTarget = false
         draggingVertexIdx = -1
         isMovingSelection = false
         isScalingSelection = false
@@ -2306,7 +2350,7 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             }
         }
 
-        // Zoom Writing Box target highlight rectangle
+        // Zoom Writing Box target highlight rectangle + bottom-right diagonal resize handle
         if store.isZoomBoxOpen && !readOnlyOverride && !store.isReadOnly {
             let zr = store.zoomTargetRect.cgRect
             ctx.setFillColor(UIColor.systemBlue.withAlphaComponent(0.10).cgColor)
@@ -2314,6 +2358,18 @@ final class UfulCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureReco
             ctx.setStrokeColor(UIColor.systemBlue.cgColor)
             ctx.setLineWidth(1.8 / viewScale)
             ctx.stroke(zr)
+
+            let hr = max(4.0, min(14.0, 8.0 / max(0.3, viewScale)))
+            let handleRect = CGRect(x: zr.maxX - hr, y: zr.maxY - hr, width: hr * 2, height: hr * 2)
+            ctx.setFillColor(UIColor.systemBlue.cgColor)
+            ctx.fillEllipse(in: handleRect)
+            ctx.setStrokeColor(UIColor.white.cgColor)
+            ctx.setLineWidth(1.8 / viewScale)
+            ctx.strokeEllipse(in: handleRect)
+            let innerR = hr * 0.42
+            let innerRect = CGRect(x: zr.maxX - innerR, y: zr.maxY - innerR, width: innerR * 2, height: innerR * 2)
+            ctx.setFillColor(UIColor.white.cgColor)
+            ctx.fillEllipse(in: innerRect)
         }
 
         // Active Lasso / Mask Tape drag preview

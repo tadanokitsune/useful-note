@@ -640,6 +640,7 @@ class NoteCanvasView(context: Context) : View(context) {
     // Zoom target box drag & width resize state
     private var isDraggingZoomTarget = false
     private var isResizingZoomTargetWidth = false
+    private var isResizingZoomTargetCorner = false
     private var zoomDragLastX = 0f
     private var zoomDragLastY = 0f
 
@@ -1418,6 +1419,11 @@ class NoteCanvasView(context: Context) : View(context) {
             canvas.drawCircle(rect.right, rect.centerY(), knobR, handleFillPaint)
             handleStrokePaint.strokeWidth = 2f / zoomScale
             canvas.drawCircle(rect.right, rect.centerY(), knobR, handleStrokePaint)
+
+            // Bottom-right diagonal resize handle (blue accent dot with white center)
+            val cornerR = (8.5f / zoomScale).coerceIn(3.5f, 15f)
+            canvas.drawCircle(rect.right, rect.bottom, cornerR, handleAccentFillPaint)
+            canvas.drawCircle(rect.right, rect.bottom, cornerR * 0.45f, handleFillPaint)
         }
 
         // Translucent graduated Ruler overlay with angle readout and right-end rotation knob
@@ -2166,8 +2172,15 @@ class NoteCanvasView(context: Context) : View(context) {
                     }
                 }
 
-                // Always allow resizing width or dragging the Zoom Box target frame on the page
+                // Always allow diagonal bottom-right resize, right-edge width resize, or dragging the Zoom Box target frame
                 zoomBoxTargetRect?.let { zr ->
+                    val cornerHitR = (22f * resources.displayMetrics.density / zoomScale.coerceAtLeast(0.25f)).coerceIn(12f, 28f)
+                    if (hypot(px - zr.right, py - zr.bottom) <= cornerHitR) {
+                        isResizingZoomTargetCorner = true
+                        zoomDragLastX = px
+                        zoomDragLastY = py
+                        return true
+                    }
                     if (isNearZoomTargetRightEdge(px, py, zr)) {
                         isResizingZoomTargetWidth = true
                         zoomDragLastX = px
@@ -2322,6 +2335,14 @@ class NoteCanvasView(context: Context) : View(context) {
                     rulerDragLastX = px
                     rulerDragLastY = py
                     invalidate()
+                    return true
+                }
+                if (isResizingZoomTargetCorner) {
+                    zoomBoxTargetRect?.let { zr ->
+                        val newRight = px.coerceIn(zr.left + 32f, page.widthPt)
+                        val newBottom = py.coerceIn(zr.top + 24f, page.heightPt)
+                        callbacks?.onZoomTargetMoved(RectBounds(zr.left, zr.top, newRight, newBottom))
+                    }
                     return true
                 }
                 if (isResizingZoomTargetWidth) {
@@ -2490,9 +2511,10 @@ class NoteCanvasView(context: Context) : View(context) {
                     emptyLongPressFired = false
                     return true
                 }
-                if (isRotatingRuler || isDraggingRuler || isResizingZoomTargetWidth || isDraggingZoomTarget) {
+                if (isRotatingRuler || isDraggingRuler || isResizingZoomTargetCorner || isResizingZoomTargetWidth || isDraggingZoomTarget) {
                     isRotatingRuler = false
                     isDraggingRuler = false
+                    isResizingZoomTargetCorner = false
                     isResizingZoomTargetWidth = false
                     isDraggingZoomTarget = false
                     return true
@@ -2655,6 +2677,11 @@ class NoteCanvasView(context: Context) : View(context) {
                 if (hitTape != null) {
                     tapCandidateTextBox = null
                     callbacks?.onMaskTapeToggle(hitTape.id)
+                } else if (zr != null && hypot(px - zr.right, py - zr.bottom) <= (22f * resources.displayMetrics.density / zoomScale.coerceAtLeast(0.25f)).coerceIn(12f, 28f)) {
+                    tapCandidateTextBox = null
+                    isResizingZoomTargetCorner = true
+                    zoomDragLastX = px
+                    zoomDragLastY = py
                 } else if (zr != null && isNearZoomTargetBox(px, py, zr)) {
                     tapCandidateTextBox = null
                     isDraggingZoomTarget = true
@@ -2678,7 +2705,13 @@ class NoteCanvasView(context: Context) : View(context) {
                 }
             }
             MotionEvent.ACTION_MOVE -> {
-                if (isDraggingZoomTarget) {
+                if (isResizingZoomTargetCorner) {
+                    zoomBoxTargetRect?.let { zr ->
+                        val newRight = px.coerceIn(zr.left + 32f, page.widthPt)
+                        val newBottom = py.coerceIn(zr.top + 24f, page.heightPt)
+                        callbacks?.onZoomTargetMoved(RectBounds(zr.left, zr.top, newRight, newBottom))
+                    }
+                } else if (isDraggingZoomTarget) {
                     val dx = px - zoomDragLastX
                     val dy = py - zoomDragLastY
                     zoomDragLastX = px
@@ -2710,8 +2743,9 @@ class NoteCanvasView(context: Context) : View(context) {
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val wasZoomDrag = isDraggingZoomTarget
+                val wasZoomDrag = isDraggingZoomTarget || isResizingZoomTargetCorner
                 isDraggingZoomTarget = false
+                isResizingZoomTargetCorner = false
                 val tapTb = tapCandidateTextBox
                 tapCandidateTextBox = null
                 val endVx = panVelX

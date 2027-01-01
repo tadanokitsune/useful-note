@@ -657,6 +657,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
 
     // Zoom target box drag
     isDraggingZoomTarget: false,
+    isResizingZoomTarget: false,
     zoomDragLastX: 0,
     zoomDragLastY: 0,
   });
@@ -1211,7 +1212,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       ctx.restore();
     }
 
-    // Zoom Box Target Frame
+    // Zoom Box Target Frame + bottom-right diagonal resize handle
     if (p.zoomBoxTargetRect) {
       const zr = p.zoomBoxTargetRect;
       ctx.save();
@@ -1220,6 +1221,20 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       ctx.lineWidth = 2 / v.scale;
       ctx.fillRect(zr.left, zr.top, zr.right - zr.left, zr.bottom - zr.top);
       ctx.strokeRect(zr.left, zr.top, zr.right - zr.left, zr.bottom - zr.top);
+
+      const hr = Math.max(4, Math.min(14, 8 / Math.max(0.3, v.scale)));
+      ctx.beginPath();
+      ctx.arc(zr.right, zr.bottom, hr, 0, Math.PI * 2);
+      ctx.fillStyle = '#0284c7';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.8 / v.scale;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(zr.right, zr.bottom, hr * 0.42, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
       ctx.restore();
     }
 
@@ -1659,9 +1674,16 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         }
       }
 
-      // Zoom Box Target Frame drag
+      // Zoom Box Target Frame bottom-right diagonal resize or drag
       if (p.zoomBoxTargetRect) {
         const zr = p.zoomBoxTargetRect;
+        const brHitR = Math.max(12, Math.min(28, 20 / Math.max(0.3, v.scale)));
+        if (Math.hypot(px - zr.right, py - zr.bottom) <= brHitR) {
+          st.isResizingZoomTarget = true;
+          st.zoomDragLastX = px;
+          st.zoomDragLastY = py;
+          return;
+        }
         if (px >= zr.left && px <= zr.right && py >= zr.top && py <= zr.bottom) {
           st.isDraggingZoomTarget = true;
           st.zoomDragLastX = px;
@@ -2003,6 +2025,13 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
         st.rulerLastX = px;
         st.rulerLastY = py;
         redraw();
+        return;
+      }
+      if (st.isResizingZoomTarget && p.zoomBoxTargetRect) {
+        const zr = p.zoomBoxTargetRect;
+        const newRight = Math.max(zr.left + 32, Math.min(p.page.widthPt, px));
+        const newBottom = Math.max(zr.top + 24, Math.min(p.page.heightPt, py));
+        p.onZoomTargetMoved({ left: zr.left, top: zr.top, right: newRight, bottom: newBottom });
         return;
       }
       if (st.isDraggingZoomTarget && p.zoomBoxTargetRect) {
@@ -2374,6 +2403,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       st.isDraggingRuler = false;
       st.isRotatingRuler = false;
       st.isDraggingZoomTarget = false;
+      st.isResizingZoomTarget = false;
       st.draggingVertexIdx = -1;
 
       if (st.holdTimer !== null) {
@@ -2735,6 +2765,7 @@ export const NoteCanvas: React.FC<NoteCanvasProps> = (props) => {
       st.isDraggingRuler = false;
       st.isRotatingRuler = false;
       st.isDraggingZoomTarget = false;
+      st.isResizingZoomTarget = false;
       st.isPdfSelecting = false;
       st.selTransformMode = 'NONE';
       st.isMovingSelection = false;
